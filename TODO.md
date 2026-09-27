@@ -23,11 +23,17 @@ Typst gives a document five layout passes to settle. A deck takes **two**, the
 floor for any document that asks a question at all, and vit adds nothing to
 what its content costs on its own: see **The introspection budget** in
 `docs/internals.md` for the two facts about Typst's loop that decide this and
-the four rules that follow from them. Every construct in the package has been
-measured at two, and so has `tests/fixture.typ`; `examples/tutorial.typ` takes
-three, which is theorion's proof by itself (its QED symbol is an inline
-equation whose presence it reads from a state, and Typst's HTML export queries
-every equation on every pass).
+the six rules that follow from them. Every construct in the package has been
+measured at two, in the browser and on paper, and so has `tests/fixture.typ`;
+`examples/tutorial.typ` takes three, which is theorion's proof by itself (its
+QED symbol is an inline equation whose presence it reads from a state, and
+Typst's HTML export queries every equation on every pass).
+
+`layers` has no case left over: a stack is its layers laid out as copies of
+one drawing, stacked at one origin, so nothing is moved on paper and nothing
+read is moved anywhere (rule 5 of the budget). Its old offset-and-lift design
+had one: a record just under a power of two could come back one bit off and
+cost the PDF a pass.
 
 The way there is worth writing down, because the obvious design is wrong. When
 positions inside a frame arrived, the first design drew every marked region a
@@ -41,8 +47,9 @@ to lay content out without it being in the document; `measure` is the one
 sandbox and it returns a size. So the region is laid out once, by the page, and
 the browser moves the ink.
 
-To measure a deck: `typst compile --features html --timings t.json deck.typ
-out.html`, then count the `html document` spans in `t.json`; to see why,
+To measure a deck: `typst compile --features html --timings timings.json deck.typ
+out.html`, then count the `html document` spans in `timings.json` (without
+`--features html` and to a PDF, the `layout document` spans); to see why,
 `tools/typst-convergence-debug.patch`.
 
 ## What the layout's box is
@@ -65,16 +72,16 @@ out.html`, then count the `html document` spans in `t.json`; to see why,
 [`elembic`](https://typst.app/universe/package/elembic/) elements, and the host
 protocol is an elembic style chain; see **Elements** in `docs/internals.md`.
 Elembic is the prototype of the custom elements Typst is to grow, so the day
-they land the change is mechanical: `e.element.declare` → the native
-declaration, `e.set_` → `set`, `e.show_` → `show`, `e.get` → `context x.f`,
-`e.query` → `query`, `e.fields(it)` → `it.f`. Two things go with it:
+they land the change is mechanical: `elembic.element.declare` → the native
+declaration, `elembic.set_` → `set`, `elembic.show_` → `show`, `elembic.get` → `context element.field`,
+`elembic.query` → `query`, `elembic.fields(it)` → `it.field`. Two things go with it:
 
 - **The rule nesting.** An elembic set rule is a show rule, so
   `#show: turning(…)` before page after page nests them and Typst stops at 64
   deep, around twenty. A native `set` nests nothing, and the note on `turning`
   can go.
 - **The record's copy of the effect.** `_marks` reads a mark's effect from the
-  record its display wrote. `e.query(mark)` already answers with the resolved
+  record its display wrote. `elembic.query(mark)` already answers with the resolved
   fields (the pages' settings are read that way), so the record could be
   geometry only, now or with the switch.
 
@@ -92,7 +99,7 @@ then the rest of the page keeps painting and the deck's box shows as a hole.
 
 `.vit-plate` fills the hole with the page itself: a `<use>` of the drawing the
 deck holds, at the deck's size, placed under it (`chrome/desk.typ`,
-`web/deck.css`, and `point(plate, cur)` in `render()`). It renders nothing
+`web/deck.css`, and `point(plate, current)` in `render()`). It renders nothing
 twice and costs nothing to measure, but it only exists to cover one frame of
 one browser behaviour.
 

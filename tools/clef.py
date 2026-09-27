@@ -21,246 +21,251 @@ way a handwriting tutorial draws a letter, so that is what this builds:
 Needs fonttools, numpy, scipy, scikit-image and matplotlib (for the plot).
 """
 import argparse, json, sys
-import numpy as np
+import numpy
 from fontTools.ttLib import TTFont
 from fontTools.pens.recordingPen import RecordingPen
-from matplotlib.path import Path as MPath
+from matplotlib.path import Path as MatplotlibPath
 from scipy.ndimage import label, distance_transform_edt, minimum_filter1d, uniform_filter1d
 from skimage.morphology import skeletonize
 
-ap = argparse.ArgumentParser()
-ap.add_argument('--font', default='/usr/share/fonts/truetype/freefont/FreeSerif.ttf')
-ap.add_argument('--glyph', default='g_clef')
-ap.add_argument('--n', type=int, default=128, help='samples round the finished curve')
-ap.add_argument('--height', type=int, default=900, help='raster height in pixels')
-ap.add_argument('--size', type=float, default=2.6, help='the curve is scaled to this many units tall')
-ap.add_argument('--plot', default='', help='write a diagnostic picture here')
-a = ap.parse_args()
+parser = argparse.ArgumentParser()
+parser.add_argument('--font', default='/usr/share/fonts/truetype/freefont/FreeSerif.ttf')
+parser.add_argument('--glyph', default='g_clef')
+parser.add_argument('--n', dest='samples', metavar='N', type=int, default=128, help='samples round the finished curve')
+parser.add_argument('--height', type=int, default=900, help='raster height in pixels')
+parser.add_argument('--size', type=float, default=2.6, help='the curve is scaled to this many units tall')
+parser.add_argument('--plot', default='', help='write a diagnostic picture here')
+options = parser.parse_args()
 
 # ── 1. the filled glyph, rasterised even-odd ────────────────────────────
 recorder = RecordingPen()
-TTFont(a.font).getGlyphSet()[a.glyph].draw(recorder)
+TTFont(options.font).getGlyphSet()[options.glyph].draw(recorder)
 
-def bez(pts, n):
+def bezier(points, count):
     """de Casteljau for a quadratic or a cubic, without the first point"""
     out = []
-    for t in np.linspace(0, 1, n + 1)[1:]:
-        p = list(pts)
-        while len(p) > 1:
-            p = [(u[0] + t*(v[0]-u[0]), u[1] + t*(v[1]-u[1])) for u, v in zip(p, p[1:])]
-        out.append(p[0])
+    for parameter in numpy.linspace(0, 1, count + 1)[1:]:
+        level = list(points)
+        while len(level) > 1:
+            level = [(start[0] + parameter*(end[0]-start[0]), start[1] + parameter*(end[1]-start[1]))
+                     for start, end in zip(level, level[1:])]
+        out.append(level[0])
     return out
 
-contours, cur, pos = [], [], None
-for op, args in recorder.value:
-    if op == 'moveTo':
-        if cur: contours.append(cur)
-        pos = args[0]; cur = [pos]
-    elif op == 'lineTo':
-        pos = args[0]; cur.append(pos)
-    elif op == 'qCurveTo':
-        pts = list(args)
-        if pts[-1] is None:                     # an all-off-curve TrueType contour
-            pts = pts[:-1] + [((pts[0][0]+pts[-2][0])/2, (pts[0][1]+pts[-2][1])/2)]
-        ctrl = pts[:-1]
-        for i, c in enumerate(ctrl):            # on-curve points implied between controls
-            nxt = pts[i+1] if i == len(ctrl)-1 else ((c[0]+ctrl[i+1][0])/2, (c[1]+ctrl[i+1][1])/2)
-            cur += bez([pos, c, nxt], 8); pos = nxt
-    elif op == 'curveTo':
-        p = list(args); cur += bez([pos] + p, 10); pos = p[2]
-    elif op == 'closePath':
-        contours.append(cur); cur = []
-if cur: contours.append(cur)
+contours, current, position = [], [], None
+for operation, operands in recorder.value:
+    if operation == 'moveTo':
+        if current: contours.append(current)
+        position = operands[0]; current = [position]
+    elif operation == 'lineTo':
+        position = operands[0]; current.append(position)
+    elif operation == 'qCurveTo':
+        points = list(operands)
+        if points[-1] is None:                  # an all-off-curve TrueType contour
+            points = points[:-1] + [((points[0][0]+points[-2][0])/2, (points[0][1]+points[-2][1])/2)]
+        controls = points[:-1]
+        for index, control in enumerate(controls):   # on-curve points implied between controls
+            following = points[index+1] if index == len(controls)-1 else ((control[0]+controls[index+1][0])/2, (control[1]+controls[index+1][1])/2)
+            current += bezier([position, control, following], 8); position = following
+    elif operation == 'curveTo':
+        curve = list(operands); current += bezier([position] + curve, 10); position = curve[2]
+    elif operation == 'closePath':
+        contours.append(current); current = []
+if current: contours.append(current)
 
-pts = np.array([q for c in contours for q in c])
+points = numpy.array([point for contour in contours for point in contour])
 PAD = 8
-sc = (a.height - 2*PAD) / (pts[:, 1].max() - pts[:, 1].min())
-W = int((pts[:, 0].max() - pts[:, 0].min()) * sc) + 2*PAD
-gx, gy = np.meshgrid(np.arange(W) + .5, np.arange(a.height) + .5)
-grid = np.column_stack([(pts[:, 0].min() + (gx - PAD)/sc).ravel(),
-                        (pts[:, 1].min() + (gy - PAD)/sc).ravel()])
-mask = np.zeros(a.height*W, bool)
-for c in contours:                              # even-odd: the enclosed holes stay holes
-    mask ^= MPath(np.array(c + [c[0]]),
-                  [MPath.MOVETO] + [MPath.LINETO]*(len(c)-1) + [MPath.CLOSEPOLY]).contains_points(grid)
-mask = mask.reshape(a.height, W)
-edt = distance_transform_edt(mask)
-print(f'raster {W}x{a.height}, {mask.sum()} ink px', file=sys.stderr)
+pixels_per_unit = (options.height - 2*PAD) / (points[:, 1].max() - points[:, 1].min())
+WIDTH = int((points[:, 0].max() - points[:, 0].min()) * pixels_per_unit) + 2*PAD
+grid_x, grid_y = numpy.meshgrid(numpy.arange(WIDTH) + .5, numpy.arange(options.height) + .5)
+grid = numpy.column_stack([(points[:, 0].min() + (grid_x - PAD)/pixels_per_unit).ravel(),
+                           (points[:, 1].min() + (grid_y - PAD)/pixels_per_unit).ravel()])
+mask = numpy.zeros(options.height*WIDTH, bool)
+for contour in contours:                        # even-odd: the enclosed holes stay holes
+    mask ^= MatplotlibPath(numpy.array(contour + [contour[0]]),
+                           [MatplotlibPath.MOVETO] + [MatplotlibPath.LINETO]*(len(contour)-1)
+                           + [MatplotlibPath.CLOSEPOLY]).contains_points(grid)
+mask = mask.reshape(options.height, WIDTH)
+distance = distance_transform_edt(mask)
+print(f'raster {WIDTH}x{options.height}, {mask.sum()} ink px', file=sys.stderr)
 
 # ── 2. the skeleton, as a graph ─────────────────────────────────────────
-sk = skeletonize(mask)
-pix = set(map(tuple, np.argwhere(sk)))
-def nbrs(p):
-    y, x = p
-    return [(y+dy, x+dx) for dy in (-1, 0, 1) for dx in (-1, 0, 1)
-            if (dy or dx) and (y+dy, x+dx) in pix]
-special = np.zeros_like(sk)
-for p in pix:
-    if len(nbrs(p)) != 2: special[p] = True
-lab, _ = label(special, structure=np.ones((3, 3)))
-node_of = {p: int(lab[p]) for p in pix if special[p]}
+skeleton = skeletonize(mask)
+pixels = set(map(tuple, numpy.argwhere(skeleton)))
+def neighbours(pixel):
+    y, x = pixel
+    return [(y+step_y, x+step_x) for step_y in (-1, 0, 1) for step_x in (-1, 0, 1)
+            if (step_y or step_x) and (y+step_y, x+step_x) in pixels]
+special = numpy.zeros_like(skeleton)
+for pixel in pixels:
+    if len(neighbours(pixel)) != 2: special[pixel] = True
+junctions, _ = label(special, structure=numpy.ones((3, 3)))
+node_of = {pixel: int(junctions[pixel]) for pixel in pixels if special[pixel]}
 
 edges, walked = [], set()
-for p in list(node_of):
-    for q in nbrs(p):
-        if q in node_of and node_of[q] == node_of[p]: continue
-        if (p, q) in walked: continue
-        chain, prev, cur = [p, q], p, q
-        while cur not in node_of:
-            nxt = [r for r in nbrs(cur) if r != prev]
-            if not nxt: break
-            prev, cur = cur, nxt[0]; chain.append(cur)
-        walked.add((p, q)); walked.add((chain[-1], chain[-2]))
-        edges.append([node_of[p], node_of.get(cur, -len(edges)-1), chain])
-seen, uniq = set(), []
-for u, v, ch in edges:
-    k = (min(ch[0], ch[-1]), max(ch[0], ch[-1]), len(ch))
-    if k not in seen: seen.add(k); uniq.append([u, v, ch])
-edges = uniq
+for pixel in list(node_of):
+    for neighbour in neighbours(pixel):
+        if neighbour in node_of and node_of[neighbour] == node_of[pixel]: continue
+        if (pixel, neighbour) in walked: continue
+        chain, previous, current = [pixel, neighbour], pixel, neighbour
+        while current not in node_of:
+            onward = [candidate for candidate in neighbours(current) if candidate != previous]
+            if not onward: break
+            previous, current = current, onward[0]; chain.append(current)
+        walked.add((pixel, neighbour)); walked.add((chain[-1], chain[-2]))
+        edges.append([node_of[pixel], node_of.get(current, -len(edges)-1), chain])
+seen, unique = set(), []
+for start, end, chain in edges:
+    key = (min(chain[0], chain[-1]), max(chain[0], chain[-1]), len(chain))
+    if key not in seen: seen.add(key); unique.append([start, end, chain])
+edges = unique
 
-def degree(n): return sum((e[0] == n) + (e[1] == n) for e in edges)
+def degree(node): return sum((edge[0] == node) + (edge[1] == node) for edge in edges)
 
 for _ in range(40):        # a crossing often skeletonises as two Y's and a stub
-    for e in list(edges):
-        u, v, ch = e
-        if u != v and len(ch) <= 45 and degree(u) >= 3 and degree(v) >= 3:
-            edges.remove(e)
-            for f in edges:
-                if f[0] == v: f[0] = u
-                if f[1] == v: f[1] = u
+    for edge in list(edges):
+        start, end, chain = edge
+        if start != end and len(chain) <= 45 and degree(start) >= 3 and degree(end) >= 3:
+            edges.remove(edge)
+            for other in edges:
+                if other[0] == end: other[0] = start
+                if other[1] == end: other[1] = start
             break
     else: break
 for _ in range(40):        # spurs off a junction are raster noise, not strokes
-    for e in list(edges):
-        u, v, ch = e
-        if (degree(u) == 1 and degree(v) >= 3 or degree(v) == 1 and degree(u) >= 3) and len(ch) < 60:
-            edges.remove(e); break
+    for edge in list(edges):
+        start, end, chain = edge
+        if (degree(start) == 1 and degree(end) >= 3 or degree(end) == 1 and degree(start) >= 3) and len(chain) < 60:
+            edges.remove(edge); break
     else: break
-nodes = sorted({n for e in edges for n in e[:2]})
-print(f'{len(edges)} edges, degrees {sorted(degree(n) for n in nodes)}', file=sys.stderr)
-assert sum(degree(n) % 2 for n in nodes) == 2, 'a pen stroke has exactly two loose ends'
+nodes = sorted({node for edge in edges for node in edge[:2]})
+print(f'{len(edges)} edges, degrees {sorted(degree(node) for node in nodes)}', file=sys.stderr)
+assert sum(degree(node) % 2 for node in nodes) == 2, 'a pen stroke has exactly two loose ends'
 
 # ── 3. the Eulerian trail: straight through every crossing ──────────────
-def outward(ei, end, k=14):
-    ch = edges[ei][2]
-    seq = ch[:k] if end == 0 else ch[-k:][::-1]
-    d = np.array(seq[-1], float) - np.array(seq[0], float)
-    return d / max(np.hypot(*d), 1e-9)
+def outward(edge_index, end, span=14):
+    chain = edges[edge_index][2]
+    sequence = chain[:span] if end == 0 else chain[-span:][::-1]
+    direction = numpy.array(sequence[-1], float) - numpy.array(sequence[0], float)
+    return direction / max(numpy.hypot(*direction), 1e-9)
 
-inc = {n: [] for n in nodes}
-for i, (u, v, _) in enumerate(edges):
-    inc[u].append((i, 0)); inc[v].append((i, 1))
+incident = {node: [] for node in nodes}
+for index, (start, end, _) in enumerate(edges):
+    incident[start].append((index, 0)); incident[end].append((index, 1))
 partner = {}
-for n, items in inc.items():
+for node, items in incident.items():
     free = list(items)
     while len(free) >= 2:                      # the straightest pair goes together
-        best = min(((float(outward(*free[x]) @ outward(*free[y])), x, y)
-                    for x in range(len(free)) for y in range(x+1, len(free))))
-        _, x, y = best
-        partner[free[x]] = free[y]; partner[free[y]] = free[x]
-        for i in sorted((x, y), reverse=True): free.pop(i)
+        best = min(((float(outward(*free[first]) @ outward(*free[second])), first, second)
+                    for first in range(len(free)) for second in range(first+1, len(free))))
+        _, first, second = best
+        partner[free[first]] = free[second]; partner[free[second]] = free[first]
+        for index in sorted((first, second), reverse=True): free.pop(index)
     if free: partner[free[0]] = None
-loose = [k for k, v in partner.items() if v is None]
+loose = [key for key, value in partner.items() if value is None]
 
 path, used, at = [], set(), loose[0]
 while at is not None and at[0] not in used:
-    ei, end = at
-    seq = edges[ei][2] if end == 0 else edges[ei][2][::-1]
-    path += seq if not path else seq[1:]
-    used.add(ei)
-    at = partner.get((ei, 1 - end))
+    edge_index, end = at
+    sequence = edges[edge_index][2] if end == 0 else edges[edge_index][2][::-1]
+    path += sequence if not path else sequence[1:]
+    used.add(edge_index)
+    at = partner.get((edge_index, 1 - end))
 assert len(used) == len(edges), f'the trail missed {len(edges)-len(used)} edges'
 print(f'pen path {len(path)} px, all {len(edges)} edges', file=sys.stderr)
 
 crossings = []
-for n in nodes:
-    if degree(n) >= 4:
-        px = np.array([q for q, m in node_of.items() if m == n], float)
-        crossings.append((px[:, 0].mean(), px[:, 1].mean()))
+for node in nodes:
+    if degree(node) >= 4:
+        members = numpy.array([pixel for pixel, owner in node_of.items() if owner == node], float)
+        crossings.append((members[:, 0].mean(), members[:, 1].mean()))
 
 # ── 4. centreline and width, straightened across the crossings ──────────
-def resample(arr, n):
-    d = np.r_[0, np.cumsum(np.hypot(*np.diff(arr, axis=0).T))]
-    t = np.linspace(0, d[-1], n)
-    return np.column_stack([np.interp(t, d, arr[:, 0]), np.interp(t, d, arr[:, 1])])
+def resample(array, count):
+    arc_length = numpy.r_[0, numpy.cumsum(numpy.hypot(*numpy.diff(array, axis=0).T))]
+    stations = numpy.linspace(0, arc_length[-1], count)
+    return numpy.column_stack([numpy.interp(stations, arc_length, array[:, 0]),
+                               numpy.interp(stations, arc_length, array[:, 1])])
 
-p = np.array(path, float)[:, ::-1]                       # (row, col) -> (x, y)
-p = uniform_filter1d(resample(uniform_filter1d(p, 9, axis=0, mode='nearest'), 600),
-                     7, axis=0, mode='nearest')
-raw = uniform_filter1d(edt[np.clip(p[:, 1].astype(int), 0, edt.shape[0]-1),
-                           np.clip(p[:, 0].astype(int), 0, edt.shape[1]-1)], 9, mode='nearest')
+centreline = numpy.array(path, float)[:, ::-1]           # (row, col) -> (x, y)
+centreline = uniform_filter1d(resample(uniform_filter1d(centreline, 9, axis=0, mode='nearest'), 600),
+                              7, axis=0, mode='nearest')
+raw = uniform_filter1d(distance[numpy.clip(centreline[:, 1].astype(int), 0, distance.shape[0]-1),
+                                numpy.clip(centreline[:, 0].astype(int), 0, distance.shape[1]-1)], 9, mode='nearest')
 
 TIP = 55                                                 # the two ends are terminals, not crossings
-merge = np.zeros(len(p), bool)
-for cy, cx in crossings:
-    merge |= np.hypot(p[:, 0] - cx, p[:, 1] - cy) < 2.1 * edt[int(round(cy)), int(round(cx))]
+merge = numpy.zeros(len(centreline), bool)
+for crossing_y, crossing_x in crossings:
+    merge |= (numpy.hypot(centreline[:, 0] - crossing_x, centreline[:, 1] - crossing_y)
+              < 2.1 * distance[int(round(crossing_y)), int(round(crossing_x))])
 merge[:TIP] = merge[-TIP:] = False
-idx, good = np.arange(len(p)), ~merge
-for col in (0, 1):
-    p[merge, col] = np.interp(idx[merge], idx[good], p[good, col])
-w = uniform_filter1d(minimum_filter1d(raw, 15, mode='nearest'), 15, mode='nearest')
-w[merge] = np.interp(idx[merge], idx[good], w[good])
-w = uniform_filter1d(w, 13, mode='nearest')
-p = uniform_filter1d(p, 7, axis=0, mode='nearest')
-ramp = np.linspace(1, 0, TIP)
-w[:TIP] = raw[:TIP]*ramp + w[:TIP]*(1-ramp)
-w[-TIP:] = raw[-TIP:]*ramp[::-1] + w[-TIP:]*(1-ramp[::-1])
+indices, good = numpy.arange(len(centreline)), ~merge
+for column in (0, 1):
+    centreline[merge, column] = numpy.interp(indices[merge], indices[good], centreline[good, column])
+half_width = uniform_filter1d(minimum_filter1d(raw, 15, mode='nearest'), 15, mode='nearest')
+half_width[merge] = numpy.interp(indices[merge], indices[good], half_width[good])
+half_width = uniform_filter1d(half_width, 13, mode='nearest')
+centreline = uniform_filter1d(centreline, 7, axis=0, mode='nearest')
+ramp = numpy.linspace(1, 0, TIP)
+half_width[:TIP] = raw[:TIP]*ramp + half_width[:TIP]*(1-ramp)
+half_width[-TIP:] = raw[-TIP:]*ramp[::-1] + half_width[-TIP:]*(1-ramp[::-1])
 
-d1 = np.gradient(p, axis=0); d2 = np.gradient(d1, axis=0)
-kappa = uniform_filter1d(np.abs(d1[:, 0]*d2[:, 1] - d1[:, 1]*d2[:, 0])
-                         / np.maximum(np.hypot(*d1.T)**3, 1e-9), 21, mode='nearest')
-w = uniform_filter1d(np.minimum(w, 0.85/np.maximum(kappa, 1e-6)), 9, mode='nearest')
-print(f'{merge.sum()} of {len(p)} samples inside a crossing; '
-      f'half-width {w.min():.1f}…{w.max():.1f} px', file=sys.stderr)
+velocity = numpy.gradient(centreline, axis=0); acceleration = numpy.gradient(velocity, axis=0)
+curvature = uniform_filter1d(numpy.abs(velocity[:, 0]*acceleration[:, 1] - velocity[:, 1]*acceleration[:, 0])
+                             / numpy.maximum(numpy.hypot(*velocity.T)**3, 1e-9), 21, mode='nearest')
+half_width = uniform_filter1d(numpy.minimum(half_width, 0.85/numpy.maximum(curvature, 1e-6)), 9, mode='nearest')
+print(f'{merge.sum()} of {len(centreline)} samples inside a crossing; '
+      f'half-width {half_width.min():.1f}…{half_width.max():.1f} px', file=sys.stderr)
 
 # ── 5. the outline: one side out, round the end, the other side back ────
-t = d1 / np.hypot(*d1.T)[:, None]
-n = np.column_stack([-t[:, 1], t[:, 0]])
+tangents = velocity / numpy.hypot(*velocity.T)[:, None]
+normals = numpy.column_stack([-tangents[:, 1], tangents[:, 0]])
 
-def cap(centre, normal, through, radius, k=16):
+def cap(centre, normal, through, radius, steps=16):
     """the half circle from +normal to -normal that goes the way of `through`"""
-    a0 = np.arctan2(normal[1], normal[0])
-    sweep = max((np.pi, -np.pi), key=lambda s:
-                float(np.array([np.cos(a0+s/2), np.sin(a0+s/2)]) @ through))
-    ang = a0 + np.linspace(0, sweep, k)
-    return centre + radius*np.column_stack([np.cos(ang), np.sin(ang)])
+    start_angle = numpy.arctan2(normal[1], normal[0])
+    sweep = max((numpy.pi, -numpy.pi), key=lambda candidate:
+                float(numpy.array([numpy.cos(start_angle+candidate/2), numpy.sin(start_angle+candidate/2)]) @ through))
+    angles = start_angle + numpy.linspace(0, sweep, steps)
+    return centre + radius*numpy.column_stack([numpy.cos(angles), numpy.sin(angles)])
 
-outline = np.vstack([p + n*w[:, None],
-                     cap(p[-1], n[-1], t[-1], w[-1])[1:-1],
-                     (p - n*w[:, None])[::-1],
-                     cap(p[0], -n[0], -t[0], w[0])[1:-1]])
+outline = numpy.vstack([centreline + normals*half_width[:, None],
+                        cap(centreline[-1], normals[-1], tangents[-1], half_width[-1])[1:-1],
+                        (centreline - normals*half_width[:, None])[::-1],
+                        cap(centreline[0], -normals[0], -tangents[0], half_width[0])[1:-1]])
 
-o = resample(np.vstack([outline, outline[0]]), a.n + 1)[:a.n]
-cx, cy = (o[:, 0].min()+o[:, 0].max())/2, (o[:, 1].min()+o[:, 1].max())/2
-s = a.size / max(np.ptp(o[:, 0]), np.ptp(o[:, 1]))
-o = (o - [cx, cy]) * s
-print(f'{a.n} points, {np.ptp(o[:,0]):.2f} x {np.ptp(o[:,1]):.2f} units', file=sys.stderr)
+curve = resample(numpy.vstack([outline, outline[0]]), options.samples + 1)[:options.samples]
+centre_x, centre_y = (curve[:, 0].min()+curve[:, 0].max())/2, (curve[:, 1].min()+curve[:, 1].max())/2
+scale = options.size / max(numpy.ptp(curve[:, 0]), numpy.ptp(curve[:, 1]))
+curve = (curve - [centre_x, centre_y]) * scale
+print(f'{options.samples} points, {numpy.ptp(curve[:,0]):.2f} x {numpy.ptp(curve[:,1]):.2f} units', file=sys.stderr)
 
 print('  let clef = (')
-for i in range(0, a.n, 4):
-    print('    ' + ' '.join(f'({x:g}, {y:g}),' for x, y in np.round(o[i:i+4], 4)))
+for row in range(0, options.samples, 4):
+    print('    ' + ' '.join(f'({x:g}, {y:g}),' for x, y in numpy.round(curve[row:row+4], 4)))
 print('  )')
 
-if a.plot:
+if options.plot:
     import matplotlib; matplotlib.use('Agg')
-    import matplotlib.pyplot as plt
-    fig, ax = plt.subplots(1, 3, figsize=(11, 9), facecolor='#111318')
-    ax[0].imshow(mask, origin='lower', cmap='bone', alpha=.35)
-    ax[0].scatter(p[:, 0], p[:, 1], c=np.arange(len(p)), cmap='plasma', s=1.6)
-    ax[0].scatter([c[1] for c in crossings], [c[0] for c in crossings], c='#66d9e8', s=30)
-    ax[0].set_title('pen path and its crossings', color='w')
-    ax[1].imshow(mask, origin='lower', cmap='bone', alpha=.25)
-    ax[1].plot(outline[:, 0], outline[:, 1], color='#7aa2ff', lw=1.2)
-    ax[1].set_title('offset outline', color='w')
-    z = o[:, 0] + 1j*o[:, 1]
-    c = np.fft.fft(z)/a.n; f = np.fft.fftfreq(a.n, 1/a.n).astype(int)
-    keep = np.argsort(-np.abs(c))[:75]
-    tt = np.linspace(0, 2*np.pi, 3000)
-    rec = sum(c[k]*np.exp(1j*f[k]*tt) for k in keep)
-    ax[2].plot(z.real, z.imag, color='#8992a5', lw=.7)
-    ax[2].plot(rec.real, rec.imag, color='#7aa2ff', lw=1.4)
-    ax[2].set_title(f'75 harmonics (freq ±{abs(f[keep]).max()})', color='w')
-    ax[2].set_aspect('equal')
-    for x in ax: x.axis('off')
-    plt.tight_layout(); plt.savefig(a.plot, dpi=85, facecolor='#111318')
-    print(f'wrote {a.plot}', file=sys.stderr)
+    import matplotlib.pyplot as pyplot
+    figure, axes = pyplot.subplots(1, 3, figsize=(11, 9), facecolor='#111318')
+    axes[0].imshow(mask, origin='lower', cmap='bone', alpha=.35)
+    axes[0].scatter(centreline[:, 0], centreline[:, 1], c=numpy.arange(len(centreline)), cmap='plasma', s=1.6)
+    axes[0].scatter([crossing[1] for crossing in crossings], [crossing[0] for crossing in crossings], c='#66d9e8', s=30)
+    axes[0].set_title('pen path and its crossings', color='w')
+    axes[1].imshow(mask, origin='lower', cmap='bone', alpha=.25)
+    axes[1].plot(outline[:, 0], outline[:, 1], color='#7aa2ff', lw=1.2)
+    axes[1].set_title('offset outline', color='w')
+    complex_curve = curve[:, 0] + 1j*curve[:, 1]
+    coefficients = numpy.fft.fft(complex_curve)/options.samples
+    frequencies = numpy.fft.fftfreq(options.samples, 1/options.samples).astype(int)
+    keep = numpy.argsort(-numpy.abs(coefficients))[:75]
+    times = numpy.linspace(0, 2*numpy.pi, 3000)
+    reconstruction = sum(coefficients[harmonic]*numpy.exp(1j*frequencies[harmonic]*times) for harmonic in keep)
+    axes[2].plot(complex_curve.real, complex_curve.imag, color='#8992a5', lw=.7)
+    axes[2].plot(reconstruction.real, reconstruction.imag, color='#7aa2ff', lw=1.4)
+    axes[2].set_title(f'75 harmonics (freq ±{abs(frequencies[keep]).max()})', color='w')
+    axes[2].set_aspect('equal')
+    for axis in axes: axis.axis('off')
+    pyplot.tight_layout(); pyplot.savefig(options.plot, dpi=85, facecolor='#111318')
+    print(f'wrote {options.plot}', file=sys.stderr)

@@ -72,7 +72,7 @@
 /// every duration, whoever wrote it.
 /// -> array
 // Once tween is published, replace the next line with #import "@preview/tween:0.1.0" as _tween
-#import "@preview/elembic:1.1.1" as _e
+#import "@preview/elembic:1.1.1" as _elembic
 #import "@local/tween:0.1.0" as _tween
 
 // The player's own markup: everything the reader sees that is not the deck.
@@ -94,40 +94,42 @@
 /// missing from the other.
 
 /// `html` carrying the transition types given, in order.
-#let _type(..t) = "html" + t.pos().map(x => ":active-view-transition-type(" + x + ")").join()
+#let _type(..names) = "html" + names.pos().map(name => ":active-view-transition-type(" + name + ")").join()
 
 /// The same role on a one-sided mark rather than on the page: the mark carries
 /// the effect as a class, so the type is only the direction.
-#let _enter-mark(x) = (
-  _type("fwd") + "::view-transition-new(.enter-" + x + ")",
-  _type("back") + "::view-transition-old(.enter-" + x + ")",
+#let _enter-mark(effect) = (
+  _type("fwd") + "::view-transition-new(.enter-" + effect + ")",
+  _type("back") + "::view-transition-old(.enter-" + effect + ")",
 )
-#let _leave-mark(x) = (
-  _type("fwd") + "::view-transition-old(.leave-" + x + ")",
-  _type("back") + "::view-transition-new(.leave-" + x + ")",
+#let _leave-mark(effect) = (
+  _type("fwd") + "::view-transition-old(.leave-" + effect + ")",
+  _type("back") + "::view-transition-new(.leave-" + effect + ")",
 )
 
 /// The side the pair's enter effect governs: the new side forward, the old side back.
 #let _page = ("root", "vit-page")
 
-#let _enter-side(x) = (
-  _page.map(p => (
-    _type("fwd", "enter-" + x) + "::view-transition-new(" + p + ")",
-    _type("back", "enter-" + x) + "::view-transition-old(" + p + ")",
+#let _enter-side(effect) = (
+  _page.map(name => (
+    _type("fwd", "enter-" + effect) + "::view-transition-new(" + name + ")",
+    _type("back", "enter-" + effect) + "::view-transition-old(" + name + ")",
   )).flatten()
-    + _enter-mark(x)
+    + _enter-mark(effect)
 )
 
 /// The side the pair's leave effect governs: the old side forward, the new side back.
-#let _leave-side(x) = (
-  _page.map(p => (
-    _type("fwd", "leave-" + x) + "::view-transition-old(" + p + ")",
-    _type("back", "leave-" + x) + "::view-transition-new(" + p + ")",
+#let _leave-side(effect) = (
+  _page.map(name => (
+    _type("fwd", "leave-" + effect) + "::view-transition-old(" + name + ")",
+    _type("back", "leave-" + effect) + "::view-transition-new(" + name + ")",
   )).flatten()
-    + _leave-mark(x)
+    + _leave-mark(effect)
 )
 
-#let _css(sels, ..decls) = sels.join(",\n") + " {\n" + decls.pos().map(d => "  " + d + ";\n").join() + "}\n"
+#let _css(selectors, ..declarations) = (
+  selectors.join(",\n") + " {\n" + declarations.pos().map(declaration => "  " + declaration + ";\n").join() + "}\n"
+)
 
 /// Which way each wipe's front travels, as the clip at the far end: the
 /// entering side starts there, the leaving side ends there.
@@ -158,7 +160,7 @@
   to rest, vit-leave from rest to where they put it: --vit-opacity,
   --vit-transform, --vit-clip (with --vit-clip-rest, the clip at rest; when
   unset, nothing is clipped; a clip at rest would cut the ink overflow the
-  snapshots carry, so only the wipes set it), --vit-s-away (the
+  snapshots carry, so only the wipes set it), --vit-scale-away (the
   magnification away from rest, for the zoom's focus), --vit-timing. A side
   with nothing set holds. A rule that names root sets the variables on
   the root's own image, never on html: the marks' images would inherit
@@ -224,7 +226,7 @@
   another entrance the old page fades out for real. */
   _css(_enter-side("fade") + _leave-side("fade"), "--vit-opacity: 0"),
   _css(
-    _page.map(p => _type("enter-fade", "leave-fade") + "::view-transition-old(" + p + ")"),
+    _page.map(name => _type("enter-fade", "leave-fade") + "::view-transition-old(" + name + ")"),
     "--vit-opacity: 1",
   ),
 
@@ -248,7 +250,7 @@
   that condenses as the side lands; a transition can set zoom to start
   nearer or further. The blur is the Gaussian with the
   disc's RMS radius, σ = c/4, and an image's filter is applied in its own
-  pixels, before its transform, hence σ/s. --vit-s is the magnification
+  pixels, before its transform, hence σ/s. --vit-scale is the magnification
   itself, registered so that it interpolates alongside the transform and
   the blur is recomputed from it every frame. */
   _css(_enter-side("slide"), "--vit-transform: translateX(var(--vit-push, 100%))"),
@@ -270,8 +272,8 @@
     "--vit-aperture: calc(var(--vit-box, var(--vit-stage)) / 4)",
     "--vit-opacity: 0",
     "--vit-transform: scale(var(--vit-zoom, 3))",
-    "--vit-s-away: var(--vit-zoom, 3)",
-    "filter: blur(calc(var(--vit-aperture) / 4 * (var(--vit-s) - 1) / var(--vit-s)))",
+    "--vit-scale-away: var(--vit-zoom, 3)",
+    "filter: blur(calc(var(--vit-aperture) / 4 * (var(--vit-scale) - 1) / var(--vit-scale)))",
   ),
 
   /* wipe-*: reveal, named by the direction the front travels (wipe-up sweeps
@@ -280,9 +282,9 @@
   box; back runs the front the other way. */
   _wipes
     .pairs()
-    .map(((w, ends)) => (
-      _css(_enter-side(w), "--vit-clip: " + ends.first(), "--vit-clip-rest: inset(0)")
-        + _css(_leave-side(w), "--vit-clip: " + ends.last(), "--vit-clip-rest: inset(0)")
+    .map(((wipe, ends)) => (
+      _css(_enter-side(wipe), "--vit-clip: " + ends.first(), "--vit-clip-rest: inset(0)")
+        + _css(_leave-side(wipe), "--vit-clip: " + ends.last(), "--vit-clip-rest: inset(0)")
     ))
     .join(),
 
@@ -294,7 +296,7 @@
   html:active-view-transition-type(overview) .vit-mark {
     view-transition-name: none !important;
   }
-  @property --vit-s {
+  @property --vit-scale {
     syntax: "<number>";
     inherits: false;
     initial-value: 1;
@@ -304,13 +306,13 @@
       opacity: var(--vit-opacity, 1);
       transform: var(--vit-transform, none);
       clip-path: var(--vit-clip, none);
-      --vit-s: var(--vit-s-away, 1);
+      --vit-scale: var(--vit-scale-away, 1);
     }
     to {
       opacity: 1;
       transform: none;
       clip-path: var(--vit-clip-rest, none);
-      --vit-s: 1;
+      --vit-scale: 1;
     }
   }
   @keyframes vit-leave {
@@ -318,13 +320,13 @@
       opacity: 1;
       transform: none;
       clip-path: var(--vit-clip-rest, none);
-      --vit-s: 1;
+      --vit-scale: 1;
     }
     to {
       opacity: var(--vit-opacity, 1);
       transform: var(--vit-transform, none);
       clip-path: var(--vit-clip, none);
-      --vit-s: var(--vit-s-away, 1);
+      --vit-scale: var(--vit-scale-away, 1);
     }
   }
   ```.text,
@@ -345,8 +347,8 @@
 /// means). Going back replays the pair in reverse.
 /// -> none | dictionary
 /// The four numbers of a cubic Bézier, as `deck(easing:)` takes them.
-#let _bezier(e) = assert(
-  type(e) == array and e.len() == 4 and e.all(v => type(v) in (int, float)),
+#let _bezier(easing) = assert(
+  type(easing) == array and easing.len() == 4 and easing.all(number => type(number) in (int, float)),
   message: "easing must be the four numbers of a cubic Bézier, like (0.32, 0.72, 0, 1)",
 )
 
@@ -357,11 +359,11 @@
 /// travel (a negative distance sends them the other way).
 /// -> dictionary
 #let _knobs = {
-  let k = (:)
-  for m in (read("web/deck.css") + _effects).matches(regex("var\(\s*--vit-([a-z0-9-]+)")) {
-    k.insert(m.captures.first(), true)
+  let knobs = (:)
+  for match in (read("web/deck.css") + _effects).matches(regex("var\(\s*--vit-([a-z0-9-]+)")) {
+    knobs.insert(match.captures.first(), true)
   }
-  k
+  knobs
 }
 
 /// A setting as CSS writes it: a number is a number, and for `duration` the
@@ -371,14 +373,14 @@
 /// -> str
 #let _css-value(
   /// -> str
-  k,
+  name,
   /// -> int | float | str | array | color | ratio | length | angle
-  v,
+  value,
 ) = {
-  let t = type(v)
-  if t == str { v } else if t == alignment {
+  let kind = type(value)
+  if kind == str { value } else if kind == alignment {
     // an anchor is a corner, and CSS writes a corner as two percentages
-    let pc = (
+    let percentages = (
       left: "0%",
       center: "50%",
       right: "100%",
@@ -386,69 +388,74 @@
       horizon: "50%",
       bottom: "100%",
     )
-    pc.at(repr(v.x), default: "50%") + " " + pc.at(repr(v.y), default: "50%")
-  } else if t in (int, float) {
-    str(v) + if k == "duration" { "ms" }
-  } else if t == array {
-    _bezier(v)
-    "cubic-bezier(" + v.map(str).join(", ") + ")"
-  } else if t == color { v.to-hex() } else if t in (ratio, length, angle) { repr(v) } else {
+    percentages.at(repr(value.x), default: "50%") + " " + percentages.at(repr(value.y), default: "50%")
+  } else if kind in (int, float) {
+    str(value) + if name == "duration" { "ms" }
+  } else if kind == array {
+    _bezier(value)
+    "cubic-bezier(" + value.map(str).join(", ") + ")"
+  } else if kind == color { value.to-hex() } else if kind in (ratio, length, angle) { repr(value) } else {
     panic(
       "a transition setting is a number, a string, a colour or the four numbers of a cubic Bézier; "
-        + k
+        + name
         + " is a "
-        + str(t),
+        + str(kind),
     )
   }
 }
 
 #let _pair(
   /// -> none | str | dictionary
-  t,
+  transition,
 ) = {
-  let knob(k, v) = {
+  let knob(name, value) = {
     assert(
-      k in _knobs,
+      name in _knobs,
       message: "unknown transition setting "
-        + repr(k)
+        + repr(name)
         + "; the settings are the variables deck.css reads: "
         + repr(_knobs.keys().sorted()),
     )
-    _css-value(k, v)
+    _css-value(name, value)
   }
   /// One side: a name, or a name with settings of its own.
-  let side(x) = {
-    if type(x) == str {
-      assert(x in transitions, message: "a transition effect must be one of " + repr(transitions))
-      return (effect: x, vars: (:))
+  let side(given) = {
+    if type(given) == str {
+      assert(given in transitions, message: "a transition effect must be one of " + repr(transitions))
+      return (effect: given, settings: (:))
     }
     assert(
-      type(x) == dictionary and "effect" in x,
+      type(given) == dictionary and "effect" in given,
       message: "one side of a transition is an effect name, or (effect: name, …settings)",
     )
-    assert(x.effect in transitions, message: "a transition effect must be one of " + repr(transitions))
+    assert(given.effect in transitions, message: "a transition effect must be one of " + repr(transitions))
     (
-      effect: x.effect,
-      vars: (:) + x.pairs().filter(((k, v)) => k != "effect").map(((k, v)) => (k, knob(k, v))).to-dict(),
+      effect: given.effect,
+      settings: (:)
+        + given
+          .pairs()
+          .filter(((name, value)) => name != "effect")
+          .map(((name, value)) => (name, knob(name, value)))
+          .to-dict(),
     )
   }
-  if t == none { return none }
-  if type(t) == str { return (enter: side(t), leave: side(t), vars: (:)) }
-  assert(type(t) == dictionary, message: "a transition is a name, or a dictionary naming its effects and settings")
-  let named = t.keys().filter(k => k in ("effect", "enter", "leave")).sorted()
+  if transition == none { return none }
+  if type(transition) == str { return (enter: side(transition), leave: side(transition), settings: (:)) }
+  assert(type(transition) == dictionary, message: "a transition is a name, or a dictionary naming its effects and settings")
+  let named = transition.keys().filter(name => name in ("effect", "enter", "leave")).sorted()
   assert(
     named == ("effect",) or named == ("enter", "leave"),
     message: "a transition names its effects as effect: name (the same both ways) or enter: name, leave: name",
   )
-  let p = if named == ("effect",) { (enter: side(t.effect), leave: side(t.effect)) } else {
-    (enter: side(t.enter), leave: side(t.leave))
+  let pair = if named == ("effect",) { (enter: side(transition.effect), leave: side(transition.effect)) } else {
+    (enter: side(transition.enter), leave: side(transition.leave))
   }
-  let vars = (:)
-  for (k, v) in t {
-    if k in ("effect", "enter", "leave") { continue }
-    vars.insert(k, knob(k, v))
+  let settings = (:)
+  for (name, value) in transition {
+    if name in ("effect", "enter", "leave") { continue }
+    settings.insert(name, knob(name, value))
   }
-  p + (vars: vars)
+  pair + (settings: settings)
 }
 
 /// The name a bundle of settings goes by: a view transition type on a page's
@@ -461,9 +468,16 @@
   /// -> none | str
   role,
   /// -> dictionary
-  vars,
+  settings,
 ) = {
-  ("set-" + if role != none { role + "-" } + vars.pairs().map(((k, v)) => k + "-" + v).join("-"))
+  // in the settings' own order, not the order they were written in: the same
+  // settings are the same rule, and two occurrences of a mark that say the same
+  // thing agree
+  (
+    "set-"
+      + if role != none { role + "-" }
+      + settings.pairs().sorted(key: ((name, _)) => name).map(((name, value)) => name + "-" + value).join("-")
+  )
     .replace(regex("[^A-Za-z0-9-]+"), "-")
     .trim("-", at: end)
 }
@@ -481,10 +495,10 @@
   /// -> none | str
   role,
   /// -> dictionary
-  vars,
+  settings,
 ) = {
-  let tag = _tag(role, vars)
-  let sels = if role == none {
+  let tag = _tag(role, settings)
+  let selectors = if role == none {
     (
       "html:active-view-transition-type(" + tag + ")",
       "::view-transition-group(." + tag + ")",
@@ -492,24 +506,27 @@
       "::view-transition-new(." + tag + ")",
     )
   } else {
-    let (fwd, back) = if role == "enter" { ("new", "old") } else { ("old", "new") }
-    let t(dir, side, what) = (
-      "html:active-view-transition-type(" + dir + ")" + what + "::view-transition-" + side + "("
+    let (forward, back) = if role == "enter" { ("new", "old") } else { ("old", "new") }
+    let prefix(direction, side, what) = (
+      "html:active-view-transition-type(" + direction + ")" + what + "::view-transition-" + side + "("
     )
     // Two expressions, not one split over two lines: in Typst a line that
     // starts with `+` is a new expression, a unary plus on an array.
-    let pages = _page.map(p => (
-      t("fwd", fwd, ":active-view-transition-type(" + tag + ")") + p + ")",
-      t("back", back, ":active-view-transition-type(" + tag + ")") + p + ")",
+    let pages = _page.map(name => (
+      prefix("fwd", forward, ":active-view-transition-type(" + tag + ")") + name + ")",
+      prefix("back", back, ":active-view-transition-type(" + tag + ")") + name + ")",
     )).flatten()
     let marks = (
-      t("fwd", fwd, "") + "." + tag + ")",
-      t("back", back, "") + "." + tag + ")",
+      prefix("fwd", forward, "") + "." + tag + ")",
+      prefix("back", back, "") + "." + tag + ")",
     )
     pages + marks
   }
   (
-    sels.join(",\n") + " {\n" + vars.pairs().map(((k, v)) => "  --vit-" + k + ": " + v + ";\n").join() + "}\n"
+    selectors.join(",\n")
+      + " {\n"
+      + settings.pairs().map(((name, value)) => "  --vit-" + name + ": " + value + ";\n").join()
+      + "}\n"
   )
 }
 
@@ -518,11 +535,11 @@
 /// -> array
 #let _bundles(
   /// -> dictionary
-  p,
+  pair,
 ) = (
-  (if p.vars.len() > 0 { ((role: none, vars: p.vars),) } else { () })
-    + (if p.enter.vars.len() > 0 { ((role: "enter", vars: p.enter.vars),) } else { () })
-    + (if p.leave.vars.len() > 0 { ((role: "leave", vars: p.leave.vars),) } else { () })
+  (if pair.settings.len() > 0 { ((role: none, settings: pair.settings),) } else { () })
+    + (if pair.enter.settings.len() > 0 { ((role: "enter", settings: pair.enter.settings),) } else { () })
+    + (if pair.leave.settings.len() > 0 { ((role: "leave", settings: pair.leave.settings),) } else { () })
 )
 
 /// A transition as the words deck.css keys its rules on: `enter-<effect>
@@ -532,9 +549,13 @@
 /// -> str
 #let _types(
   /// -> dictionary
-  p,
+  pair,
 ) = (
-  "enter-" + p.enter.effect + " leave-" + p.leave.effect + _bundles(p).map(b => " " + _tag(b.role, b.vars)).join()
+  "enter-"
+    + pair.enter.effect
+    + " leave-"
+    + pair.leave.effect
+    + _bundles(pair).map(bundle => " " + _tag(bundle.role, bundle.settings)).join()
 )
 
 /// A transition, with every rule its settings need worked out where it is
@@ -546,10 +567,10 @@
 /// -> none | dictionary
 #let _checked(
   /// -> none | dictionary
-  p,
+  pair,
 ) = {
-  if p != none { for b in _bundles(p) { let _ = _rule(b.role, b.vars) } }
-  p
+  if pair != none { for bundle in _bundles(pair) { let _ = _rule(bundle.role, bundle.settings) } }
+  pair
 }
 
 /// Between frames of one page the layout stays put and changes incrementally,
@@ -567,13 +588,13 @@
 /// Private: a frame exists only as part of a `slide`, which is what the
 /// runtime and the step counts walk. One written on its own would be a frame
 /// no page owns.
-#let _stage = _e.element.declare(
+#let _stage = _elembic.element.declare(
   "stage",
   prefix: "@preview/vit,v0.1.0",
   doc: "One frame of a page.",
   count: none,
   fields: (
-    _e.field("body", content, required: true),
+    _elembic.field("body", content, required: true),
   ),
   display: it => {
     [#metadata(none)<vit-frame>]
@@ -611,37 +632,37 @@
 /// would be the wrong number on the document's first pass, when every answer
 /// is empty, and the whole frame with it; one pass more to settle, or none.
 /// -> content
-#let slide = _e.element.declare(
+#let slide = _elembic.element.declare(
   "slide",
   prefix: "@preview/vit,v0.1.0",
   doc: "One page of the deck: its frames, its caption and its notes.",
   count: none,
   fields: (
-    _e.field("frames", _e.types.array(content), required: true, named: true, doc: "The frames, in order."),
-    _e.field("title", _e.types.option(_e.types.union(str, content)), default: none, doc: "The caption."),
-    _e.field("note", _e.types.option(content), default: none, doc: "Speaker notes."),
+    _elembic.field("frames", _elembic.types.array(content), required: true, named: true, doc: "The frames, in order."),
+    _elembic.field("title", _elembic.types.option(_elembic.types.union(str, content)), default: none, doc: "The caption."),
+    _elembic.field("note", _elembic.types.option(content), default: none, doc: "Speaker notes."),
     // A transition set for a scope is replaced by the one a page gives, as a
     // native field would be; elembic joins two dictionaries by default, which
     // would mix the settings of one into the other.
-    _e.field("transition", _e.types.option(_e.types.union(str, dictionary)), default: none, folds: false, doc: "This page's own transition; none takes the run's."),
-    _e.field("turn", _e.types.option(_e.types.union(str, dictionary)), default: "fade", folds: false, doc: "How the pages of this run turn."),
-    _e.field("inside", bool, default: false, doc: "There is a deck around this page. Only `player` sets it."),
+    _elembic.field("transition", _elembic.types.option(_elembic.types.union(str, dictionary)), default: none, folds: false, doc: "This page's own transition; none takes the run's."),
+    _elembic.field("turn", _elembic.types.option(_elembic.types.union(str, dictionary)), default: "fade", folds: false, doc: "How the pages of this run turn."),
+    _elembic.field("inside", bool, default: false, doc: "There is a deck around this page. Only `player` sets it."),
   ),
   // the frames are the positional arguments, as many as there are; a page
   // with none is one empty frame
-  construct: orig => (..args) => {
+  construct: original => (..arguments) => {
     assert(
-      args.named().keys().all(k => k in ("title", "note", "transition")),
+      arguments.named().keys().all(name => name in ("title", "note", "transition")),
       message: "slide takes title, note and transition; the frames are positional",
     )
-    let bodies = args.pos()
+    let bodies = arguments.pos()
     if bodies.len() == 0 { bodies = ([],) }
-    let _ = _pair(args.named().at("transition", default: none))
-    orig(frames: bodies, ..args.named())
+    let _ = _pair(arguments.named().at("transition", default: none))
+    original(frames: bodies, ..arguments.named())
   },
   display: it => context {
     let own = _checked(_pair(it.transition))
-    let fx = if own == none { _checked(_pair(it.turn)) } else { own }
+    let effects = if own == none { _checked(_pair(it.turn)) } else { own }
     // The layout a frame is cut to is the deck's, and the deck builds the frame
     // itself (the show rule in `player`). All a page needs to know is that
     // there is a deck at all, and that is a field a set rule filled, not an
@@ -655,9 +676,9 @@
       // every frame carries the types of the transition into it: the first
       // frame of the page the page's (none: no transition), the others the
       // frame-to-frame one
-      let attrs(i) = (
-        if i > 0 { section + ("data-transition": _types(_frame)) } else if fx == none { section } else {
-          section + ("data-transition": _types(fx))
+      let attributes(index) = (
+        if index > 0 { section + ("data-transition": _types(_frame)) } else if effects == none { section } else {
+          section + ("data-transition": _types(effects))
         }
       )
       html.elem(
@@ -666,7 +687,7 @@
         {
           // the rules the settings need are the player's to write, once for the
           // deck (see `_sheet`)
-          it.frames.enumerate().map(((i, body)) => html.elem("section", attrs: attrs(i), _stage(body))).join()
+          it.frames.enumerate().map(((index, body)) => html.elem("section", attrs: attributes(index), _stage(body))).join()
           // notes are hidden inside the group (CSS display:none); the runtime
           // reads innerHTML
           if it.note != none { html.elem("aside", attrs: (class: "vit-note"), it.note) }
@@ -681,8 +702,8 @@
 /// How the pages under it turn, for a run of them rather than the whole deck:
 /// `#turning("slide")[ …slides… ]`, or `#show: turning("slide")` for the rest
 /// of a scope. A page that says `transition:` itself is not affected. It is a
-/// set rule on `slide`'s `turn` field (`e.set_(slide, turn: …)`), so it is in
-/// scope for its body and gone after it.
+/// set rule on `slide`'s `turn` field (`elembic.set_(slide, turn: …)`), so it
+/// is in scope for its body and gone after it.
 ///
 /// Prefer the scoped form for a run in the middle of a deck. Until Typst has
 /// custom elements of its own, an elembic set rule is a show rule, and
@@ -704,9 +725,9 @@
   let _ = _checked(_pair(transition))
   assert(scope.named().len() == 0 and scope.pos().len() <= 1, message: "turning takes a transition and, optionally, the pages it applies to")
   // The rules its settings need are written by the player, from what each page
-  // resolved to, so setting the field any other way (`e.set_(slide, turn: …)`)
-  // is the same thing.
-  let rule = _e.set_(slide, turn: transition)
+  // resolved to, so setting the field any other way
+  // (`elembic.set_(slide, turn: …)`) is the same thing.
+  let rule = _elembic.set_(slide, turn: transition)
   if scope.pos().len() == 0 { rule } else { rule(scope.pos().first()) }
 }
 
@@ -749,13 +770,13 @@
 /// sentence in the middle of running prose reflows the paragraph around it.
 ///
 /// An element (elembic): `mark(key, body)` constructs it, and what a document
-/// wants for a run of marks it sets on the fields, `#show: e.set_(mark,
+/// wants for a run of marks it sets on the fields, `#show: elembic.set_(mark,
 /// transition: "rise")`, the way `turning` does for pages. Fields:
 ///
 /// - `key`: the name. Same name on two adjacent pages = one pair. Letters,
 ///   digits, `_` and `-` (it becomes a CSS `view-transition-name`).
 /// - `body`: what the object is. Several states of one drawing are `tween`'s,
-///   not a mark's: `mark(key, tween(s0, s1, …))`. To hide a mark, `veil` rather
+///   not a mark's: `mark(key, tween(state-1, state-2, …))`. To hide a mark, `veil` rather
 ///   than `hide`: the deck gives every marked region an element of its own, and
 ///   a bare `hide` leaves it giving one to a region the page meant to drop.
 /// - `transition`: this object's own enter/leave effect: a name from
@@ -778,8 +799,9 @@
 ///   `easing`, `zoom`, `push`; see `transitions`) and apply to this mark alone,
 ///   whatever pace the page keeps.
 /// - `stack`: which stack of layers this is one of, as `layers` says: `(key,
-///   index)`. The deck aligns a stack by the point its layers share, and
-///   everything drawn inside a layer moves with it.
+///   index)`. A layer that is on two frames changes its box when the others
+///   around it change, and the deck holds it at a named point it has on both
+///   while it glides (see `layers`).
 /// - `block`: how the identity is held: in a box (the default), or in a block.
 ///   A box is what lets a mark sit inside a sentence or a formula. But a box is
 ///   only as tall as the glyphs in it, where a line is as tall as the line. So
@@ -792,52 +814,56 @@
 ///   block-level, so it is wrong inside a sentence, which is why it is not the
 ///   default.
 /// -> content
-#let mark = _e.element.declare(
+#let mark = _elembic.element.declare(
   "mark",
   prefix: "@preview/vit,v0.1.0",
   doc: "One object, named, that the browser pairs across pages.",
   // an element's own counter is an element per instance, and nothing counts marks
   count: none,
   fields: (
-    _e.field("key", str, required: true, doc: "The name: letters, digits, _ and -."),
-    _e.field("body", content, required: true, doc: "What the object is."),
+    _elembic.field("key", str, required: true, doc: "The name: letters, digits, _ and -."),
+    _elembic.field("body", content, required: true, doc: "What the object is."),
     // replaced, not joined, by the one a mark gives (see `slide`)
-    _e.field("transition", _e.types.option(_e.types.union(str, dictionary)), default: none, folds: false, doc: "This object's own enter/leave effect; none folds it into the page."),
-    _e.field("stack", _e.types.option(array), default: none, folds: false, doc: "Which stack of layers this is one of: (key, index)."),
-    _e.field("block", bool, default: false, doc: "Hold the identity in an unbreakable block rather than a box."),
+    _elembic.field("transition", _elembic.types.option(_elembic.types.union(str, dictionary)), default: none, folds: false, doc: "This object's own enter/leave effect; none folds it into the page."),
+    _elembic.field("stack", _elembic.types.option(array), default: none, folds: false, doc: "Which stack of layers this is one of: (key, index)."),
+    _elembic.field("block", bool, default: false, doc: "Hold the identity in an unbreakable block rather than a box."),
     // what the deck says, set for a scope like any field: never an argument
-    _e.field("html", bool, default: false, doc: "The document is an HTML one. The deck sets it (`player`)."),
-    _e.field("veiled", bool, default: false, doc: "Under a `veil`: keeps its place, shows nothing, gets no element."),
+    _elembic.field("html", bool, default: false, doc: "The document is an HTML one. The deck sets it (`player`)."),
+    _elembic.field("veiled", bool, default: false, doc: "Under a `veil`: keeps its place, shows nothing, gets no element."),
   ),
   // what is wrong is said where it is written, not when the page is laid out
-  construct: orig => (..args) => {
-    assert("html" not in args.named() and "veiled" not in args.named(), message: "html and veiled are the deck's to set (player, veil), not an argument")
-    let key = args.pos().at(0, default: none)
+  construct: original => (..arguments) => {
+    assert(
+      "html" not in arguments.named() and "veiled" not in arguments.named(),
+      message: "html and veiled are set by the deck (player, veil), not given as arguments",
+    )
+    let key = arguments.pos().at(0, default: none)
     assert(
       type(key) == str and key.match(regex("^[A-Za-z0-9_-]+$")) != none,
       message: "a mark key is letters, digits, _ and -: " + repr(key),
     )
-    let _ = _pair(args.named().at("transition", default: none))
-    orig(..args)
+    let _ = _pair(arguments.named().at("transition", default: none))
+    original(..arguments)
   },
   display: it => {
     let key = it.key
     let stack = it.stack
     let body = it.body
-    let fx = _checked(_pair(it.transition))
+    let effects = _checked(_pair(it.transition))
     // `block` is the field here, so the element has to be named through `std`
     let hold = if it.block { std.block.with(breakable: false) } else { std.box }
     // whether this is inside a drawing's states is the drawing's own field
     // (`tween`'s `nested`, set by its `inner`), read off the style chain here
-    _e.get(g => if g(_tween.tween).nested {
+    _elembic.get(styles => if styles(_tween.tween).nested {
       // inside the states of a drawing: a node of that drawing, which the
       // runtime steps as a whole, and not an object of its own
       hold(body)
     } else if not it.html {
-      // On paper the deck places nothing, so a stack is aligned where it is
-      // laid out and these say where that is. Neither draws.
+      // On paper the deck places nothing. These say what is nested in what,
+      // for the one thing paper checks (that a layer holds a named point, see
+      // `layers`), and neither draws.
       hold({
-        place(top + left, [#metadata((key: key, stack: stack))<vit-mark>])
+        place(top + left, [#metadata((key: key, stack: stack, shown: not it.veiled))<vit-mark>])
         body
         place(bottom + right, [#metadata(none)<vit-mark-end>])
       })
@@ -853,8 +879,8 @@
       let record = place(top + left, [#metadata((
         key: key,
         stack: stack,
-        transition: if fx == none { none } else { _types(fx) },
-        sets: if fx == none { () } else { _bundles(fx) },
+        transition: if effects == none { none } else { _types(effects) },
+        sets: if effects == none { () } else { _bundles(effects) },
         shown: not it.veiled,
       ))<vit-mark>])
       // and the far corner, so the element is as big as the box the page gave
@@ -883,43 +909,41 @@
   /// -> content
   body,
 ) = {
-  show: _e.set_(mark, veiled: true)
+  show: _elembic.set_(mark, veiled: true)
   hide(body)
 }
 
-/// A named point, for `layers` to align a stack by. The body keeps its place in
-/// the layout and leaves no ink, and the corner it starts at is what the name
-/// stands for, so the point may be anywhere in the picture rather than at a
-/// corner of it or in the middle.
+/// A named point: the corner `body` starts at, called `key`. The body is drawn
+/// as it is and the name says where it is, so the point may be anywhere in a
+/// picture rather than at a corner of it or in the middle.
 ///
-/// A stack of layers is one drawing at several stages, and the later stage is
-/// usually drawn with the earlier one's parts still in it, hidden, so that both
-/// are laid out alike. Naming one of those parts in both layers is what lets
-/// the deck put them together: the layers meet at that point, and everything
-/// else follows from the layout.
+/// What names a point for: a layer of `layers` that is on two frames changes
+/// its box when the layers around it change, and the deck holds it at a point
+/// it has on both while it glides. A `mark` is a named point too, at the
+/// corner its box starts at, so a layer with a marked object in it needs
+/// nothing else.
 ///
 /// ```typ
-/// layers("pb", diagram-a, anchor-in-b-drawn-hidden)
+/// node((0, 0), anchor("pbA", $A$))
 /// ```
 ///
-/// A `mark` is a named point too, at the corner its box starts at, so two
-/// layers that already share a marked object need nothing else.
-///
-/// An element (elembic): fields `key` (the name; the same name in two layers is
-/// the point they share) and `body` (what holds the place: usually the part the
-/// later layer redraws).
+/// An element (elembic): fields `key` (the name) and `body` (what the point is
+/// the corner of).
 /// -> content
-#let anchor = _e.element.declare(
+#let anchor = _elembic.element.declare(
   "anchor",
   prefix: "@preview/vit,v0.1.0",
-  doc: "A named point, for layers to hang a stack on.",
+  doc: "A named point: the corner its body starts at.",
   count: none,
   fields: (
-    _e.field("key", str, required: true, doc: "The name."),
-    _e.field("body", content, required: true, doc: "What holds the place."),
+    _elembic.field("key", str, required: true, doc: "The name."),
+    _elembic.field("body", content, required: true, doc: "What the point is the corner of."),
   ),
-  display: it => veil(std.box({
-    place(top + left, [#metadata((key: it.key))<vit-anchor>])
+  // Under a veil the point is still where it is, and says so: the deck prefers
+  // a layer's own points, drawn, to the ones it keeps the place of for another
+  // layer (see `layers`).
+  display: it => _elembic.get(styles => std.box({
+    place(top + left, [#metadata((key: it.key, shown: not styles(mark).veiled))<vit-anchor>])
     it.body
   })),
 )
@@ -937,7 +961,7 @@
   css,
 ) = {
   assert(
-    css.matches(regex("\"[^\"\n]*\"")).all(m => not "/*" in m.text),
+    css.matches(regex("\"[^\"\n]*\"")).all(match => not "/*" in match.text),
     message: "a CSS string holds /*, which stripping the comments would cut",
   )
   css.replace(regex("(?s)/\\*.*?\\*/"), "").replace(regex("\n[ \t]*(?:\n[ \t]*)+"), "\n")
@@ -946,7 +970,7 @@
 /// The layout's constants, handed to deck.css as custom properties: it reads
 /// them and never guesses at a size or a colour the document chose. One entry
 /// here is one `--vit-` property there.
-#let _tokens(t) = ":root{" + t.pairs().map(((k, v)) => "--vit-" + k + ":" + v + ";").join() + "}\n"
+#let _tokens(tokens) = ":root{" + tokens.pairs().map(((name, value)) => "--vit-" + name + ":" + value + ";").join() + "}\n"
 
 /// The pointer's own drawing, as a data URL. The viewBox stays 32 units
 /// whatever the size, so the runtime can resize the dot by rewriting the width
@@ -967,15 +991,15 @@
 /// inside another's states is a node, not a drawing. Said out here because a
 /// frame's insides are an `html.frame`, which nothing but a label leaves.
 #let _steps() = {
-  let out = ()
-  for m in query(selector.or(<vit-frame>, <tween-steps>)) {
-    if m.label == <vit-frame> {
-      out.push(0)
-    } else if out.len() > 0 and not m.value.plays and not m.value.nested {
-      out.at(out.len() - 1) = calc.max(out.at(out.len() - 1), m.value.states - 1)
+  let counts = ()
+  for record in query(selector.or(<vit-frame>, <tween-steps>)) {
+    if record.label == <vit-frame> {
+      counts.push(0)
+    } else if counts.len() > 0 and not record.value.plays and not record.value.nested {
+      counts.at(counts.len() - 1) = calc.max(counts.at(counts.len() - 1), record.value.states - 1)
     }
   }
-  out
+  counts
 }
 
 /// What the marks declared about themselves, by key: `(transition:)` for
@@ -983,21 +1007,27 @@
 /// never decides. Every occurrence of a key must say the same.
 /// -> dictionary
 #let _marks() = {
-  let t = (:)
+  let entries = (:)
   let sets = ()
-  for m in query(<vit-mark>) {
-    let v = m.value
+  // Keys given two different transitions. Said by the caller, in a context of
+  // its own that holds none of the marks: an assert here, inside the context
+  // that wraps the deck, would empty the deck and with it the marks it read,
+  // so it would fail only every other pass, and Typst would write the empty
+  // deck with no error.
+  let clash = ()
+  for record in query(<vit-mark>) {
+    let value = record.value
     // a mark that declared no transition says nothing about the key: it is the
     // occurrences that did which have to agree
-    if v.transition == none { continue }
-    assert(
-      v.key not in t or t.at(v.key).transition == v.transition,
-      message: "mark \"" + v.key + "\" is given two different transitions; one object has one",
-    )
-    t.insert(v.key, (transition: v.transition))
-    for b in v.sets { if b not in sets { sets.push(b) } }
+    if value.transition == none { continue }
+    if value.key in entries and entries.at(value.key).transition != value.transition {
+      if value.key not in clash { clash.push(value.key) }
+      continue
+    }
+    entries.insert(value.key, (transition: value.transition))
+    for bundle in value.sets { if bundle not in sets { sets.push(bundle) } }
   }
-  (table: t, sets: sets)
+  (table: entries, sets: sets, clash: clash)
 }
 
 /// The rules the transitions' settings need, one per distinct bundle, for the
@@ -1015,101 +1045,76 @@
   sets,
 ) = {
   let all = sets
-  for f in _e.query(slide).map(_e.fields) {
-    let own = _pair(f.transition)
-    let fx = if own == none { _pair(f.turn) } else { own }
-    if fx != none { for b in _bundles(fx) { if b not in all { all.push(b) } } }
+  for fields in _elembic.query(slide).map(_elembic.fields) {
+    let own = _pair(fields.transition)
+    let effects = if own == none { _pair(fields.turn) } else { own }
+    if effects != none { for bundle in _bundles(effects) { if bundle not in all { all.push(bundle) } } }
   }
-  all.map(b => _rule(b.role, b.vars)).join("")
+  all.map(bundle => _rule(bundle.role, bundle.settings)).join("")
 }
 
-/// How far each layer of each stack on this frame has to move so that the point
-/// it shares with the last layer lands in the same place.
+/// What is wrong with the stacks in some records. Each record is `(label,
+/// value, at)`, in the order the layout put them down, so what is nested in
+/// what is which records fall between a mark's two corners.
 ///
-/// What this works from is a point's offset *within* its layer, which does not
-/// change when the layer is placed somewhere else, so it settles rather than
-/// chasing itself. A point is a `mark` or an `anchor`, so it may be anywhere in
-/// the picture. Which frame a record belongs to is where it falls between the
-/// frames' own markers, not something it read: a counter is an answer, and on
-/// the document's first pass every answer is empty.
-/// -> dictionary
-#let _offsets() = {
-  // The records of the frame this runs in, and which frame that is, is where
-  // this sits: the number of frame markers before it. The walk covers that
-  // whole segment rather than stopping at `here()`, because on paper a stack
-  // asks from inside the frame, before its own layers have been recorded.
-  let k = query(selector(<vit-frame>).before(here())).len()
-  let seg = 0
+/// Two things can be. The copies of a stack not laid out alike: each layer is
+/// the whole drawing with the others hidden, which is one layout only if
+/// hiding keeps the layout exactly, and a hide that does not would draw a
+/// picture that is not the drawing. And a layer, other than the last, that
+/// holds no named point: a layer that is on two frames changes its box when
+/// the layers around it change, and the deck holds it, while it glides, at a
+/// named point it has on both. The last layer is the one that has just
+/// arrived or has had nothing arrive after it; a layer before it has, and
+/// without a point its picture would be stretched into the box it glides to.
+///
+/// Returns the errors, the caller's to raise from a context that holds none
+/// of these records (see `_marks`).
+/// -> array
+#let _stacks(
+  /// -> array
+  records,
+) = {
+  // for each mark open at this record, which layer it is (an index into
+  // `layers`), or none for a mark that is not a layer
   let open = ()
-  let corners = ()
-  let points = ()
-  for m in query(selector.or(<vit-frame>, <vit-mark>, <vit-mark-end>, <vit-anchor>)) {
-    if m.label == <vit-frame> {
-      seg += 1
-      if seg > k { break }
-      continue
-    }
-    if seg != k { continue }
-    if m.label == <vit-mark> {
-      let v = m.value
-      let at = m.location().position()
-      let inside = if open.len() > 0 { open.last().layer } else { none }
-      let layer = inside
-      if v.stack != none {
-        // A layer is moved by one offset, the innermost one it is in, so a
-        // stack inside a layer would keep the outer stack's shift and lose the
-        // inner one. On paper each layer is placed relative to the last, which
-        // nests by itself, so the two backends would quietly disagree.
-        // an assert's message is worked out whether or not it fires
-        let outer = if inside == none { "" } else { inside.first() }
-        assert(
-          inside == none,
-          message: "layers(\"" + v.stack.first() + "\") is drawn inside a layer of layers(\""
-            + outer + "\"): stacks do not nest. Draw the picture flat.",
-        )
-        corners.push((v.stack.first(), v.stack.last(), at))
-        layer = (v.stack.first(), v.stack.last())
-      } else if inside != none {
-        points.push((inside.first(), inside.last(), v.key, at))
+  let layers = ()
+  for record in records {
+    if record.label == <vit-mark> {
+      // a mark is a named point of every layer it is drawn inside
+      for index in open { if index != none { layers.at(index).named = true } }
+      if record.value.stack == none { open.push(none) } else {
+        open.push(layers.len())
+        layers.push((
+          key: record.value.stack.first(),
+          index: record.value.stack.last(),
+          named: false,
+          from: record.at,
+          to: none,
+        ))
       }
-      open.push((layer: layer))
-    } else if m.label == <vit-mark-end> {
-      if open.len() > 0 { let _ = open.pop() }
-    } else if m.label == <vit-anchor> {
-      let inside = if open.len() > 0 { open.last().layer } else { none }
-      // Outside a layer a name stands for nothing, and saying so here is what
-      // stops the failure surfacing later as `layers` reporting that its layers
-      // share no point.
-      assert(
-        inside != none,
-        message: "anchor(\"" + m.value.key
-          + "\") is not inside a layer: a named point is what layers(…) hangs its layers from, so it means something only when it is drawn in one.",
-      )
-      points.push((inside.first(), inside.last(), m.value.key, m.location().position()))
+    } else if record.label == <vit-mark-end> {
+      let index = open.pop()
+      if index != none { layers.at(index).to = record.at }
+    } else if record.label == <vit-anchor> {
+      for index in open { if index != none { layers.at(index).named = true } }
     }
   }
-  let out = (:)
-  for (sk, i, at) in corners {
-    let last = corners.filter(((s, _, _)) => s == sk).map(((_, j, _)) => j).sorted().last()
-    if i == last { continue }
-    let here = points.filter(((s, j, _, _)) => s == sk and j == i)
-    let there = points.filter(((s, j, _, _)) => s == sk and j == last)
-    let last-at = corners.filter(((s, j, _)) => s == sk and j == last).first().last()
-    let shared = here.filter(((_, _, n, _)) => there.any(((_, _, o, _)) => o == n))
-    assert(
-      shared.len() > 0,
-      message: "layers(\""
-        + sk
-        + "\"): layer "
-        + str(i + 1)
-        + " and the last layer share no named point, so where they meet cannot be worked out. Name a part that is in both with anchor(\"…\"), or mark the same object in both. The point may be anywhere in the picture.",
-    )
-    let n = shared.first().at(2)
-    let a = there.filter(((_, _, o, _)) => o == n).first().last()
-    let b = shared.first().last()
-    out.insert(sk + "/" + str(i), (x: (a.x - last-at.x) - (b.x - at.x), y: (a.y - last-at.y) - (b.y - at.y)))
+  let errors = ()
+  let size(layer) = repr(layer.to.x - layer.from.x) + " × " + repr(layer.to.y - layer.from.y)
+  for layer in layers {
+    let stack = layers.filter(other => other.key == layer.key)
+    let first = stack.first()
+    if layer.from != first.from or layer.to != first.to {
+      errors.push("layers(\"" + layer.key + "\"): layer " + str(layer.index + 1) + " is laid out as " + size(layer)
+        + " and layer " + str(first.index + 1) + " as " + size(first)
+        + ". Each layer is the whole drawing with the others hidden, so hiding has to keep the layout exactly: a drawing library's objects want its own (hide: fletcher.hide).")
+    }
+    if layer.index < calc.max(..stack.map(other => other.index)) and not layer.named {
+      errors.push("layers(\"" + layer.key + "\"): layer " + str(layer.index + 1)
+        + " holds no named point. A layer that has seen a later one arrive glides to where it now sits, held at a point it has on both frames, and without one its picture would be stretched into the new box. Name a part of it with anchor(\"…\"), or mark one.")
+    }
   }
-  out
+  errors
 }
 
 /// One element per region of the frame just laid out, empty, placed and sized
@@ -1128,21 +1133,28 @@
 /// -> content
 #let _hosts(
   /// -> dictionary
-  geo,
+  geometry,
+  /// Where this frame's records start: the location of the context the deck
+  /// opened just before the frame.
+  /// -> location
+  start,
 ) = context {
-  let pct(a, b) = str(a / b * 100) + "%"
+  let percent(part, whole) = str(part / whole * 100) + "%"
 
   /// One walk over what the frames recorded: what is nested in what, and where
-  /// every named point landed. A region's corner is where the page put it; a
-  /// stack's layers are moved from there onto the point they share.
+  /// every named point landed. A region's corner is where the page put it, a
+  /// layer of a stack too (its copies are laid out at one origin, see
+  /// `layers`), and a layer carries the named points inside it, for the
+  /// browser to hold it by when it glides.
   ///
-  /// Which of these belong to this frame is not a number anyone counted. This
-  /// runs right after the frame it places for, so its own records are the ones
-  /// after the last frame marker: the walk stops at `here()` and starts over at
-  /// every marker, and what is left in hand at the end is this frame's. A
-  /// number would have to come from a counter, and a counter is an answer: on
-  /// the first pass of the document every answer is empty, so the page would
-  /// be built wrong once and the document would take a pass longer to settle.
+  /// Which of these belong to this frame is not a number anyone counted: they
+  /// are the ones between where the frame starts and here, which runs right
+  /// after it. A number would have to come from a counter, and a counter is an
+  /// answer: on the first pass of the document every answer is empty, so the
+  /// page would be built wrong once and the document would take a pass longer
+  /// to settle. Only this frame's records are asked for: a walk from the start
+  /// of the document on every frame makes a deck's compile grow with the
+  /// square of its length.
   let mine = ()
   let open = ()
   // The declarations whose box is open, as their places in `mine`: a mark or
@@ -1150,94 +1162,95 @@
   // comes, so the corners go to the entry they were put down for, not to the
   // last one.
   let boxes = ()
-  for m in query(selector.or(
-    <vit-frame>, <vit-mark>, <vit-mark-end>, <vit-anchor>, <waapi-decl>, <waapi-at>, <waapi-end>,
-  ).before(here())) {
-    if m.label == <vit-frame> {
-      mine = ()
-      open = ()
-      boxes = ()
-    } else if m.label == <vit-mark> {
-      let v = m.value
-      let at = m.location().position()
-      let inside = if open.len() > 0 { open.last().layer } else { none }
-      // a layer of a stack carries everything drawn inside it
-      let layer = if v.stack != none {
-        (v.stack.first(), v.stack.last())
-      } else { inside }
-      open.push((v: v, at: at, layer: layer))
-    } else if m.label == <vit-mark-end> {
-      let o = open.pop()
+  let records = query(selector.or(
+    <vit-mark>, <vit-mark-end>, <vit-anchor>, <waapi-decl>, <waapi-at>, <waapi-end>,
+  ).after(start).before(here()))
+  for record in records {
+    if record.label == <vit-mark> {
+      let value = record.value
+      let at = record.location().position()
+      // a mark is a named point of every region it is drawn inside
+      for index in range(open.len()) { open.at(index).points.push((key: value.key, at: at, shown: value.shown)) }
+      open.push((value: value, at: at, points: ()))
+    } else if record.label == <vit-anchor> {
+      let at = record.location().position()
+      for index in range(open.len()) {
+        open.at(index).points.push((key: record.value.key, at: at, shown: record.value.shown))
+      }
+    } else if record.label == <vit-mark-end> {
+      let region = open.pop()
       // a veiled region keeps its place and shows nothing: it is a named point
       // and gets no element
-      if o.v.shown {
-        let to = m.location().position()
+      if region.value.shown {
+        let to = record.location().position()
         mine.push((
           kind: "mark",
-          v: o.v,
-          at: o.at,
-          size: (width: to.x - o.at.x, height: to.y - o.at.y),
-          layer: o.layer,
+          value: region.value,
+          at: region.at,
+          size: (width: to.x - region.at.x, height: to.y - region.at.y),
+          points: region.points,
         ))
       }
-    } else if m.label == <waapi-decl> and m.value.placed {
+    } else if record.label == <waapi-decl> and record.value.placed {
       boxes.push(mine.len())
       mine.push((
-        kind: "decl",
-        v: m.value,
+        kind: "declaration",
+        value: record.value,
         at: none,
         size: none,
-        layer: if open.len() > 0 { open.last().layer } else { none },
       ))
-    } else if m.label == <waapi-at> and boxes.len() > 0 {
+    } else if record.label == <waapi-at> and boxes.len() > 0 {
       // the corner of the declaration just recorded: it comes right after it
-      mine.at(boxes.last()).at = m.location().position()
-    } else if m.label == <waapi-end> and boxes.len() > 0 {
+      mine.at(boxes.last()).at = record.location().position()
+    } else if record.label == <waapi-end> and boxes.len() > 0 {
       // and its far corner, after the body and whatever was recorded in it
-      let i = boxes.pop()
-      let to = m.location().position()
-      let at = mine.at(i).at
-      mine.at(i).size = (width: to.x - at.x, height: to.y - at.y)
+      let index = boxes.pop()
+      let to = record.location().position()
+      let at = mine.at(index).at
+      mine.at(index).size = (width: to.x - at.x, height: to.y - at.y)
     }
   }
 
-  let shift = _offsets()
-  let moved(p, layer) = {
-    if layer == none { return p }
-    let d = shift.at(layer.first() + "/" + str(layer.last()), default: none)
-    if d == none { p } else { (x: p.x + d.x, y: p.y + d.y) }
-  }
-
-  for h in mine {
-    let v = h.v
-    let p = moved(h.at, h.layer)
+  for host in mine {
+    let value = host.value
+    let corner = host.at
     let where = (
-      "left:" + pct(p.x, geo.width),
-      "top:" + pct(p.y, geo.height),
-      "width:" + pct(h.size.width, geo.width),
-      "height:" + pct(h.size.height, geo.height),
+      "left:" + percent(corner.x, geometry.width),
+      "top:" + percent(corner.y, geometry.height),
+      "width:" + percent(host.size.width, geometry.width),
+      "height:" + percent(host.size.height, geometry.height),
     ).join(";")
-    // Two boxes in the page's own units. `data-vit-at` is where the element
-    // goes, which for a layer of a stack is not where the page drew it: the
-    // rail draws every region into a thumbnail there. `data-vit-box` is where
-    // the page drew it, corner and size: the browser writes it on the
-    // element's `viewBox`, which is what cuts the region's ink out of the
-    // page's coordinates, and the ink is drawn once, where it is.
-    let at = (p.x, p.y).map(l => str(l.pt())).join(" ")
-    let box = (h.at.x, h.at.y, h.size.width, h.size.height).map(l => str(l.pt())).join(" ")
-    if h.kind == "mark" {
+    // Two boxes in the page's own units, where the page drew the region:
+    // `data-vit-at`, its corner, is where the rail draws it into a thumbnail,
+    // and `data-vit-box`, corner and size, is what the browser writes on the
+    // element's `viewBox`, which cuts the region's ink out of the page's
+    // coordinates, so the ink is drawn once, where it is.
+    let at = (corner.x, corner.y).map(coordinate => str(coordinate.pt())).join(" ")
+    let box = (host.at.x, host.at.y, host.size.width, host.size.height).map(distance => str(distance.pt())).join(" ")
+    if host.kind == "mark" {
+      // A layer's named points, its own (drawn) before the ones it keeps the
+      // place of for another layer or a later step: the browser holds the
+      // layer by the first it finds on both frames.
+      let points = host.points.filter(point => point.shown) + host.points.filter(point => not point.shown)
       html.elem(
         "div",
-        attrs: (class: "vit-mark", "data-vit-key": v.key, "data-vit-at": at, "data-vit-box": box, style: where),
+        attrs: (class: "vit-mark", "data-vit-key": value.key, "data-vit-at": at, "data-vit-box": box, style: where)
+          + if value.stack != none and points.len() > 0 {
+            (
+              "data-vit-points": points
+                .map(point => point.key + " " + str(point.at.x.pt()) + " " + str(point.at.y.pt()))
+                .join(";"),
+            )
+          },
       )
     } else {
       // the declaration's own element: it is the box the keyframes move, and it
       // starts itself once the browser has moved the box into it
       html.elem(
-        v.tag,
+        value.tag,
         attrs: (
           class: "vit-mark",
-          "data-spec": json.encode(v.spec, pretty: false),
+          "data-spec": json.encode(value.spec, pretty: false),
           "data-vit-at": at,
           "data-vit-box": box,
           style: where,
@@ -1321,7 +1334,7 @@
   /// -> content
   body,
 ) = {
-  let fx = _checked(_pair(transition))
+  let _ = _checked(_pair(transition))
   _bezier(easing)
   assert(theme in (auto, "dark", "light"), message: "theme must be auto, \"dark\" or \"light\"")
   context {
@@ -1330,7 +1343,7 @@
     // ignored, and the compiler warns about it), so the layout is not read off
     // `page`; `deck` sets its own page from the same numbers, for the PDF.
     show: turning(transition)
-    show: _e.set_(slide, inside: true)
+    show: _elembic.set_(slide, inside: true)
     if target() == "html" {
       let marks = _marks()
       html.elem(
@@ -1338,8 +1351,8 @@
         attrs: (id: "vit-style"),
         _tokens((
           "page": fill.to-hex(),
-          "w": str(width.pt()),
-          "h": str(height.pt()),
+          "width": str(width.pt()),
+          "height": str(height.pt()),
           "duration": str(duration) + "ms",
           "easing": "cubic-bezier(" + easing.map(str).join(", ") + ")",
           "laser-ink": laser.ink.to-hex().slice(0, 7),
@@ -1357,7 +1370,7 @@
       // the deck gives a declaration that needs a CSS box an element of its own:
       // one field each, set here for the whole deck (two rules, consecutive, so
       // elembic makes them one)
-      show: _e.set_(mark, html: true)
+      show: _elembic.set_(mark, html: true)
       show: _tween.hosting(places: true)
       // Every page's own drawing, and the elements its regions are moved into.
       // The deck builds them, not the page: the size of a frame is where every
@@ -1365,11 +1378,14 @@
       // answer is empty, so a page that read the size back would be laid out
       // wrong once and the document would need a pass more to settle. Here it
       // is this function's own argument, right from the first pass.
-      let geo = (width: width, height: height, margin: margin)
-      show: _e.show_(_stage, it => {
-        let body = _e.fields(it).body
+      let geometry = (width: width, height: height, margin: margin)
+      show: _elembic.show_(_stage, it => {
+        let body = _elembic.fields(it).body
         [#metadata(none)<vit-frame>]
-        html.elem("div", attrs: (class: "vit-page"), {
+        // A context only to know where the frame's records start: `here()`
+        // reads its own location and asks nothing of the document.
+        context html.elem("div", attrs: (class: "vit-page"), {
+          let start = here()
           html.frame(block(width: width, height: height, inset: margin, {
             body
             // The two corners of a box this knows the size of: what says
@@ -1379,7 +1395,7 @@
             place(top + left, [#metadata(none)<vit-probe>])
             place(bottom + right, [#metadata(none)<vit-probe>])
           }))
-          _hosts(geo)
+          _hosts(geometry, start)
         })
       })
       // How many steps every frame of the document has, in document order. Said
@@ -1388,6 +1404,12 @@
       // the deck's own queries read back, which costs the document a pass.
       // Nothing reads this attribute back.
       let all = _steps()
+      // A key given two different transitions stops the compile, from a
+      // context of its own that holds none of the marks (see `_marks`).
+      context {
+        let clash = _marks().clash
+        assert(clash.len() == 0, message: "mark \"" + clash.at(0, default: "") + "\" is given two different transitions; one object has one")
+      }
       _pane(html.elem(
         "div",
         attrs: (
@@ -1407,9 +1429,9 @@
           // stacked in the corner. The page's own two corners are a distance
           // this knows is not zero, so ask them once.
           context {
-            let p = query(<vit-probe>)
+            let probes = query(<vit-probe>)
             assert(
-              p.len() < 2 or p.at(1).location().position().x > p.at(0).location().position().x,
+              probes.len() < 2 or probes.at(1).location().position().x > probes.at(0).location().position().x,
               message: "this typst does not resolve a position inside html.frame (typst#8832), so every marked region would be placed in the top left corner. Build typst from main, or use the first release that carries the fix.",
             )
           }
@@ -1426,21 +1448,21 @@
       {
         let at = 0
         let pages = ()
-        for v in _e.query(slide).map(_e.fields) {
-          pages.push((title: v.title, steps: all.slice(at, calc.min(at + v.frames.len(), all.len()))))
-          at += v.frames.len()
+        for fields in _elembic.query(slide).map(_elembic.fields) {
+          pages.push((title: fields.title, steps: all.slice(at, calc.min(at + fields.frames.len(), all.len()))))
+          at += fields.frames.len()
         }
         _rail(pages)
       }
       _grip("rail")
       _grip("notes")
       _notes()
-      let href = if pdf == none { none } else if pdf == auto { auto } else { pdf }
-      _bar(pdf: href)
+      let download = if pdf == none { none } else if pdf == auto { auto } else { pdf }
+      _bar(pdf: download)
       _laser(trail: laser.trail)
       _help(version: version, build: datetime.today().display())
       _settings()
-      _speaker(pdf: href)
+      _speaker(pdf: download)
       html.elem("script", "const vitMarks = " + json.encode(marks.table) + ";")
       // what the drawings declared about themselves, carried back out of the
       // frames they were written in: the deck emits them, and never reads them
@@ -1515,10 +1537,11 @@
 }
 
 /// Frames from one description, written once. `reveal(3, (step, at) => …)`
-/// renders the body once per frame (`step` is which frame it is, 1 to n), and
-/// `at(k, x)` is `x` from frame k on. Before then it holds `x`'s space if `x` is
-/// content, so the layout never moves and nothing jumps, and is `none`
-/// otherwise, which is how a stroke or a fill is switched off:
+/// renders the body once per frame (`step` is which frame it is, 1 to
+/// `count`), and `at(from, value)` is `value` from frame `from` on. Before then
+/// it holds `value`'s space if `value` is content, so the layout never moves
+/// and nothing jumps, and is `none` otherwise, which is how a stroke or a fill
+/// is switched off:
 ///
 /// ```typ
 /// slide(..reveal(2, (step, at) => diagram({
@@ -1536,71 +1559,96 @@
 #let reveal(
   /// How many frames.
   /// -> int
-  n,
+  count,
   /// Called once per frame with the frame's number and `at`.
   /// -> function
   body,
-) = range(1, n + 1).map(i => body(i, (k, x) => {
-  if i >= k { x } else if type(x) == content { veil(x) } else { none }
+) = range(1, count + 1).map(step => body(step, (from, value) => {
+  if step >= from { value } else if type(value) == content { veil(value) } else { none }
 }))
 
-/// Layers of one picture, hung from a point they share. Each layer is a mark of
-/// its own (`key-1`, `key-2`, …), so a layer that is on two frames keeps its
-/// identity: if a later layer makes the picture bigger, the earlier one glides
-/// to where it now sits instead of being redrawn. The last layer sizes the
-/// stack and the ones before it move onto the shared point; a `none` layer is
-/// left out, which is how one arrives:
+/// Layers of one drawing. Each layer is a part of it (the nodes and edges of
+/// a diagram that arrive together, say), `none` until it arrives, and `draw`
+/// makes the drawing out of all of them. What the page shows is the drawing as
+/// a whole, laid out as a whole: the same on paper and in the browser, and the
+/// same as it would be without layers.
 ///
 /// ```typ
-/// layers("pb", the-square, if step >= 3 { the-cone })
+/// layers("pb", draw: parts => diagram(parts.join()), hide: fletcher.hide,
+///   square,
+///   if step >= 3 { cone },
+/// )
 /// ```
 ///
-/// What holds the layers together is a point named in both: `anchor("…")`
-/// around a part that both draw, or the same `mark` in both. The point may be
-/// anywhere in the picture rather than at a corner of it or in the middle,
-/// because what this works from is the point's offset *inside* its own layer,
-/// which the layout knows wherever it sits. A layer that shares no point with
-/// the last one says so at compile time, and names what to do about it.
+/// Each layer is a mark of its own (`key-1`, `key-2`, …), so it keeps its
+/// identity from frame to frame: when the cone arrives, the square that was
+/// there glides to where it now sits as one picture, and the cone comes in as
+/// another. A mark of its own is a picture of its own, so each layer is laid
+/// out as the whole drawing with the other layers hidden, and the copies are
+/// stacked at one origin. Every copy is the same layout, so each part is drawn
+/// once, where the drawing puts it, and nothing is moved or read back.
 ///
-/// A layer that is a drawing keeps its own picture only if the package lays it
-/// out the same way each time, so a later layer that must reach into an earlier
-/// one draws that one's anchors hidden.
+/// A layer that has seen a later one arrive has a different box than it had,
+/// since the drawing around it grew, and the deck holds it at a named point it
+/// has on both frames while it glides: a `mark` or an `anchor` in it. One with
+/// neither, or copies not laid out alike, stop the compile.
 /// -> content
 #let layers(
   /// Names the stack; each layer's mark key is this and its place in it.
   /// -> str
   key,
-  /// The layers, back to front.
+  /// The layers, back to front: parts of one drawing, `none` for one that has
+  /// not arrived.
   /// -> content | none
   ..parts,
+  /// Makes the drawing out of the layers, given as an array in the order they
+  /// were given (`none` where one has not arrived). It draws nothing of its
+  /// own, since whatever it draws is in every copy.
+  /// -> function
+  draw: parts => parts.join(),
+  /// Hides a layer in the other layers' copies. It has to keep the layout
+  /// exactly and leave no ink: `veil` for content, and for the objects of a
+  /// drawing library, which it reads out of its body, the library's own
+  /// (`fletcher.hide`).
+  /// -> function
+  hide: veil,
 ) = {
-  let l = parts.pos().enumerate().filter(((i, x)) => x != none)
-  if l.len() == 0 { return }
-  let name(i) = key + "-" + str(i + 1)
-  let (li, lx) = l.last()
-  // The last layer sizes the stack and the ones before it hang from the point
-  // they share with it. Where that is, is a matter of where the layout put
-  // things, which is the deck's to work out once everything is laid out: here
-  // they are simply stacked, and the deck moves each one by the offset the
-  // shared point asks for.
-  _e.get(g => context {
-    // On the HTML side the deck gives every region an element of its own and
-    // places it, so the layers are stacked here and moved there. On paper
-    // nothing is placed later, so the offset is applied to the layout itself.
-    let off = if g(mark).html { (:) } else { _offsets() }
+  let given = parts.pos()
+  // where, in the order given, the layers that have arrived are
+  let arrived = given.enumerate().filter(((_, layer)) => layer != none).map(((index, _)) => index)
+  if arrived.len() == 0 { return }
+  let name(index) = key + "-" + str(index + 1)
+  // one layer's copy: the whole drawing, every other layer hidden
+  let copy(index) = draw(given.enumerate().map(((other, layer)) => {
+    if layer == none or other == index { layer } else { hide(layer) }
+  }))
+  context {
+    let start = here()
     box({
-      for (i, x) in l.slice(0, -1) {
-        let d = off.at(key + "/" + str(i), default: (x: 0pt, y: 0pt))
-        place(dx: d.x, dy: d.y, mark(name(i), stack: (key, i), x))
+      for index in arrived.slice(0, -1) {
+        place(top + left, mark(name(index), stack: (key, index), copy(index)))
       }
-      mark(name(li), stack: (key, li), lx)
+      mark(name(arrived.last()), stack: (key, arrived.last()), copy(arrived.last()))
     })
-  })
+    // What is wrong with the stack stops the compile, from a context of its
+    // own that holds none of the records it reads (see `_marks`).
+    if arrived.len() > 1 {
+      context {
+        let records = query(selector.or(<vit-mark>, <vit-mark-end>, <vit-anchor>).after(start).before(here()))
+        let errors = _stacks(records.map(record => (
+          label: record.label,
+          value: record.value,
+          at: record.location().position(),
+        )))
+        assert(errors.len() == 0, message: errors.at(0, default: ""))
+      }
+    }
+  }
 }
 
-/// Frames that accumulate. `build(a, b, c)` is three frames (`a`, then `a`
-/// and `b`, then all three), so what stays on the page is written once and the
-/// source reads as what each step adds:
+/// Frames that accumulate. `build(first, second, third)` is three frames
+/// (`first`, then `first` and `second`, then all three), so what stays on the
+/// page is written once and the source reads as what each step adds:
 ///
 /// ```typ
 /// slide(title: "Cauchy sequences", ..build(
@@ -1618,11 +1666,11 @@
   /// -> content
   ..parts,
 ) = {
-  let acc = []
-  let out = ()
-  for p in parts.pos() {
-    acc += p
-    out.push(acc)
+  let accumulated = []
+  let frames = ()
+  for part in parts.pos() {
+    accumulated += part
+    frames.push(accumulated)
   }
-  out
+  frames
 }

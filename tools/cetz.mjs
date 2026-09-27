@@ -17,70 +17,70 @@ import { dirname, join } from 'node:path';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const ROOT = join(HERE, '..');
-const PKG = join(ROOT, 'packages', 'tween', 'compat');   // where `tested` is declared
+const PACKAGE = join(ROOT, 'packages', 'tween', 'compat');   // where `tested` is declared
 const TEST = join(HERE, 'cetz.typ');
-const src = readFileSync(TEST, 'utf8');
+const source = readFileSync(TEST, 'utf8');
 
 /* the cases, by the comment that heads each one, so the output reads like the file */
-const cases = [...src.matchAll(/^\/\/ ── (\d+)\. (.+?) ─+$/gm)].map(m => m[2].trim());
+const cases = [...source.matchAll(/^\/\/ ── (\d+)\. (.+?) ─+$/gm)].map(match => match[2].trim());
 
 /* which versions: the ones named on the command line, else `tested` from the
    package, resolved against what is installed. A minor is a range, and its
    newest patch is the one worth checking. */
 const CACHE = [join(homedir(), 'Library', 'Caches', 'typst'), join(homedir(), '.cache', 'typst'),
 process.env.LOCALAPPDATA && join(process.env.LOCALAPPDATA, 'typst')]
-  .filter(Boolean).map(d => join(d, 'packages', 'preview', 'cetz')).find(existsSync);
+  .filter(Boolean).map(directory => join(directory, 'packages', 'preview', 'cetz')).find(existsSync);
 
-const installed = CACHE ? readdirSync(CACHE).filter(v => /^\d+\.\d+\.\d+$/.test(v)) : [];
+const installed = CACHE ? readdirSync(CACHE).filter(version => /^\d+\.\d+\.\d+$/.test(version)) : [];
 const newest = minor => installed
-  .filter(v => v.startsWith('0.' + minor + '.'))
-  .sort((a, b) => +a.split('.')[2] - +b.split('.')[2]).pop();
+  .filter(version => version.startsWith('0.' + minor + '.'))
+  .sort((first, second) => +first.split('.')[2] - +second.split('.')[2]).pop();
 
 const versions = process.argv.slice(2).length ? process.argv.slice(2) : (() => {
-  const lib = readFileSync(join(PKG, 'cetz.typ'), 'utf8');
-  const tested = (lib.match(/#let tested = \(([^)]*)\)/) || [, ''])[1]
-    .split(',').map(s => s.trim()).filter(Boolean);
-  return tested.map(m => newest(m) || `0.${m}.0`);
+  const layer = readFileSync(join(PACKAGE, 'cetz.typ'), 'utf8');
+  const tested = (layer.match(/#let tested = \(([^)]*)\)/) || [, ''])[1]
+    .split(',').map(entry => entry.trim()).filter(Boolean);
+  return tested.map(minor => newest(minor) || `0.${minor}.0`);
 })();
 
-const tmp = mkdtempSync(join(tmpdir(), 'tween-cetz-'));
+const scratch = mkdtempSync(join(tmpdir(), 'tween-cetz-'));
 let bad = 0;
 
 for (const version of versions) {
   /* the import has to be rewritten in place: test.typ imports lib.typ beside it,
      so the copy under test has to live in the package too */
   const copy = join(HERE, `.cetz-${version}.typ`);
-  const pdf = join(tmp, `${version}.pdf`);
+  const pdf = join(scratch, `${version}.pdf`);
   try {
-    writeFileSync(copy, src.replace(/@preview\/cetz:\d+\.\d+\.\d+/g, `@preview/cetz:${version}`));
+    writeFileSync(copy, source.replace(/@preview\/cetz:\d+\.\d+\.\d+/g, `@preview/cetz:${version}`));
     try {
       execFileSync('typst', ['compile', '--root', ROOT, copy, pdf], { stdio: ['ignore', 'ignore', 'pipe'] });
-    } catch (e) {
-      console.log(`cetz ${version}: ✗ does not compile\n${String(e.stderr).trim().split('\n').slice(0, 6).map(l => '   ' + l).join('\n')}`);
+    } catch (error) {
+      console.log(`cetz ${version}: ✗ does not compile\n${String(error.stderr).trim().split('\n').slice(0, 6).map(line => '   ' + line).join('\n')}`);
       bad++;
       continue;
     }
-    execFileSync('pdftoppm', ['-png', '-r', '150', pdf, join(tmp, version)]);
-    const pages = readdirSync(tmp).filter(f => f.startsWith(version + '-')).sort();
+    execFileSync('pdftoppm', ['-png', '-r', '150', pdf, join(scratch, version)]);
+    const pages = readdirSync(scratch).filter(file => file.startsWith(version + '-')).sort();
     console.log(`cetz ${version}:`);
-    for (let i = 0; i < pages.length / 2; i++) {
-      const [a, b] = [pages[2 * i], pages[2 * i + 1]].map(f => join(tmp, f));
-      let ae = 'n/a';
+    for (let pair = 0; pair < pages.length / 2; pair++) {
+      const [plain, stated] = [pages[2 * pair], pages[2 * pair + 1]].map(file => join(scratch, file));
+      let differing = 'n/a';
       try {
-        execFileSync('magick', ['compare', '-metric', 'AE', a, b, 'null:'], { stdio: ['ignore', 'ignore', 'pipe'] });
-        ae = '0';
-      } catch (e) { ae = String(e.stderr).trim().split(' ')[0]; }
-      const ok = ae === '0';
+        execFileSync('magick', ['compare', '-metric', 'AE', plain, stated, 'null:'], { stdio: ['ignore', 'ignore', 'pipe'] });
+        differing = '0';
+      } catch (error) { differing = String(error.stderr).trim().split(' ')[0]; }
+      const ok = differing === '0';
       if (!ok) bad++;
-      console.log(`   ${ok ? '✓' : '✗'} ${cases[i] ?? 'case ' + (i + 1)}${ok ? '' : `: ${ae} pixels differ (${a}, ${b})`}`);
+      console.log(`   ${ok ? '✓' : '✗'} ${cases[pair] ?? 'case ' + (pair + 1)}${ok ? '' : `: ${differing} pixels differ (${plain}, ${stated})`}`);
     }
   } finally {
     rmSync(copy, { force: true });
   }
 }
 
-if (!bad) rmSync(tmp, { recursive: true, force: true });
+if (!bad) rmSync(scratch, { recursive: true, force: true });
 console.log(bad
-  ? `\n${bad} failure${bad > 1 ? 's' : ''}; the renders are in ${tmp}`
+  ? `\n${bad} failure${bad > 1 ? 's' : ''}; the renders are in ${scratch}`
   : `\npixel-identical on ${versions.join(', ')}`);
 process.exit(bad ? 1 : 0);

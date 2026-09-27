@@ -9,10 +9,9 @@
    page sits one empty element per region, `.vit-mark`, already placed and
    sized in percent, with the box the page drew the region in, in the page's
    own units, on it (data-vit-box). This moves each group into its element.
-   Where the element sits is not always where the page drew the region: a
-   layer of a stack is moved onto the point its layers share (data-vit-at is
-   that place, for the rail). The viewBox is the box the page drew, so the
-   ink lands in the element wherever the element is.
+   The element sits where the page drew the region, a layer of a stack too
+   (its copies are laid out at one origin), and the viewBox is the box the
+   page drew, so the ink lands in the element where it was.
 
    A move, not a measurement: nothing is laid out and nothing is read back from
    the browser's layout (transform.baseVal is the attribute, parsed), so it
@@ -27,20 +26,22 @@
 (() => {
   "use strict";
 
-  const NS = "http://www.w3.org/2000/svg";
+  const svgNamespace = "http://www.w3.org/2000/svg";
 
-  /* The transform of everything above `el`, up to the page's root: the
+  /* The transform of everything above `element`, up to the page's root: the
      coordinates the group is drawn in are the page's, whichever element it is
      moved into. Its own transform is its placement and travels with it. */
-  const above = (el, root) => {
-    let m = new DOMMatrix();
+  const above = (element, root) => {
+    let matrix = new DOMMatrix();
     const chain = [];
-    for (let p = el.parentNode; p && p !== root; p = p.parentNode) chain.unshift(p);
-    for (const p of chain) {
-      const t = p.transform?.baseVal?.consolidate();
-      if (t) m = m.multiply(DOMMatrix.fromMatrix(t.matrix));
+    for (let ancestor = element.parentNode; ancestor && ancestor !== root; ancestor = ancestor.parentNode) {
+      chain.unshift(ancestor);
     }
-    return m;
+    for (const ancestor of chain) {
+      const transform = ancestor.transform?.baseVal?.consolidate();
+      if (transform) matrix = matrix.multiply(DOMMatrix.fromMatrix(transform.matrix));
+    }
+    return matrix;
   };
 
   const lift = page => {
@@ -49,28 +50,28 @@
 
     /* the elements, per key, in the order the page wrote them */
     const shells = new Map();
-    for (const s of page.querySelectorAll(":scope > [data-vit-at]")) {
-      const k = s.dataset.vitKey ?? s.tagName.toLowerCase();
-      shells.set(k, [...(shells.get(k) ?? []), s]);
+    for (const shell of page.querySelectorAll(":scope > [data-vit-at]")) {
+      const key = shell.dataset.vitKey ?? shell.tagName.toLowerCase();
+      shells.set(key, [...(shells.get(key) ?? []), shell]);
     }
 
     /* Every placement is read before anything is moved: once an outer mark is
        in its own element, a mark nested in it would be read against that
        element and not against the page. */
     const plan = [];
-    for (const g of root.querySelectorAll("[data-typst-label]")) {
-      const l = g.getAttribute("data-typst-label");
-      const k = l.startsWith("vit:") ? l.slice(4) : l === "waapi-anim" ? l : null;
-      if (k == null) continue;
+    for (const group of root.querySelectorAll("[data-typst-label]")) {
+      const label = group.getAttribute("data-typst-label");
+      const key = label.startsWith("vit:") ? label.slice(4) : label === "waapi-anim" ? label : null;
+      if (key == null) continue;
       /* The Typst side labels exactly the regions it wrote an element for: a
          veiled one, or a mark inside the states of a tween (a node of that
          drawing, which stays with it), carries no label. */
-      const shell = shells.get(k)?.shift();
+      const shell = shells.get(key)?.shift();
       if (!shell) {
-        console.warn(`[vit] region "${k}" has no element to go into and stays in the page`);
+        console.warn(`[vit] region "${key}" has no element to go into and stays in the page`);
         continue;
       }
-      plan.push({ g, shell, m: above(g, root) });
+      plan.push({ group, shell, matrix: above(group, root) });
     }
 
     /* A region inside an animated element moves with it: its element goes
@@ -79,19 +80,20 @@
        view transition pairs each on its own. The nearest animated element
        above a group is found before anything is moved, while the groups are
        still nested as the page drew them. */
-    const shellOf = new Map(plan.map(p => [p.g, p.shell]));
-    for (const p of plan) {
-      for (let a = p.g.parentNode?.closest("[data-typst-label]"); a; a = a.parentNode?.closest("[data-typst-label]")) {
-        const s = shellOf.get(a);
-        if (s?.localName === "waapi-anim") { p.into = s; break; }
+    const shellOf = new Map(plan.map(placement => [placement.group, placement.shell]));
+    for (const placement of plan) {
+      for (let ancestor = placement.group.parentNode?.closest("[data-typst-label]"); ancestor;
+        ancestor = ancestor.parentNode?.closest("[data-typst-label]")) {
+        const ancestorShell = shellOf.get(ancestor);
+        if (ancestorShell?.localName === "waapi-anim") { placement.into = ancestorShell; break; }
       }
     }
-    for (const [k, rest] of shells) {
-      if (rest.length) console.warn(`[vit] ${rest.length} element(s) for "${k}" found no region`);
+    for (const [key, rest] of shells) {
+      if (rest.length) console.warn(`[vit] ${rest.length} element(s) for "${key}" found no region`);
     }
 
-    for (const { g, shell, m } of plan) {
-      const [x, y, w, h] = shell.dataset.vitBox.split(" ").map(Number);
+    for (const { group, shell, matrix } of plan) {
+      const [x, y, width, height] = shell.dataset.vitBox.split(" ").map(Number);
       /* The element's own <svg>, showing the page's units through the box the
          layout gave the region: the region is drawn where the page drew it,
          and the viewBox is what cuts it out. Its width and height are the same
@@ -99,15 +101,16 @@
          Layout snaps the box to 1/64 px, and xMidYMid meet would then scale
          both axes by the smaller ratio, drifting a wide line's right end off
          the PDF's anti-aliasing. */
-      const host = document.createElementNS(NS, "svg");
-      host.setAttribute("viewBox", `${x} ${y} ${w} ${h}`);
-      host.setAttribute("width", w);
-      host.setAttribute("height", h);
+      const host = document.createElementNS(svgNamespace, "svg");
+      host.setAttribute("viewBox", `${x} ${y} ${width} ${height}`);
+      host.setAttribute("width", width);
+      host.setAttribute("height", height);
       host.setAttribute("preserveAspectRatio", "none");
-      const wrap = document.createElementNS(NS, "g");
-      wrap.setAttribute("transform", `matrix(${[m.a, m.b, m.c, m.d, m.e, m.f].join(" ")})`);
-      wrap.appendChild(g);                        // detaches it from the page svg
-      host.appendChild(wrap);
+      const wrapper = document.createElementNS(svgNamespace, "g");
+      wrapper.setAttribute("transform",
+        `matrix(${[matrix.a, matrix.b, matrix.c, matrix.d, matrix.e, matrix.f].join(" ")})`);
+      wrapper.appendChild(group);                  // detaches it from the page svg
+      host.appendChild(wrapper);
       shell.appendChild(host);
     }
 
@@ -117,13 +120,16 @@
        the page's units (where each goes, and how big each is). */
     for (const { shell, into } of plan) {
       if (!into) continue;
-      const [px, py] = into.dataset.vitAt.split(" ").map(Number);
-      const [, , pw, ph] = into.dataset.vitBox.split(" ").map(Number);
+      const [parentX, parentY] = into.dataset.vitAt.split(" ").map(Number);
+      const [, , parentWidth, parentHeight] = into.dataset.vitBox.split(" ").map(Number);
       const [x, y] = shell.dataset.vitAt.split(" ").map(Number);
-      const [, , w, h] = shell.dataset.vitBox.split(" ").map(Number);
-      if (!(pw > 0 && ph > 0)) continue;
-      const pc = v => `${v * 100}%`;
-      Object.assign(shell.style, { left: pc((x - px) / pw), top: pc((y - py) / ph), width: pc(w / pw), height: pc(h / ph) });
+      const [, , width, height] = shell.dataset.vitBox.split(" ").map(Number);
+      if (!(parentWidth > 0 && parentHeight > 0)) continue;
+      const percent = value => `${value * 100}%`;
+      Object.assign(shell.style, {
+        left: percent((x - parentX) / parentWidth), top: percent((y - parentY) / parentHeight),
+        width: percent(width / parentWidth), height: percent(height / parentHeight),
+      });
       into.appendChild(shell);
     }
   };
@@ -134,16 +140,16 @@
      in. Moving a group changes that order (a marked one now comes after the
      page's unmarked ones), so the pointers are renumbered to where their
      groups went. This runs before tween's runtime reads them. */
-  const plays = sel => [...document.querySelectorAll(sel)];
+  const plays = selector => [...document.querySelectorAll(selector)];
   const before = plays('[data-typst-label="tween-play"]');
 
   for (const page of document.querySelectorAll(".vit-page")) lift(page);
 
   if (before.length) {
     const after = plays('[data-typst-label="tween-play"]');
-    for (const p of plays(".waapi-decls > tween-play[data-at]")) {
-      const g = before[+p.dataset.at];
-      if (g) p.dataset.at = String(after.indexOf(g));
+    for (const pointer of plays(".waapi-decls > tween-play[data-at]")) {
+      const group = before[+pointer.dataset.at];
+      if (group) pointer.dataset.at = String(after.indexOf(group));
     }
   }
 })();

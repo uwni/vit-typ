@@ -8,18 +8,18 @@
   body
 })
 
-#let _range(what, min, max, step) = html.elem(
+#let _range(what, minimum, maximum, step) = html.elem(
   "input",
   attrs: (
     type: "range",
-    min: str(min),
-    max: str(max),
+    min: str(minimum),
+    max: str(maximum),
     step: str(step),
     "data-set": what,
   ),
 )
 
-#let _out(what) = html.elem("output", attrs: ("data-out": what))
+#let _output(what) = html.elem("output", attrs: ("data-out": what))
 
 /// A `<dialog>`, opened with showModal: the deck behind it goes inert, so a
 /// click meant for a slider cannot also turn the page, and Escape closes it
@@ -29,14 +29,14 @@
   html.elem("form", attrs: (method: "dialog"), {
     html.elem("h2", "Settings")
 
-    _row("Speed", { _range("speed", 0.25, 4, 0.05); _out("speed") })
-    _row("Tracer", { _range("trail", 0, 1000, 50); _out("trail") })
+    _row("Speed", { _range("speed", 0.25, 4, 0.05); _output("speed") })
+    _row("Tracer", { _range("trail", 0, 1000, 50); _output("trail") })
 
     _row("Laser", {
       html.elem("input", attrs: (type: "color", "data-set": "ink"))
-      _out("ink")
+      _output("ink")
     })
-    _row("Laser size", { _range("size", 16, 64, 2); _out("size") })
+    _row("Laser size", { _range("size", 16, 64, 2); _output("size") })
 
     html.elem("div", attrs: (class: "vit-row"), {
       html.span("Theme")
@@ -44,10 +44,10 @@
         "div",
         attrs: (class: "vit-seg", "data-set": "theme"),
         ("auto", "light", "dark")
-          .map(v => html.elem(
+          .map(theme => html.elem(
             "button",
-            attrs: (type: "button", "data-value": v),
-            ("auto": "System", "light": "Light", "dark": "Dark").at(v),
+            attrs: (type: "button", "data-value": theme),
+            ("auto": "System", "light": "Light", "dark": "Dark").at(theme),
           ))
           .join(),
       )

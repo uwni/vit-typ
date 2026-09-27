@@ -19,27 +19,28 @@
   let vit = null, deck = null;
 
   /* One reader and one writer for everything the presenter chooses. */
-  const store = (k, v) => {
+  const store = (key, value) => {
     try {
-      if (v === undefined) return localStorage.getItem(k);
-      if (v === null) localStorage.removeItem(k);
-      else localStorage.setItem(k, v);
+      if (value === undefined) return localStorage.getItem(key);
+      if (value === null) localStorage.removeItem(key);
+      else localStorage.setItem(key, value);
     } catch { }
-    return v;
+    return value;
   };
 
   /* Where in a box a pointer is, as two fractions; outside it, nothing. The
      speaker view's preview is a box like any other. */
-  const frac = (pt, el) => {
-    const r = el.getBoundingClientRect();
-    const x = (pt.clientX - r.left) / r.width, y = (pt.clientY - r.top) / r.height;
+  const fractionOf = (pointer, element) => {
+    const bounds = element.getBoundingClientRect();
+    const x = (pointer.clientX - bounds.left) / bounds.width;
+    const y = (pointer.clientY - bounds.top) / bounds.height;
     return x >= 0 && x <= 1 && y >= 0 && y <= 1 ? { x, y } : null;
   };
 
   /* The presenter's own pace, remembered by their browser. The deck divides
      every duration by it and knows nothing else about it. */
-  const setSpeed = v => {
-    vit.speed = v;
+  const setSpeed = value => {
+    vit.speed = value;
     store("vit-speed", vit.speed);
     tellPace();
     syncSettings();
@@ -69,37 +70,38 @@
      A control in the panel names what it sets in data-set, and appears in DIALS
      once: how to read it, how to apply it, and how to say it. */
   const chromes = [];
-  const chromeIn = doc => chromes.find(c => c.doc === doc) ?? chromes[0] ?? {};
+  const chromeIn = windowDocument =>
+    chromes.find(windowChrome => windowChrome.document === windowDocument) ?? chromes[0] ?? {};
 
-  const toggleHelp = doc => {
-    const { help } = chromeIn(doc);
+  const toggleHelp = windowDocument => {
+    const { help } = chromeIn(windowDocument);
     if (help) help.open ? help.close() : help.showModal();
   };
 
   const DIALS = {
     speed: {
       read: () => vit.speed,
-      write: v => setSpeed(+v),
-      say: v => `${(+v).toFixed(2).replace(/\.?0+$/, "")}×`,
+      write: value => setSpeed(+value),
+      say: value => `${(+value).toFixed(2).replace(/\.?0+$/, "")}×`,
     },
     trail: {
-      read: () => trailMs,
-      write: v => setTrail(+v),
-      say: v => (+v ? `${+v} ms` : "off"),
+      read: () => trailDuration,
+      write: value => setTrail(+value),
+      say: value => (+value ? `${+value} ms` : "off"),
     },
     ink: {
       read: () => store("vit-ink") ?? laserInk,
-      write: v => { store("vit-ink", v); applyLaser(); },
-      say: v => String(v).toUpperCase(),
+      write: value => { store("vit-ink", value); applyLaser(); },
+      say: value => String(value).toUpperCase(),
     },
     size: {
       read: () => +(store("vit-size") ?? laserSize),
-      write: v => { store("vit-size", +v); applyLaser(); },
-      say: v => `${+v} px`,
+      write: value => { store("vit-size", +value); applyLaser(); },
+      say: value => `${+value} px`,
     },
     theme: {
       read: () => store("vit-theme") ?? deck.dataset.theme,
-      write: v => { store("vit-theme", v); applyTheme(); },
+      write: value => { store("vit-theme", value); applyTheme(); },
     },
   };
 
@@ -108,27 +110,29 @@
   const syncSettings = () => {
     for (const { panel } of chromes) {
       if (!panel?.open) continue;
-      for (const el of panel.querySelectorAll("[data-set]")) {
-        const dial = DIALS[el.dataset.set];
+      for (const control of panel.querySelectorAll("[data-set]")) {
+        const dial = DIALS[control.dataset.set];
         if (!dial) continue;
-        const v = dial.read();
-        if (el.tagName === "INPUT") el.value = v;
-        else for (const b of el.children) b.setAttribute("aria-pressed", String(b.dataset.value === v));
-        const out = panel.querySelector(`[data-out="${el.dataset.set}"]`);
-        if (out && dial.say) out.textContent = dial.say(v);
+        const value = dial.read();
+        if (control.tagName === "INPUT") control.value = value;
+        else for (const button of control.children) {
+          button.setAttribute("aria-pressed", String(button.dataset.value === value));
+        }
+        const readout = panel.querySelector(`[data-out="${control.dataset.set}"]`);
+        if (readout && dial.say) readout.textContent = dial.say(value);
       }
     }
   };
 
-  const toggleSettings = doc => {
-    const { panel } = chromeIn(doc);
+  const toggleSettings = windowDocument => {
+    const { panel } = chromeIn(windowDocument);
     if (!panel) return;
     if (panel.open) panel.close();
     else { panel.showModal(); syncSettings(); }
   };
 
   const resetSettings = () => {
-    for (const k of ["vit-speed", "vit-trail", "vit-ink", "vit-size", "vit-theme"]) store(k, null);
+    for (const key of ["vit-speed", "vit-trail", "vit-ink", "vit-size", "vit-theme"]) store(key, null);
     setSpeed(1);
     setTrail(laserTrail);
     applyLaser();
@@ -149,71 +153,75 @@
      The name ends where a query or a fragment starts, and a deck opened at
      #12.3 is the ordinary case. */
   const pdfLink = () => {
-    const m = /^([^?#]*)\.x?html?(?=[?#]|$)/i.exec(location.href);
-    return m ? `${m[1]}.pdf` : "";
+    const match = /^([^?#]*)\.x?html?(?=[?#]|$)/i.exec(location.href);
+    return match ? `${match[1]}.pdf` : "";
   };
 
   /* A button with two faces shows one of them, and wears its words: what it
      does now, or what it will. Both faces are in the document. */
-  const showFace = (el, name) => {
-    for (const i of el.querySelectorAll("[data-icon]")) i.hidden = i.dataset.icon !== name;
-    const on = el.querySelector(`[data-icon="${name}"]`);
-    if (!on) return;
-    el.title = on.dataset.title;
-    el.setAttribute("aria-label", on.dataset.title);
+  const showFace = (button, faceName) => {
+    for (const icon of button.querySelectorAll("[data-icon]")) icon.hidden = icon.dataset.icon !== faceName;
+    const shown = button.querySelector(`[data-icon="${faceName}"]`);
+    if (!shown) return;
+    button.title = shown.dataset.title;
+    button.setAttribute("aria-label", shown.dataset.title);
   };
 
   /* Everything of the chrome that this window has, wired and remembered. A
      window that has none of it (a preview inside the speaker view) gets a
      record of nothing, and the loops that walk the list skip it. */
-  const wireChrome = doc => {
-    const c = {
-      doc,
-      bar: doc.querySelector(".vit-bar"),
-      help: doc.querySelector(".vit-help"),
-      panel: doc.querySelector(".vit-settings"),
+  const wireChrome = windowDocument => {
+    const windowChrome = {
+      document: windowDocument,
+      bar: windowDocument.querySelector(".vit-bar"),
+      help: windowDocument.querySelector(".vit-help"),
+      panel: windowDocument.querySelector(".vit-settings"),
     };
-    chromes.push(c);
+    chromes.push(windowChrome);
 
-    if (c.bar) {
-      c.count = c.bar.querySelector(".vit-count");
+    if (windowChrome.bar) {
+      windowChrome.count = windowChrome.bar.querySelector(".vit-count");
       const acts = {
         desk: () => { vit.mode = vit.mode === "desk" ? "present" : "desk"; },
         overview: () => { vit.mode = vit.mode === "overview" ? "present" : "overview"; },
         laser: toggleLaser,
         speaker: openSpeaker,
-        settings: () => toggleSettings(doc),
+        settings: () => toggleSettings(windowDocument),
         full: toggleFullscreen,
       };
       for (const [act, run] of Object.entries(acts)) {
-        const btn = c.bar.querySelector(`[data-act="${act}"]`);
-        if (!btn) continue;
-        c[act] = btn;
-        btn.addEventListener("click", e => { e.stopPropagation(); run(); });
+        const button = windowChrome.bar.querySelector(`[data-act="${act}"]`);
+        if (!button) continue;
+        windowChrome[act] = button;
+        button.addEventListener("click", event => { event.stopPropagation(); run(); });
       }
-      const dl = c.bar.querySelector(".vit-dl");
-      if (dl) {
-        if (!dl.getAttribute("href")) {
+      const download = windowChrome.bar.querySelector(".vit-dl");
+      if (download) {
+        if (!download.getAttribute("href")) {
           const href = pdfLink();
-          if (href) dl.href = href;
-          else dl.remove();                   // no name to build one from
+          if (href) download.href = href;
+          else download.remove();             // no name to build one from
         }
-        dl.addEventListener("click", e => e.stopPropagation());
+        download.addEventListener("click", event => event.stopPropagation());
       }
     }
 
-    c.help?.addEventListener("click", () => c.help.close());
-    c.panel?.addEventListener("input", e => {
-      const dial = DIALS[e.target.dataset.set];
-      if (dial) { dial.write(e.target.value); syncSettings(); }
+    windowChrome.help?.addEventListener("click", () => windowChrome.help.close());
+    windowChrome.panel?.addEventListener("input", event => {
+      const dial = DIALS[event.target.dataset.set];
+      if (dial) { dial.write(event.target.value); syncSettings(); }
     });
-    c.panel?.addEventListener("click", e => {
-      if (e.target === c.panel) { c.panel.close(); return; }         // the backdrop
-      const seg = e.target.closest(".vit-seg [data-value]");
-      if (seg) { DIALS[seg.parentNode.dataset.set].write(seg.dataset.value); syncSettings(); return; }
-      if (e.target.closest('[data-act="reset"]')) resetSettings();
+    windowChrome.panel?.addEventListener("click", event => {
+      if (event.target === windowChrome.panel) { windowChrome.panel.close(); return; }   // the backdrop
+      const segment = event.target.closest(".vit-seg [data-value]");
+      if (segment) {
+        DIALS[segment.parentNode.dataset.set].write(segment.dataset.value);
+        syncSettings();
+        return;
+      }
+      if (event.target.closest('[data-act="reset"]')) resetSettings();
     });
-    return c;
+    return windowChrome;
   };
 
   /* ── when the toolbar is out ──────────────────────────────────────────
@@ -224,9 +232,10 @@
      no new answer and the last one stands. */
   let bar = null;
 
-  const reached = e => {
+  const reached = event => {
     if (vit.moving) return;
-    bar?.classList.toggle("is-reached", e.type === "pointerover" && !!e.target.closest?.(".vit-reach, .vit-bar"));
+    bar?.classList.toggle("is-reached",
+      event.type === "pointerover" && !!event.target.closest?.(".vit-reach, .vit-bar"));
   };
 
   /* ── laser pointer ───────────────────────────────────────────────────
@@ -252,7 +261,7 @@
      one point a frame, or a 1000 Hz mouse would spend the whole tracer inside a
      few milliseconds. */
   const FRAME = 16;
-  let segs = [], pts = [], trailMs = 0, trailRaf = 0;
+  let segments = [], points = [], trailDuration = 0, trailRequest = 0;
 
   /* ── what the laser looks like ───────────────────────────────────────
      deck.css owns the drawing; this owns the colour and the size. Its URL and
@@ -260,17 +269,17 @@
   /* All four are the document's: deck(laser:) writes them into the stylesheet
      and findLaserLook() reads them back. There are no defaults here, because a
      second copy of a value would be a second thing to change. */
-  let laserUrl = "", laserInk = "", laserSize = 0, laserPx = 0, laserTrail = 0;
-  const enc = hex => "%23" + hex.replace("#", "").toLowerCase();
+  let laserUrl = "", laserInk = "", laserSize = 0, laserPixels = 0, laserTrail = 0;
+  const encodeColor = color => "%23" + color.replace("#", "").toLowerCase();
 
   const applyLaser = () => {
     const ink = store("vit-ink") ?? laserInk;
-    const size = laserPx = +(store("vit-size") ?? laserSize);
+    const size = laserPixels = +(store("vit-size") ?? laserSize);
     root.style.setProperty("--vit-laser-ink", ink);
     root.style.setProperty("--vit-laser-size", `${size}px`);
     root.style.setProperty("--vit-laser-hot", String(size / 2));
     root.style.setProperty("--vit-laser", laserUrl
-      .replaceAll(enc(laserInk), enc(ink))
+      .replaceAll(encodeColor(laserInk), encodeColor(ink))
       .replace(/width='\d+' height='\d+'/, `width='${size}' height='${size}'`));
   };
 
@@ -284,50 +293,50 @@
   };
 
   const findTrail = () => {
-    segs = [...(document.querySelector(".vit-trail")?.children ?? [])];
+    segments = [...(document.querySelector(".vit-trail")?.children ?? [])];
     const kept = parseInt(store("vit-trail"), 10);
     setTrail(Number.isFinite(kept) ? kept : laserTrail);
   };
 
-  const setTrail = ms => {
-    trailMs = Math.min(Math.max(Math.round(ms) || 0, 0), segs.length * FRAME);
-    store("vit-trail", trailMs);
-    if (!trailMs) clearTrail();
+  const setTrail = duration => {
+    trailDuration = Math.min(Math.max(Math.round(duration) || 0, 0), segments.length * FRAME);
+    store("vit-trail", trailDuration);
+    if (!trailDuration) clearTrail();
     syncSettings();
   };
 
   const clearTrail = () => {
-    pts.length = 0;
-    for (const s of segs) s.removeAttribute("d");
+    points.length = 0;
+    for (const segment of segments) segment.removeAttribute("d");
   };
 
-  /* Newest segment first, so the piece at the dot is always segs[0] and the
+  /* Newest segment first, so the piece at the dot is always segments[0] and the
      tail runs off the end of what there is. Keeps drawing after the pointer
      stops, until the last point has aged out. */
   const drawTrail = () => {
-    trailRaf = 0;
+    trailRequest = 0;
     const now = performance.now();
-    while (pts.length && now - pts[0].t > trailMs) pts.shift();
-    for (let i = 0; i < segs.length; i++) {
-      const b = pts[pts.length - 1 - i], a = pts[pts.length - 2 - i];
-      if (!a || !b) { segs[i].removeAttribute("d"); continue; }
-      const left = 1 - (now - a.t) / trailMs;    // 1 at the dot, 0 at the tail
-      segs[i].setAttribute("d", `M${a.x} ${a.y}L${b.x} ${b.y}`);
+    while (points.length && now - points[0].time > trailDuration) points.shift();
+    for (let index = 0; index < segments.length; index++) {
+      const newer = points[points.length - 1 - index], older = points[points.length - 2 - index];
+      if (!older || !newer) { segments[index].removeAttribute("d"); continue; }
+      const left = 1 - (now - older.time) / trailDuration;   // 1 at the dot, 0 at the tail
+      segments[index].setAttribute("d", `M${older.x} ${older.y}L${newer.x} ${newer.y}`);
       /* The tracer is the dot's own streak, so it is drawn to the dot's size,
          and it thins to nothing at the tail. That, and the oldest point
          dropping off, is the whole fade. */
-      segs[i].setAttribute("stroke-width", (laserPx * 0.22 * left * left).toFixed(2));
+      segments[index].setAttribute("stroke-width", (laserPixels * 0.22 * left * left).toFixed(2));
     }
-    if (pts.length) trailRaf = requestAnimationFrame(drawTrail);
+    if (points.length) trailRequest = requestAnimationFrame(drawTrail);
   };
 
   const trail = (x, y) => {
-    if (!trailMs || !segs.length) return;
-    const now = performance.now(), last = pts[pts.length - 1];
-    if (last && now - last.t < FRAME) { last.x = x; last.y = y; }
-    else pts.push({ x, y, t: now });
-    if (pts.length > segs.length + 1) pts.shift();
-    if (!trailRaf) trailRaf = requestAnimationFrame(drawTrail);
+    if (!trailDuration || !segments.length) return;
+    const now = performance.now(), last = points[points.length - 1];
+    if (last && now - last.time < FRAME) { last.x = x; last.y = y; }
+    else points.push({ x, y, time: now });
+    if (points.length > segments.length + 1) points.shift();
+    if (!trailRequest) trailRequest = requestAnimationFrame(drawTrail);
   };
 
   /* The mouse's dot is the cursor, so there is nothing to place, but the
@@ -351,12 +360,12 @@
   /* Which pointer is in use, and where it is. Both are the event's own, and both
      survive a transition. A transition takes away a pointer's *target*, not
      its position. */
-  const route = e => {
-    touching = !(e.pointerType === "mouse" || e.pointerType === "");
+  const route = event => {
+    touching = !(event.pointerType === "mouse" || event.pointerType === "");
     drawLaser();
     if (!lasing || vit.mode !== "present") return;
-    if (touching) dot(e.clientX, e.clientY);
-    else trail(e.clientX, e.clientY);
+    if (touching) dot(event.clientX, event.clientY);
+    else trail(event.clientX, event.clientY);
   };
 
   const toggleLaser = () => {
@@ -368,24 +377,24 @@
 
   const syncTools = () => {
     const text = `${vit.label()} / ${vit.pages}${vit.speed === 1 ? "" : ` · ${vit.speed}×`}`;   // a multiplier survives reloads: keep it in sight
-    const fs = !!document.fullscreenElement;
-    for (const b of chromes) {
-      if (!b.bar) continue;
-      b.doc.body.classList.toggle("vit-lasing", lasing);   // the speaker window's cursor follows too
-      b.count.textContent = text;
+    const fullscreen = !!document.fullscreenElement;
+    for (const windowChrome of chromes) {
+      if (!windowChrome.bar) continue;
+      windowChrome.document.body.classList.toggle("vit-lasing", lasing);   // the speaker window's cursor follows too
+      windowChrome.count.textContent = text;
       /* a toolbar is what it carries: the speaker view's has no say in what the
          audience is shown, so it has none of those buttons to refresh */
-      if (b.desk) showFace(b.desk, vit.mode === "desk" ? "play" : "desk");
-      b.overview?.setAttribute("aria-pressed", String(vit.mode === "overview"));
-      b.laser?.setAttribute("aria-pressed", String(lasing));
-      if (b.full) showFace(b.full, fs ? "unfull" : "full");
+      if (windowChrome.desk) showFace(windowChrome.desk, vit.mode === "desk" ? "play" : "desk");
+      windowChrome.overview?.setAttribute("aria-pressed", String(vit.mode === "overview"));
+      windowChrome.laser?.setAttribute("aria-pressed", String(lasing));
+      if (windowChrome.full) showFace(windowChrome.full, fullscreen ? "unfull" : "full");
     }
   };
 
   /* flash something (the speed multiplier, say) where the counter is; syncTools writes the page number back after 900ms */
   let flashTimer = null;
   const flash = text => {
-    for (const b of chromes) if (b.count) b.count.textContent = text;
+    for (const windowChrome of chromes) if (windowChrome.count) windowChrome.count.textContent = text;
     clearTimeout(flashTimer);
     flashTimer = setTimeout(syncTools, 900);
   };
@@ -393,16 +402,16 @@
   /* Chrome theme: deck(theme:) fixes it, auto follows the system. Only the
      verdict lands on <html data-theme>; every colour is a token in deck.css,
      and the speaker window copies the same tokens. */
-  let speaker = null, spk = null;
+  let speaker = null, speakerParts = null;
 
   let began = 0;
   const onStage = () => { if (!began && vit.mode === "present") began = Date.now(); };
   const applyTheme = () => {
-    const t = store("vit-theme") ?? deck.dataset.theme;
-    root.dataset.theme = t === "auto" ? (prefersLight.matches ? "light" : "dark") : t;
+    const theme = store("vit-theme") ?? deck.dataset.theme;
+    root.dataset.theme = theme === "auto" ? (prefersLight.matches ? "light" : "dark") : theme;
     if (speaker && !speaker.closed) speaker.document.documentElement.dataset.theme = root.dataset.theme;
   };
-  const initTheme = () => {
+  const initializeTheme = () => {
     prefersLight.addEventListener("change", applyTheme);
     applyTheme();
   };
@@ -414,37 +423,38 @@
      itself reports; how far it may be taken is the stylesheet's. Without its
      dashes, a property is the name it is remembered under. */
   const grips = {
-    rail: { of: ".vit-rail", prop: "--vit-rail", size: "offsetWidth", axis: "clientX" },
-    notes: { of: ".vit-pane", prop: "--vit-split", size: "offsetHeight", axis: "clientY" },
+    rail: { of: ".vit-rail", property: "--vit-rail", size: "offsetWidth", axis: "clientX" },
+    notes: { of: ".vit-pane", property: "--vit-split", size: "offsetHeight", axis: "clientY" },
   };
   let held = null;
-  const grab = e => {
-    const g = e.target.closest?.(".vit-grip");
-    if (!g) return;
-    const { of, prop, size, axis } = grips[g.dataset.grip];
-    held = { g, prop, axis, base: document.querySelector(of)[size], from: e[axis] };
-    g.setPointerCapture(e.pointerId);
-    g.classList.add("is-held");
+  const grab = event => {
+    const grip = event.target.closest?.(".vit-grip");
+    if (!grip) return;
+    const { of, property, size, axis } = grips[grip.dataset.grip];
+    held = { grip, property, axis, base: document.querySelector(of)[size], from: event[axis] };
+    grip.setPointerCapture(event.pointerId);
+    grip.classList.add("is-held");
   };
-  const pull = e => held && document.body.style.setProperty(held.prop, `${held.base + e[held.axis] - held.from}px`);
+  const pull = event =>
+    held && document.body.style.setProperty(held.property, `${held.base + event[held.axis] - held.from}px`);
   const drop = () => {
     if (!held) return;
-    store(held.prop.slice(2), document.body.style.getPropertyValue(held.prop));
-    held.g.classList.remove("is-held");
+    store(held.property.slice(2), document.body.style.getPropertyValue(held.property));
+    held.grip.classList.remove("is-held");
     held = null;
   };
   /* double-click: back to the size the stylesheet draws */
-  const reset = e => {
-    const g = e.target.closest?.(".vit-grip");
-    if (!g) return;
-    const { prop } = grips[g.dataset.grip];
-    document.body.style.removeProperty(prop);
-    store(prop.slice(2), null);
+  const reset = event => {
+    const grip = event.target.closest?.(".vit-grip");
+    if (!grip) return;
+    const { property } = grips[grip.dataset.grip];
+    document.body.style.removeProperty(property);
+    store(property.slice(2), null);
   };
-  const initSplit = () => {
-    for (const { prop } of Object.values(grips)) {
-      const kept = store(prop.slice(2));
-      if (kept) document.body.style.setProperty(prop, kept);
+  const initializeSplit = () => {
+    for (const { property } of Object.values(grips)) {
+      const kept = store(property.slice(2));
+      if (kept) document.body.style.setProperty(property, kept);
     }
     document.addEventListener("pointerdown", grab);
     document.addEventListener("pointermove", pull);
@@ -461,9 +471,11 @@
      touched, only their src changes. Sync is the vit:move-here events. */
 
   const tick = () => {
-    const s = began ? Math.round((Date.now() - began) / 1000) : 0;
-    const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), x = s % 60;
-    spk.clock.textContent = `${h ? `${h}:` : ""}${String(m).padStart(2, "0")}:${String(x).padStart(2, "0")}`;
+    const elapsed = began ? Math.round((Date.now() - began) / 1000) : 0;
+    const hours = Math.floor(elapsed / 3600);
+    const minutes = Math.floor((elapsed % 3600) / 60), seconds = elapsed % 60;
+    speakerParts.clock.textContent =
+      `${hours ? `${hours}:` : ""}${String(minutes).padStart(2, "0")}:${String(seconds).padStart(2, "0")}`;
   };
 
   const openSpeaker = () => {
@@ -472,27 +484,28 @@
     if (!speaker) { console.warn("[vit] the speaker view was blocked by the browser; allow pop-ups for this page."); return; }
 
     /* the same stylesheet as this document's, as it is (its speaker rules are under .vit-speaker, the layout's size, background and easing open it), the same theme */
-    const d = speaker.document;
-    d.head.innerHTML = `<style>${document.getElementById("vit-style").textContent}</style>`;
-    d.documentElement.className = "vit-speaker";
-    d.documentElement.dataset.theme = root.dataset.theme;
-    d.title = `Speaker view · ${document.title}`;
+    const speakerDocument = speaker.document;
+    speakerDocument.head.innerHTML = `<style>${document.getElementById("vit-style").textContent}</style>`;
+    speakerDocument.documentElement.className = "vit-speaker";
+    speakerDocument.documentElement.dataset.theme = root.dataset.theme;
+    speakerDocument.title = `Speaker view · ${document.title}`;
     /* the window's whole body, its toolbar included, and the same two dialogs:
        the elements themselves, cloned, so there is no second copy of the markup
        to keep in step */
-    d.body.appendChild(d.importNode(document.querySelector("template.vit-speaker-body").content, true));
-    for (const el of document.querySelectorAll(".vit-help, .vit-settings")) {
-      const copy = d.body.appendChild(d.importNode(el, true));
+    speakerDocument.body.appendChild(
+      speakerDocument.importNode(document.querySelector("template.vit-speaker-body").content, true));
+    for (const dialog of document.querySelectorAll(".vit-help, .vit-settings")) {
+      const copy = speakerDocument.body.appendChild(speakerDocument.importNode(dialog, true));
       copy.removeAttribute("open");
     }
-    spk = {
-      page: d.querySelector("header b"), title: d.querySelector("header span"),
-      clock: d.querySelector("time"), note: d.querySelector(".vit-notes"),
-      now: d.querySelector("main iframe"), next: d.querySelector("aside iframe"),
-      nextCap: d.querySelector("aside small"), prog: d.querySelector(".prog i"),
+    speakerParts = {
+      page: speakerDocument.querySelector("header b"), title: speakerDocument.querySelector("header span"),
+      clock: speakerDocument.querySelector("time"), note: speakerDocument.querySelector(".vit-notes"),
+      now: speakerDocument.querySelector("main iframe"), next: speakerDocument.querySelector("aside iframe"),
+      nextCaption: speakerDocument.querySelector("aside small"), progress: speakerDocument.querySelector(".prog i"),
     };
-    for (const f of [spk.now, spk.next]) f.addEventListener("load", tellPace);
-    spk.clock.addEventListener("click", () => { began = Date.now(); tick(); });
+    for (const frame of [speakerParts.now, speakerParts.next]) frame.addEventListener("load", tellPace);
+    speakerParts.clock.addEventListener("click", () => { began = Date.now(); tick(); });
     const timer = setInterval(() => {
       if (speaker.closed) { clearInterval(timer); return; }
       tick();
@@ -500,40 +513,42 @@
 
     /* its own chrome, wired like the main window's; the toolbar sits bottom
        right and does not auto-hide, because nobody but the presenter sees it */
-    const c = wireChrome(d);
-    speaker.addEventListener("pagehide", () => chromes.splice(chromes.indexOf(c), 1));
+    const speakerChrome = wireChrome(speakerDocument);
+    speaker.addEventListener("pagehide", () => chromes.splice(chromes.indexOf(speakerChrome), 1));
 
     /* A key pressed here is a key pressed at the deck, so this window doubles
        as a remote. The exception is the chrome's own keys, which act on the
        window they were pressed in: the help and the settings belong where the
        presenter is looking, not on the audience's screen. */
-    d.addEventListener("keydown", guard, true);
-    d.addEventListener("keydown", e => {
-      if (e.metaKey || e.ctrlKey || e.altKey || typing(e.target) || KEYS[e.key]) return;
-      e.preventDefault();
-      document.dispatchEvent(new KeyboardEvent("keydown", { key: e.key, cancelable: true }));
+    speakerDocument.addEventListener("keydown", guard, true);
+    speakerDocument.addEventListener("keydown", event => {
+      if (event.metaKey || event.ctrlKey || event.altKey || typing(event.target) || KEYS[event.key]) return;
+      event.preventDefault();
+      document.dispatchEvent(new KeyboardEvent("keydown", { key: event.key, cancelable: true }));
     });
-    d.addEventListener("keydown", onKey);
+    speakerDocument.addEventListener("keydown", onKey);
 
     /* The "current" preview stands in for the main deck: clicking it is
-       clicking the deck (same frac/tap), and moving over it with the laser on
+       clicking the deck (same fractionOf/tap), and moving over it with the laser on
        points on the main window. That window has no mouse whose cursor could
        change, so it gets the DOM dot; coordinates map preview box → main deck
        box proportionally. */
-    d.addEventListener("click", e => {
-      if (e.target.closest("a, button")) return;
-      const q = frac(e, spk.now);
-      if (q) vit.tap(q.x);
+    speakerDocument.addEventListener("click", event => {
+      if (event.target.closest("a, button")) return;
+      const fraction = fractionOf(event, speakerParts.now);
+      if (fraction) vit.tap(fraction.x);
     });
-    d.addEventListener("wheel", e => { if (frac(e, spk.now)) vit.wheel(e.deltaY); }, { passive: true });
-    d.addEventListener("pointermove", e => {
+    speakerDocument.addEventListener("wheel", event => {
+      if (fractionOf(event, speakerParts.now)) vit.wheel(event.deltaY);
+    }, { passive: true });
+    speakerDocument.addEventListener("pointermove", event => {
       if (!lasing || vit.mode !== "present") return;
-      const q = frac(e, spk.now);
-      if (!q) { laser.classList.remove("is-on"); return; }
-      const m = deck.getBoundingClientRect();
-      dot(m.left + q.x * m.width, m.top + q.y * m.height);
+      const fraction = fractionOf(event, speakerParts.now);
+      if (!fraction) { laser.classList.remove("is-on"); return; }
+      const deckBounds = deck.getBoundingClientRect();
+      dot(deckBounds.left + fraction.x * deckBounds.width, deckBounds.top + fraction.y * deckBounds.height);
     });
-    d.documentElement.addEventListener("pointerleave", () => laser.classList.remove("is-on"));
+    speakerDocument.documentElement.addEventListener("pointerleave", () => laser.classList.remove("is-on"));
 
     syncSpeaker();
     syncTools();
@@ -546,9 +561,9 @@
      the fragment alone does not reload, the deck inside gets hashchange and
      follows. */
   const show = (frame, hash) => {
-    const u = new URL(location.href);
-    u.hash = hash;
-    if (frame.getAttribute("src") !== u.href) frame.src = u.href;
+    const url = new URL(location.href);
+    url.hash = hash;
+    if (frame.getAttribute("src") !== url.href) frame.src = url.href;
   };
 
   /* The "next" preview shows what the audience will see next: still within
@@ -557,28 +572,30 @@
   /* Their src changes by fragment alone after the first, which is no reload,
      so `load` is the once each preview is ready to listen. */
   const tellPace = () => {
-    if (!spk || speaker.closed) return;
-    for (const f of [spk.now, spk.next]) f.contentWindow?.postMessage({ vit: "speed", speed: vit.speed }, "*");
+    if (!speakerParts || speaker.closed) return;
+    for (const frame of [speakerParts.now, speakerParts.next]) {
+      frame.contentWindow?.postMessage({ vit: "speed", speed: vit.speed }, "*");
+    }
   };
 
-  const syncSpeaker = at => {
-    if (!spk || speaker.closed) return;
-    const i = at?.index, k = at?.step;
-    const nx = vit.after(i, k);
-    spk.page.textContent = `${vit.label(i, k)} / ${vit.pages}`;
-    spk.prog.style.width = vit.progress(i);
-    spk.title.textContent = vit.title(i);
-    show(spk.now, vit.label(i, k));
-    spk.next.hidden = !nx;
-    spk.nextCap.textContent = !nx ? "Last page" : nx.page ? "Next page" : "Next step";
-    if (nx) show(spk.next, vit.label(nx.index, nx.step));
+  const syncSpeaker = position => {
+    if (!speakerParts || speaker.closed) return;
+    const index = position?.index, step = position?.step;
+    const upcoming = vit.after(index, step);
+    speakerParts.page.textContent = `${vit.label(index, step)} / ${vit.pages}`;
+    speakerParts.progress.style.width = vit.progress(index);
+    speakerParts.title.textContent = vit.title(index);
+    show(speakerParts.now, vit.label(index, step));
+    speakerParts.next.hidden = !upcoming;
+    speakerParts.nextCaption.textContent = !upcoming ? "Last page" : upcoming.page ? "Next page" : "Next step";
+    if (upcoming) show(speakerParts.next, vit.label(upcoming.index, upcoming.step));
   };
 
-  const initSpeaker = () => {
+  const initializeSpeaker = () => {
     /* `begin` is where the deck is going, said before it captures: aimed at
        then, the mirror starts alongside the audience rather than behind them.
        `ready` is where it is, and corrects the aim when a move was overtaken. */
-    deck.addEventListener("vit:move-begin", e => syncSpeaker(e.detail));
+    deck.addEventListener("vit:move-begin", event => syncSpeaker(event.detail));
     deck.addEventListener("vit:move-here", () => syncSpeaker());
     /* close it when the main window goes, so no window is left out of sync */
     addEventListener("pagehide", () => { if (speaker && !speaker.closed) speaker.close(); });
@@ -600,39 +617,43 @@
     s: openSpeaker,
     b: toggleBlack,
     ".": toggleBlack,
-    "?": doc => toggleHelp(doc),
-    ",": doc => toggleSettings(doc),
+    "?": windowDocument => toggleHelp(windowDocument),
+    ",": windowDocument => toggleSettings(windowDocument),
     "-": () => setSpeed(vit.speed / 1.25),
     "=": () => setSpeed(vit.speed * 1.25),
     "+": () => setSpeed(vit.speed * 1.25),
     0: () => setSpeed(1),
   };
 
-  const typing = t => t && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName));
+  const typing = target =>
+    target && (target.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(target.tagName));
 
-  const guard = e => {
-    if (e.metaKey || e.ctrlKey || e.altKey || typing(e.target)) return;
-    const doc = e.currentTarget, { help, panel, bar: their } = chromeIn(doc);
+  const guard = event => {
+    if (event.metaKey || event.ctrlKey || event.altKey || typing(event.target)) return;
+    const windowDocument = event.currentTarget, { help, panel, bar: their } = chromeIn(windowDocument);
     /* A button with the keyboard on it is being used, and the keys it acts on
        are its own: the deck must not take them. Propagation stops, so the deck
        never hears them; the default is left alone, so the button is pressed. */
-    if (their?.querySelector(":focus-visible") && (e.key === "Enter" || e.key === " ")) { e.stopPropagation(); return; }
+    if (their?.querySelector(":focus-visible") && (event.key === "Enter" || event.key === " ")) {
+      event.stopPropagation();
+      return;
+    }
     const own = black
       ? { b: toggleBlack, ".": toggleBlack, Escape: toggleBlack }
       : help?.open
-        ? { "?": () => toggleHelp(doc) }        // Escape is the dialog's own
+        ? { "?": () => toggleHelp(windowDocument) }        // Escape is the dialog's own
         : panel?.open
-          ? { ",": () => toggleSettings(doc) }
+          ? { ",": () => toggleSettings(windowDocument) }
           : null;
     if (!own) return;
-    e.stopPropagation();
-    if (own[e.key]) { e.preventDefault(); own[e.key](); }
+    event.stopPropagation();
+    if (own[event.key]) { event.preventDefault(); own[event.key](); }
   };
 
-  const onKey = e => {
-    if (e.metaKey || e.ctrlKey || e.altKey || typing(e.target)) return;
-    const run = KEYS[e.key];
-    if (run) { e.preventDefault(); run(e.currentTarget); }
+  const onKey = event => {
+    if (event.metaKey || event.ctrlKey || event.altKey || typing(event.target)) return;
+    const run = KEYS[event.key];
+    if (run) { event.preventDefault(); run(event.currentTarget); }
   };
 
   /* ── start ────────────────────────────────────────────────────────────
@@ -643,7 +664,7 @@
     vit = window.vit;
     deck = vit.deck;
     if (window.name.startsWith("vit-mirror")) {
-      for (const el of document.querySelectorAll(".vit-bar, body > .vit-notes, .vit-help, .vit-settings, .vit-laser, .vit-trail, template.vit-speaker-body")) el.remove();
+      for (const element of document.querySelectorAll(".vit-bar, body > .vit-notes, .vit-help, .vit-settings, .vit-laser, .vit-trail, template.vit-speaker-body")) element.remove();
       /* A preview shows what the audience is shown, so it needs the pace the
          presenter set, since speed divides a transition and a drawing alike.
          The pace is sent to it rather than looked up: over file:// every other window is another
@@ -653,8 +674,8 @@
          Nothing else the presenter chooses reaches a preview. */
       let maker = null;
       try { maker = parent.opener; } catch { }
-      addEventListener("message", e => {
-        if (e.source === maker && e.data?.vit === "speed") vit.speed = e.data.speed;
+      addEventListener("message", event => {
+        if (event.source === maker && event.data?.vit === "speed") vit.speed = event.data.speed;
       });
       return;
     }
@@ -662,13 +683,15 @@
     document.addEventListener("fullscreenchange", syncTools);
     bar = wireChrome(document).bar;
     /* every arrival anywhere, and the one departure that is real */
-    for (const t of ["pointerover", "pointerleave"]) document.documentElement.addEventListener(t, reached);
+    for (const eventType of ["pointerover", "pointerleave"]) {
+      document.documentElement.addEventListener(eventType, reached);
+    }
     findLaser();
     findLaserLook();
     findTrail();
-    initTheme();
-    initSplit();
-    initSpeaker();
+    initializeTheme();
+    initializeSplit();
+    initializeSpeaker();
     document.addEventListener("keydown", guard, true);
     document.addEventListener("keydown", onKey);
     document.addEventListener("pointermove", route);

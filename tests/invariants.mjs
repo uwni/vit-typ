@@ -35,13 +35,23 @@ const VERSION = async () => (await import("../build.mjs")).version();
 const TWEEN = () => /@local\/tween:([0-9.]+)/.exec(readFileSync(join(ROOT, "typst", "lib.typ"), "utf8"))?.[1];
 const PATHMODE = !!process.argv[2];
 
+/* What the compiler's own trace (`--timings`) says: how many times it laid
+   the document out, and how many function calls it evaluated, which is the
+   work, counted rather than timed. */
+const traced = file => {
+  const all = JSON.parse(readFileSync(file, "utf8"));
+  const events = (all.traceEvents ?? all).filter(event => event.ph === "X" || event.ph === "B");
+  const count = name => events.filter(event => event.name === name).length;
+  return { passes: count("html document") || count("layout document"), calls: count("func call") };
+};
+
 /* ── the deck under test ────────────────────────────────────────────── */
 const build = async () => {
   /* the fixture imports the package in dist/: built first, or it tests
      whatever that was the last time someone ran the build */
   await (await import("../build.mjs")).build();
-  const dir = mkdtempSync(join(tmpdir(), "vit-fixture-"));
-  const out = join(dir, "fixture.html"), trace = join(dir, "trace.json");
+  const scratch = mkdtempSync(join(tmpdir(), "vit-fixture-"));
+  const out = join(scratch, "fixture.html"), trace = join(scratch, "trace.json");
   const run = spawnSync("typst", ["compile", "--root", ROOT, "--features", "html", "--timings", trace,
     join(ROOT, "tests/fixture.typ"), out], { encoding: "utf8" });
   const said = run.stderr ?? "";
@@ -52,25 +62,31 @@ const build = async () => {
   /* A deck that does not settle is a deck whose counts, queries and step
      indicators are one introspection round stale, and the HTML it produces is
      wrong in ways nothing below would notice. It is a failure, not a note. */
-  const unsettled = said.split("\n").filter(l => /did not converge|did not stabilize/.test(l));
+  const unsettled = said.split("\n").filter(line => /did not converge|did not stabilize/.test(line));
   if (unsettled.length) {
     process.stderr.write(said);
     throw new Error("the fixture did not settle: " + unsettled[0].trim());
   }
   /* Two passes is the floor for a document that asks anything at all, and the
      package is written so that nothing it does adds a third: a third here is a
-     record reading an answer, or a region laid out twice. */
-  const events = JSON.parse(readFileSync(trace, "utf8"));
-  const passes = (events.traceEvents ?? events).filter(e => e.name === "html document" && (e.ph === "X" || e.ph === "B")).length;
-  check("the fixture settles in two layout passes", passes === 2, `${passes} passes`);
+     record reading an answer, a region laid out twice, or something moved
+     with what was read inside it. Both targets: the PDF is laid out by other
+     code (nothing is placed by a browser there). */
+  const paperTrace = join(scratch, "paper.json");
+  const printed = spawnSync("typst", ["compile", "--root", ROOT, "--timings", paperTrace,
+    join(ROOT, "tests/fixture.typ"), join(scratch, "fixture.pdf")], { encoding: "utf8" });
+  const web = traced(trace).passes, print = printed.status === 0 ? traced(paperTrace).passes : null;
+  check("the fixture settles in two layout passes, in the browser and on paper",
+    web === 2 && print === 2 && !/did not converge/.test(printed.stderr ?? ""),
+    `html ${web}, pdf ${print ?? (printed.stderr ?? "").split("\n")[0]}`);
   /* A region is laid out once, so a counter stepped inside a mark counts once:
      paper and browser have to answer the same on the page after. A second
      layout of the region would be in the document a second time, and the
      browser would say one more. */
   const count = target => {
-    const q = spawnSync("typst", ["query", "--root", ROOT, "--features", "html", "--target", target,
+    const query = spawnSync("typst", ["query", "--root", ROOT, "--features", "html", "--target", target,
       join(ROOT, "tests/fixture.typ"), "<vit-fixture-count>", "--field", "value", "--one"], { encoding: "utf8" });
-    return q.status === 0 ? q.stdout.trim() : "error: " + (q.stderr ?? "").split("\n")[0];
+    return query.status === 0 ? query.stdout.trim() : "error: " + (query.stderr ?? "").split("\n")[0];
   };
   const [paper, browser] = [count("paged"), count("html")];
   check("a counter stepped inside a mark counts once, on paper and in the browser",
@@ -86,30 +102,30 @@ const html = readFileSync(file, "utf8");
    is silent at runtime, which is why it is checked here. */
 
 /* the keys of a `const NAME = { … }` table, at its top level */
-const topKeys = (src, decl) => {
-  const at = src.indexOf(decl);
+const topKeys = (source, declaration) => {
+  const at = source.indexOf(declaration);
   if (at < 0) return null;
-  let i = src.indexOf("{", at), depth = 0;
+  let index = source.indexOf("{", at), depth = 0;
   const keys = [];
-  for (; i < src.length; i++) {
-    const c = src[i];
-    if (c === "{") { depth++; continue; }
-    if (c === "}") { if (--depth === 0) break; continue; }
+  for (; index < source.length; index++) {
+    const character = source[index];
+    if (character === "{") { depth++; continue; }
+    if (character === "}") { if (--depth === 0) break; continue; }
     if (depth === 1) {
-      const m = /^([A-Za-z_$][\w$]*)\s*:/.exec(src.slice(i));
-      if (m && /[{,\s]/.test(src[i - 1] ?? "")) { keys.push(m[1]); i += m[0].length - 1; }
+      const match = /^([A-Za-z_$][\w$]*)\s*:/.exec(source.slice(index));
+      if (match && /[{,\s]/.test(source[index - 1] ?? "")) { keys.push(match[1]); index += match[0].length - 1; }
     }
   }
   return keys;
 };
 
 /* the deck and the chrome, since it is the chrome that binds the controls */
-const player = ["web/runtime.js", "web/chrome.js"].map(f => readFileSync(join(ROOT, f), "utf8")).join("\n");
-const lib = readFileSync(join(ROOT, "typst/lib.typ"), "utf8");
+const player = ["web/runtime.js", "web/chrome.js"].map(path => readFileSync(join(ROOT, path), "utf8")).join("\n");
+const librarySource = readFileSync(join(ROOT, "typst/lib.typ"), "utf8");
 /* the deck carries its own scripts and stylesheet inline, and those mention the
    very attribute names being looked for, so the markup is read on its own */
 const markup = html.replace(/<script[\s\S]*?<\/script>/g, "").replace(/<style[\s\S]*?<\/style>/g, "");
-const attrs = name => [...new Set([...markup.matchAll(new RegExp(`data-${name}="([^"]*)"`, "g"))].map(m => m[1]))];
+const attributes = name => [...new Set([...markup.matchAll(new RegExp(`data-${name}="([^"]*)"`, "g"))].map(match => match[1]))];
 
 {
   /* The prose in the stylesheets is for whoever reads them; a deck carries the
@@ -122,54 +138,54 @@ const attrs = name => [...new Set([...markup.matchAll(new RegExp(`data-${name}="
 
 {
   const tokens = /:root\{([^}]*)\}/.exec(html)?.[1] ?? "";
-  const names = [...tokens.matchAll(/--vit-([\w-]+)\s*:/g)].map(m => m[1]);
-  const need = ["page", "w", "h", "duration", "easing"];
+  const names = [...tokens.matchAll(/--vit-([\w-]+)\s*:/g)].map(match => match[1]);
+  const need = ["page", "width", "height", "duration", "easing"];
   check("the layout's constants reach the stylesheet",
-    need.every(k => names.includes(k)),
-    `:root has ${names.length} tokens, missing ${need.filter(k => !names.includes(k)).join(" ") || "none"}`);
+    need.every(token => names.includes(token)),
+    `:root has ${names.length} tokens, missing ${need.filter(token => !names.includes(token)).join(" ") || "none"}`);
 }
 {
   const bound = topKeys(player, "const acts = {");
-  const emitted = attrs("act").filter(a => a !== "reset");   // reset is the panel's own
+  const emitted = attributes("act").filter(action => action !== "reset");   // reset is the panel's own
   check("every toolbar button the document emits is bound",
-    emitted.every(a => bound?.includes(a)),
+    emitted.every(action => bound?.includes(action)),
     `emitted ${emitted.join(" ")}; bound ${bound?.join(" ")}`);
 }
 {
   const dials = topKeys(player, "const DIALS = {");
-  const emitted = attrs("set");
-  const outs = attrs("out");
+  const emitted = attributes("set");
+  const outs = attributes("out");
   check("every settings control the document emits has a dial",
-    emitted.every(a => dials?.includes(a)), `emitted ${emitted.join(" ")}; dials ${dials?.join(" ")}`);
-  check("every readout names a control that exists", outs.every(o => emitted.includes(o)), outs.join(" "));
+    emitted.every(setting => dials?.includes(setting)), `emitted ${emitted.join(" ")}; dials ${dials?.join(" ")}`);
+  check("every readout names a control that exists", outs.every(readout => emitted.includes(readout)), outs.join(" "));
 }
 {
   /* What the deck itself says, for the runtime to read back. A value the Typst
      side stops writing, or writes in another shape, is a player that quietly
      falls back to a default. */
   const deck = /<div class="vit-deck"([^>]*)>/.exec(markup)?.[1] ?? "";
-  const attr = k => new RegExp(`data-${k}="([^"]*)"`).exec(deck)?.[1];
+  const attribute = name => new RegExp(`data-${name}="([^"]*)"`).exec(deck)?.[1];
   const shape = {
-    duration: v => /^\d+$/.test(v),
-    easing: v => v?.split(" ").length === 4 && v.split(" ").every(x => !Number.isNaN(+x)),
-    theme: v => ["auto", "light", "dark"].includes(v),
-    version: v => /^\d+\.\d+\.\d+$/.test(v),
+    duration: value => /^\d+$/.test(value),
+    easing: value => value?.split(" ").length === 4 && value.split(" ").every(part => !Number.isNaN(+part)),
+    theme: value => ["auto", "light", "dark"].includes(value),
+    version: value => /^\d+\.\d+\.\d+$/.test(value),
   };
-  const wrong = Object.entries(shape).filter(([k, ok]) => !ok(attr(k))).map(([k]) => `${k}=${attr(k)}`);
+  const wrong = Object.entries(shape).filter(([name, ok]) => !ok(attribute(name))).map(([name]) => `${name}=${attribute(name)}`);
   check("the deck says what the runtime reads off it", wrong.length === 0, wrong.join(" "));
 
-  const frames = [...markup.matchAll(/<section class="vit-slide"([^>]*)>/g)].map(m => m[1]);
-  const bad = frames.filter(f =>
-    /data-transition/.test(f) && !/data-transition="(enter-[\w-]+ leave-[\w-]+)( [\w-]+)*"/.test(f));
+  const frames = [...markup.matchAll(/<section class="vit-slide"([^>]*)>/g)].map(match => match[1]);
+  const bad = frames.filter(frame =>
+    /data-transition/.test(frame) && !/data-transition="(enter-[\w-]+ leave-[\w-]+)( [\w-]+)*"/.test(frame));
   check("and every frame says how it comes in",
     frames.length > 0 && bad.length === 0, `${frames.length} frames, ${bad.length} malformed`);
 
   /* How far each frame steps is one list on the deck, in document order: a page
      that stated its own frames' counts would be putting the answer to a query
      into what another query reads, which costs the document a pass. */
-  const steps = (attr("steps") ?? "").split(" ").filter(Boolean);
+  const steps = (attribute("steps") ?? "").split(" ").filter(Boolean);
   check("and the deck says how far every frame steps",
-    steps.length === frames.length && steps.every(s => /^\d+$/.test(s)),
+    steps.length === frames.length && steps.every(step => /^\d+$/.test(step)),
     `${steps.length} counts for ${frames.length} frames: ${steps.join(" ")}`);
 }
 
@@ -182,17 +198,17 @@ const attrs = name => [...new Set([...markup.matchAll(new RegExp(`data-${name}="
      instead, and mean root alone.) */
   const sheet = /<style id="vit-style">([\s\S]*?)<\/style>/.exec(html)?.[1] ?? "";
   const orphans = [...sheet.matchAll(/([^{}]*)\{[^{}]*\}/g)]
-    .map(m => m[1].trim())
-    .filter(sel => /active-view-transition-type\((?:enter|leave|set)-/.test(sel))
-    .filter(sel => /::view-transition-(?:old|new)\(root\)/.test(sel) && !sel.includes("(vit-page)"));
+    .map(match => match[1].trim())
+    .filter(selector => /active-view-transition-type\((?:enter|leave|set)-/.test(selector))
+    .filter(selector => /::view-transition-(?:old|new)\(root\)/.test(selector) && !selector.includes("(vit-page)"));
   check("an effect names the page, whichever snapshot the page is",
     sheet.length > 0 && orphans.length === 0, orphans.slice(0, 2).join(" | "));
 }
 
 {
-  const list = /#let transitions = \(([^)]*)\)/.exec(lib)?.[1] ?? "";
-  const names = [...list.matchAll(/"([^"]+)"/g)].map(m => m[1]);
-  const missing = names.filter(t => !html.includes(`enter-${t}`) || !html.includes(`leave-${t}`));
+  const list = /#let transitions = \(([^)]*)\)/.exec(librarySource)?.[1] ?? "";
+  const names = [...list.matchAll(/"([^"]+)"/g)].map(match => match[1]);
+  const missing = names.filter(effect => !html.includes(`enter-${effect}`) || !html.includes(`leave-${effect}`));
   check("every effect name has rules in the stylesheet", names.length > 0 && missing.length === 0,
     `${names.length} effects, missing ${missing.join(" ") || "none"}`);
 }
@@ -211,21 +227,21 @@ try {
   await page.evaluate(`
     window.__vit = { started: 0, failed: [] };
     const real = window.__real = document.startViewTransition.bind(document);
-    document.startViewTransition = opts => {
+    document.startViewTransition = options => {
       window.__vit.started++;
-      const t = real(opts);
-      t.ready.catch(e => window.__vit.failed.push({ why: String(e && e.message || e), types: [...(opts.types || [])], mode: document.documentElement.dataset.mode }));
-      return t;
+      const transition = real(options);
+      transition.ready.catch(error => window.__vit.failed.push({ why: String(error && error.message || error), types: [...(options.types || [])], mode: document.documentElement.dataset.mode }));
+      return transition;
     };
-    window.__settle = ms => new Promise(r => setTimeout(r, ms ?? 260));
+    window.__settle = milliseconds => new Promise(resolve => setTimeout(resolve, milliseconds ?? 260));
     /* Reaching for the toolbar and giving up on it, as the browser reports it:
        the pointer arriving on the patch of page under the toolbar, or on
        anything else. */
     /* whether the toolbar is out; CSS decides it, so this asks CSS */
     window.__barOut = () => +getComputedStyle(document.querySelector('.vit-bar')).opacity === 1;
     window.__reach = yes => {
-      const el = document.querySelector(yes ? '.vit-reach' : '.vit-deck');
-      el?.dispatchEvent(new PointerEvent('pointerover', { bubbles: true }));
+      const element = document.querySelector(yes ? '.vit-reach' : '.vit-deck');
+      element?.dispatchEvent(new PointerEvent('pointerover', { bubbles: true }));
     };
     /* Two waits, and a check has to mean one of them. __move is the move being
        announced: the new position is in the DOM and its animation is about to
@@ -234,40 +250,40 @@ try {
        waiting for the first and carrying on overtakes the transition, which is
        a thing the player has to survive but not a thing to do by accident in
        the middle of measuring something else. */
-    window.__move = fn => new Promise(r => {
+    window.__move = action => new Promise(resolve => {
       const deck = document.querySelector('.vit-deck');
       let done = false;
-      const ok = () => { if (done) return; done = true; deck.removeEventListener('vit:move-here', ok); r(); };
-      deck.addEventListener('vit:move-here', ok);
-      fn();
-      setTimeout(ok, 1500);   // a press with nowhere to go announces nothing
+      const finish = () => { if (done) return; done = true; deck.removeEventListener('vit:move-here', finish); resolve(); };
+      deck.addEventListener('vit:move-here', finish);
+      action();
+      setTimeout(finish, 1500);   // a press with nowhere to go announces nothing
     });
     /* the move is announced when the new position is in the DOM; this waits
        until it has finished moving, which is when what plays by itself may */
-    window.__done = fn => new Promise(r => {
+    window.__done = action => new Promise(resolve => {
       const deck = document.querySelector('.vit-deck');
       let done = false;
-      const ok = () => { if (done) return; done = true; deck.removeEventListener('vit:move-done', ok); r(); };
-      deck.addEventListener('vit:move-done', ok);
-      fn();
-      setTimeout(ok, 4000);
+      const finish = () => { if (done) return; done = true; deck.removeEventListener('vit:move-done', finish); resolve(); };
+      deck.addEventListener('vit:move-done', finish);
+      action();
+      setTimeout(finish, 4000);
     });
     window.__steps = () => (document.querySelector('.vit-deck').dataset.steps || '')
       .split(' ').filter(Boolean).map(Number);
-    window.__stepOf = s => window.__steps()[[...document.querySelectorAll('.vit-deck .vit-slide')].indexOf(s)] || 0;
-    window.__model = () => [...document.querySelectorAll('.vit-deck .vit-group')].map((g, k) => {
-      const frames = [...g.querySelectorAll('.vit-slide')].map(s => window.__stepOf(s));
-      const pos = frames.reduce((n, s) => n + s + 1, 0);
-      return { page: k + 1, frames: frames.length, pos,
-               labels: frames.flatMap((s, f) => Array.from({length: s + 1}, (_, i) => i))
-                 .map((_, i) => pos > 1 ? \`\${k + 1}.\${i + 1}\` : String(k + 1)) };
+    window.__stepOf = slide => window.__steps()[[...document.querySelectorAll('.vit-deck .vit-slide')].indexOf(slide)] || 0;
+    window.__model = () => [...document.querySelectorAll('.vit-deck .vit-group')].map((group, index) => {
+      const frames = [...group.querySelectorAll('.vit-slide')].map(slide => window.__stepOf(slide));
+      const positions = frames.reduce((total, steps) => total + steps + 1, 0);
+      return { page: index + 1, frames: frames.length, positions,
+               labels: frames.flatMap((steps, frame) => Array.from({length: steps + 1}, (_, step) => step))
+                 .map((_, position) => positions > 1 ? \`\${index + 1}.\${position + 1}\` : String(index + 1)) };
     });
     return 1;`);
 
   /* Read while presenting: at the desk one frame is not in the deck at all
      (see "every frame is in the deck", below). */
   model = await page.evaluate("window.vit.mode = 'present'; await window.__settle(400); return window.__model();");
-  labels = model.flatMap(g => g.labels);
+  labels = model.flatMap(group => group.labels);
 
   /* the position sequence: one press is one notch, and every notch is where
      the address bar said it would be */
@@ -275,12 +291,12 @@ try {
     const walk = await page.evaluate(`
       window.vit.mode = 'present';
       await window.__move(() => { location.hash = '#1'; });
-      const fwd = [];
-      for (let i = 0; i < ${labels.length}; i++) { fwd.push(location.hash.slice(1)); await window.__move(window.vit.next); }
+      const forward = [];
+      for (let press = 0; press < ${labels.length}; press++) { forward.push(location.hash.slice(1)); await window.__move(window.vit.next); }
       const back = [];
-      for (let i = 0; i < ${labels.length}; i++) { back.push(location.hash.slice(1)); await window.__move(window.vit.prev); }
-      return { fwd, back };`);
-    same("one press is one position, forward", walk.fwd, labels);
+      for (let press = 0; press < ${labels.length}; press++) { back.push(location.hash.slice(1)); await window.__move(window.vit.prev); }
+      return { forward, back };`);
+    same("one press is one position, forward", walk.forward, labels);
     same("and the same sequence back", walk.back, [...labels].reverse());
   }
 
@@ -288,8 +304,8 @@ try {
   {
     const trip = await page.evaluate(`
       const out = [];
-      for (const l of ${JSON.stringify(labels)}) {
-        await window.__move(() => { location.hash = '#' + l; });
+      for (const label of ${JSON.stringify(labels)}) {
+        await window.__move(() => { location.hash = '#' + label; });
         out.push(location.hash.slice(1));
       }
       return out;`);
@@ -299,19 +315,19 @@ try {
   /* Where several pages are on screen a key is on all of them at once, and a
      name that is not unique is a capture that fails. */
   for (const mode of ["present", "desk", "overview"]) {
-    const dup = await page.evaluate(`
+    const duplicates = await page.evaluate(`
       window.vit.mode = ${JSON.stringify(mode)};
       await window.__settle(400);
       const by = new Map();
-      for (const el of document.querySelectorAll('*')) {
-        const n = getComputedStyle(el).viewTransitionName;
+      for (const element of document.querySelectorAll('*')) {
+        const name = getComputedStyle(element).viewTransitionName;
         /* a name on something that is not rendered is not captured, so it
            cannot collide; what is counted is what the capture would see */
-        if (!n || n === 'none' || !el.getClientRects().length) continue;
-        by.set(n, (by.get(n) ?? 0) + 1);
+        if (!name || name === 'none' || !element.getClientRects().length) continue;
+        by.set(name, (by.get(name) ?? 0) + 1);
       }
-      return [...by].filter(([, c]) => c > 1);`);
-    check(`no name is used twice · ${mode}`, dup.length === 0, dup.map(([n, c]) => `${n}×${c}`).join(" "));
+      return [...by].filter(([, count]) => count > 1);`);
+    check(`no name is used twice · ${mode}`, duplicates.length === 0, duplicates.map(([name, count]) => `${name}×${count}`).join(" "));
   }
 
   /* A thumbnail is exactly one picture, wherever the rail is up and whatever a
@@ -321,25 +337,25 @@ try {
     const bad = await page.evaluate(`
       window.vit.mode = ${JSON.stringify(mode)};
       await window.__settle(400);
-      const ts = [...document.querySelectorAll('.vit-rail .vit-thumb')];
-      const boxes = t => [...t.children].filter(e => getComputedStyle(e).display !== 'none'
-        && !e.matches('.vit-cap, .vit-dots'));
-      const y = t => t && Math.round(t.getBoundingClientRect().y);
+      const thumbnails = [...document.querySelectorAll('.vit-rail .vit-thumb')];
+      const boxes = thumbnail => [...thumbnail.children].filter(child => getComputedStyle(child).display !== 'none'
+        && !child.matches('.vit-cap, .vit-dots'));
+      const topOf = thumbnail => thumbnail && Math.round(thumbnail.getBoundingClientRect().y);
       const bad = [];
-      for (const [k, t] of ts.entries()) {
-        const dots = [...t.querySelectorAll('.vit-dots i')];
-        const below = ts[k + 1], y0 = y(below);
+      for (const [index, thumbnail] of thumbnails.entries()) {
+        const dots = [...thumbnail.querySelectorAll('.vit-dots i')];
+        const below = thumbnails[index + 1], restingTop = topOf(below);
         for (const hover of [null, ...dots.keys()]) {
-          if (hover === null) t.querySelector('.vit-dots')?.dispatchEvent(new PointerEvent('pointerleave'));
+          if (hover === null) thumbnail.querySelector('.vit-dots')?.dispatchEvent(new PointerEvent('pointerleave'));
           else dots[hover].dispatchEvent(new PointerEvent('pointerenter'));
-          await new Promise(r => requestAnimationFrame(r));
-          const box = boxes(t);
-          if (box.length !== 1) bad.push({ page: k + 1, hover, boxes: box.length });
-          else if (!box[0].children.length) bad.push({ page: k + 1, hover, empty: true });
-          if (below && y(below) !== y0) bad.push({ page: k + 1, hover, moved: y(below) - y0 });
+          await new Promise(resolve => requestAnimationFrame(resolve));
+          const box = boxes(thumbnail);
+          if (box.length !== 1) bad.push({ page: index + 1, hover, boxes: box.length });
+          else if (!box[0].children.length) bad.push({ page: index + 1, hover, empty: true });
+          if (below && topOf(below) !== restingTop) bad.push({ page: index + 1, hover, moved: topOf(below) - restingTop });
         }
-        t.querySelector('.vit-dots')?.dispatchEvent(new PointerEvent('pointerleave'));
-        await new Promise(r => requestAnimationFrame(r));
+        thumbnail.querySelector('.vit-dots')?.dispatchEvent(new PointerEvent('pointerleave'));
+        await new Promise(resolve => requestAnimationFrame(resolve));
       }
       return bad;`);
     check(`one picture per thumbnail, and it stays put · ${mode}`, bad.length === 0, JSON.stringify(bad));
@@ -350,59 +366,59 @@ try {
   {
     const counts = await page.evaluate(`
       const out = {};
-      for (const m of ['present', 'desk', 'overview']) {
-        window.vit.mode = m; await window.__settle(400);
-        out[m] = document.querySelectorAll('.vit-deck .vit-slide').length;
+      for (const mode of ['present', 'desk', 'overview']) {
+        window.vit.mode = mode; await window.__settle(400);
+        out[mode] = document.querySelectorAll('.vit-deck .vit-slide').length;
       }
       return out;`);
-    const want = model.reduce((n, g) => n + g.frames, 0);
+    const want = model.reduce((total, group) => total + group.frames, 0);
     same("every frame is in the deck, in every mode", counts, { present: want, desk: want, overview: want });
   }
 
   /* Where a region sits on its page is worked out when the document is
      compiled, from the layout, and written into the element. Nothing in the
      browser measures it any more, so nothing else can put it right: if the
-     compiler answered zero to the positions inside its frames, or the stack
-     arithmetic moved a layer the wrong way, this is the only thing that
+     compiler answered zero to the positions inside its frames, or a layer of a
+     stack were placed anywhere but where its copy was laid out, this is the only thing that
      notices. Reading the attribute back would compare a constant with itself,
      so these ask what the page actually shows. */
   {
-    const r = await page.evaluate(`
+    const result = await page.evaluate(`
       window.vit.mode = 'present'; await window.__settle(400);
       const out = { marks: 0, noAt: 0, off: [], at: [], ink: [], empty: [] };
       // Only the frame on stage has a size, so walk them, and wait for each
       // move to finish: a page in the middle of a view transition is out of the
       // live rendering and measures as nothing.
-      for (let k = 0; k < window.vit.total; k++) {
-        if (window.vit.index !== k) await window.__done(() => window.vit.go(k));
+      for (let frame = 0; frame < window.vit.total; frame++) {
+        if (window.vit.index !== frame) await window.__done(() => window.vit.go(frame));
         await window.__settle(120);
-        const pg = document.querySelector('.vit-slide.is-active .vit-page');
-        const box = pg?.getBoundingClientRect();
-        const src = pg?.querySelector(':scope > svg');
-        if (!box?.width || !src) continue;
-        const [, , w, h] = src.getAttribute('viewBox').split(' ').map(Number);
+        const pageElement = document.querySelector('.vit-slide.is-active .vit-page');
+        const box = pageElement?.getBoundingClientRect();
+        const drawing = pageElement?.querySelector(':scope > svg');
+        if (!box?.width || !drawing) continue;
+        const [, , viewWidth, viewHeight] = drawing.getAttribute('viewBox').split(' ').map(Number);
         // every region's element, a nested one too (inside an animated
         // element, which carries it)
-        for (const m of pg.querySelectorAll('.vit-mark')) {
+        for (const mark of pageElement.querySelectorAll('.vit-mark')) {
           out.marks++;
-          const said = m.dataset.vitAt;
+          const said = mark.dataset.vitAt;
           if (!said) { out.noAt++; continue; }
-          out.at.push(k + ':' + said);
+          out.at.push(frame + ':' + said);
           /* A declaration's host is where it starts, and only that: an element
              that runs along a path is put on the path by the runtime, which
              writes its own left and top. So this asks the marks, whose position
              nothing in the browser is allowed to touch. The box is where it was
              laid out rather than where it is drawn, since a region in the middle
              of a transition carries a transform. */
-          if (!m.dataset.vitKey) continue;
+          if (!mark.dataset.vitKey) continue;
           const [x, y] = said.split(' ').map(Number);
           // offset from the page, through the element it is nested in if any
-          let ox = 0, oy = 0, e = m;
-          while (e && e !== pg) { ox += e.offsetLeft; oy += e.offsetTop; e = e.offsetParent; }
-          const d = e === pg
-            ? Math.max(Math.abs(ox - box.width * x / w), Math.abs(oy - box.height * y / h))
+          let offsetX = 0, offsetY = 0, element = mark;
+          while (element && element !== pageElement) { offsetX += element.offsetLeft; offsetY += element.offsetTop; element = element.offsetParent; }
+          const distance = element === pageElement
+            ? Math.max(Math.abs(offsetX - box.width * x / viewWidth), Math.abs(offsetY - box.height * y / viewHeight))
             : Infinity;
-          if (d > 1.5) out.off.push(m.dataset.vitKey + ' by ' + d.toFixed(2) + 'px');
+          if (distance > 1.5) out.off.push(mark.dataset.vitKey + ' by ' + distance.toFixed(2) + 'px');
           /* The ink is moved into the element, not drawn again, and the
              element's viewBox is what cuts it out of the page's coordinates:
              a viewBox given the wrong corner leaves the element placed right
@@ -411,43 +427,99 @@ try {
              viewBox. Measured still: a drawing that plays inside a mark is
              paused and set back to its first state for the measurement, and
              then left as it was. */
-          const svg = m.querySelector(':scope > svg');
-          if (!svg) { out.empty.push(m.dataset.vitKey); continue; }
-          const anims = svg.getAnimations({ subtree: true });
-          const was = anims.map(a => [a.playState, a.currentTime]);
-          anims.forEach(a => { a.pause(); a.currentTime = 0; });
-          const vb = svg.viewBox.baseVal, b = svg.getBBox();
-          anims.forEach((a, i) => { a.currentTime = was[i][1]; if (was[i][0] === 'running') a.play(); });
-          if (!b.width && !b.height) continue;
-          const cx = b.x + b.width / 2, cy = b.y + b.height / 2;
-          if (cx < vb.x || cx > vb.x + vb.width || cy < vb.y || cy > vb.y + vb.height) {
-            out.ink.push(m.dataset.vitKey + ' on frame ' + (k + 1) + ': ink at ' + [b.x, b.y, b.width, b.height].map(v => v.toFixed(0)).join(' ')
-              + ', box at ' + [vb.x, vb.y, vb.width, vb.height].map(v => v.toFixed(0)).join(' '));
+          const svg = mark.querySelector(':scope > svg');
+          if (!svg) { out.empty.push(mark.dataset.vitKey); continue; }
+          const animations = svg.getAnimations({ subtree: true });
+          const was = animations.map(animation => [animation.playState, animation.currentTime]);
+          animations.forEach(animation => { animation.pause(); animation.currentTime = 0; });
+          const viewBox = svg.viewBox.baseVal, bounds = svg.getBBox();
+          animations.forEach((animation, index) => { animation.currentTime = was[index][1]; if (was[index][0] === 'running') animation.play(); });
+          if (!bounds.width && !bounds.height) continue;
+          const centreX = bounds.x + bounds.width / 2, centreY = bounds.y + bounds.height / 2;
+          if (centreX < viewBox.x || centreX > viewBox.x + viewBox.width || centreY < viewBox.y || centreY > viewBox.y + viewBox.height) {
+            out.ink.push(mark.dataset.vitKey + ' on frame ' + (frame + 1) + ': ink at ' + [bounds.x, bounds.y, bounds.width, bounds.height].map(value => value.toFixed(0)).join(' ')
+              + ', box at ' + [viewBox.x, viewBox.y, viewBox.width, viewBox.height].map(value => value.toFixed(0)).join(' '));
           }
         }
       }
-      return { ...out, spots: new Set(out.at.map(s => s.split(':')[1])).size,
+      return { ...out, spots: new Set(out.at.map(entry => entry.split(':')[1])).size,
                at: undefined, off: out.off.slice(0, 4), ink: out.ink.slice(0, 4) };`);
-    check("every placed region says where it is", r.marks > 0 && r.noAt === 0,
-      `${r.noAt} of ${r.marks} regions carry no data-vit-at`);
-    check("a region is drawn where the layout put it", r.marks > 0 && r.off.length === 0,
-      r.off.join(", "));
-    check("the positions are the layout's, not one corner", r.spots > 1,
-      `${r.spots} distinct positions across ${r.marks} regions`);
-    check("every region was moved into its element", r.empty.length === 0, `empty: ${r.empty.join(" ")}`);
-    check("a region's ink is inside its element", r.marks > 0 && r.ink.length === 0, r.ink.join("; "));
+    check("every placed region says where it is", result.marks > 0 && result.noAt === 0,
+      `${result.noAt} of ${result.marks} regions carry no data-vit-at`);
+    check("a region is drawn where the layout put it", result.marks > 0 && result.off.length === 0,
+      result.off.join(", "));
+    check("the positions are the layout's, not one corner", result.spots > 1,
+      `${result.spots} distinct positions across ${result.marks} regions`);
+    check("every region was moved into its element", result.empty.length === 0, `empty: ${result.empty.join(" ")}`);
+    check("a region's ink is inside its element", result.marks > 0 && result.ink.length === 0, result.ink.join("; "));
+  }
+
+  /* A layer that has seen a later one arrive is the same part in a bigger box,
+     and glides to it held at a point it has on both frames. Stretched into the
+     box the group interpolates, the green box on the Layers page would come out
+     smaller or bigger than it is, or twice. Paused early (the deck's easing
+     does most of the moving in the first half, and it is early that the box
+     differs most from either end), it has to be one box at its own size. Read
+     back as the browser drew it: a screenshot, decoded by the page. */
+  {
+    const drawn = await page.evaluate(`
+      window.vit.mode = 'present'; await window.__settle(200);
+      const slides = [...document.querySelectorAll('.vit-deck .vit-slide')];
+      const second = slides.findIndex(slide => slide.querySelector('[data-vit-key="pic-2"]'));
+      if (second < 1) return null;
+      await window.__done(() => window.vit.go(second - 1)); await window.__settle(200);
+      const drawing = slides[second - 1].querySelector('.vit-page');
+      const scale = drawing.getBoundingClientRect().width
+        / +drawing.querySelector(':scope > svg').getAttribute('viewBox').split(' ')[2];
+      window.vit.go(second);
+      const transitions = () => document.getAnimations()
+        .filter(animation => animation.effect?.pseudoElement?.startsWith('::view-transition'));
+      for (let frame = 0; frame < 200 && !transitions().length; frame++) await new Promise(done => requestAnimationFrame(done));
+      transitions().forEach(animation => animation.pause());
+      await new Promise(done => setTimeout(done, 0));   // the transition is ready: what it starts then, it has started
+      for (const animation of transitions()) {
+        animation.pause();
+        const timing = animation.effect.getComputedTiming();
+        animation.currentTime = (timing.delay || 0) + timing.activeDuration / 10;
+      }
+      await new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)));
+      return { width: 40 * scale * devicePixelRatio, height: 80 * scale * devicePixelRatio };`);
+    let seen = null;
+    if (drawn) {
+      const screenshot = await page.send("Page.captureScreenshot", { format: "png" });
+      seen = await page.evaluate(`
+        const image = new Image(); image.src = 'data:image/png;base64,${screenshot.data}'; await image.decode();
+        const canvas = document.createElement('canvas'); canvas.width = image.width; canvas.height = image.height;
+        const context = canvas.getContext('2d'); context.drawImage(image, 0, 0);
+        const pixels = context.getImageData(0, 0, canvas.width, canvas.height).data;
+        let left = Infinity, top = Infinity, right = -1, bottom = -1;
+        for (let offset = 0; offset < pixels.length; offset += 4) {
+          const green = Math.abs(pixels[offset] - 0x8c) <= 24 && Math.abs(pixels[offset + 1] - 0xe9) <= 24
+            && Math.abs(pixels[offset + 2] - 0x9a) <= 24;
+          if (!green) continue;
+          const pixel = offset / 4, x = pixel % canvas.width, y = Math.floor(pixel / canvas.width);
+          left = Math.min(left, x); right = Math.max(right, x); top = Math.min(top, y); bottom = Math.max(bottom, y);
+        }
+        document.getAnimations().filter(animation => animation.effect?.pseudoElement?.startsWith('::view-transition'))
+          .forEach(animation => animation.finish());
+        await window.__settle(300);
+        return { width: right - left + 1, height: bottom - top + 1 };`);
+    }
+    check("a layer glides held at its point, at its own size, not stretched into the box",
+      !drawn ? "n/a" : Math.abs(seen.width - drawn.width) <= 2 && Math.abs(seen.height - drawn.height) <= 2,
+      drawn ? `green box a tenth of the way in ${seen.width}×${seen.height} px, drawn ${drawn.width.toFixed(1)}×${drawn.height.toFixed(1)}` : "");
   }
 
   /* A mark that has not arrived yet keeps its place in the layout and leaves no
      ink, so the deck must not draw it: on paper it is simply hidden, and the
      two backends have to agree about that. */
   {
-    const r = await page.evaluate(`
+    const result = await page.evaluate(`
       window.vit.mode = 'present'; await window.__settle(200);
       return [...document.querySelectorAll('.vit-page')]
-        .map(pg => pg.querySelectorAll(':scope > [data-vit-key=later]').length);`);
-    check("a veiled mark is not drawn", r.length > 0 && r.includes(0) && r.includes(1),
-      `hosts for the veiled key, frame by frame: ${r.join(" ")}`);
+        .map(pageElement => pageElement.querySelectorAll(':scope > [data-vit-key=later]').length);`);
+    check("a veiled mark is not drawn", result.length > 0 && result.includes(0) && result.includes(1),
+      `hosts for the veiled key, frame by frame: ${result.join(" ")}`);
   }
 
   /* The constructs are elements, and a field set for a scope holds for every
@@ -458,11 +530,11 @@ try {
     const table = /const vitMarks = (\{[\s\S]*?\});<\/script>/.exec(html);
     let marks = {};
     try { marks = JSON.parse(table?.[1] ?? "{}"); } catch { }
-    const cls = await page.evaluate(`
-      return [...document.querySelectorAll('.vit-mark[data-vit-key=ruled]')].map(m => m.style.viewTransitionClass);`);
+    const classes = await page.evaluate(`
+      return [...document.querySelectorAll('.vit-mark[data-vit-key=ruled]')].map(mark => mark.style.viewTransitionClass);`);
     check("a field set for a scope holds for the marks under it",
-      marks.ruled?.transition === "enter-zoom leave-zoom" && cls.length === 1 && /enter-zoom/.test(cls[0]),
-      `table ${JSON.stringify(marks.ruled)}, class ${JSON.stringify(cls)}`);
+      marks.ruled?.transition === "enter-zoom leave-zoom" && classes.length === 1 && /enter-zoom/.test(classes[0]),
+      `table ${JSON.stringify(marks.ruled)}, class ${JSON.stringify(classes)}`);
     check("and not for the marks outside it", !("run" in marks) && !("box" in marks),
       `table keys ${Object.keys(marks).join(" ")}`);
   }
@@ -471,51 +543,51 @@ try {
      steps the states as a whole, and a node lifted out would no longer line up.
      So it gets no element and no label, and the drawing still steps. */
   {
-    const r = await page.evaluate(`
+    const result = await page.evaluate(`
       const all = [...document.querySelectorAll('.vit-deck .vit-slide')];
-      const f = all.findIndex((s, i) => window.vit.title(i) === 'Node');
-      return { f, hosts: document.querySelectorAll('.vit-mark[data-vit-key=node]').length };`);
+      const frame = all.findIndex((slide, index) => window.vit.title(index) === 'Node');
+      return { frame, hosts: document.querySelectorAll('.vit-mark[data-vit-key=node]').length };`);
     const steps = (/data-steps="([^"]*)"/.exec(/<div class="vit-deck"[^>]*>/.exec(html)?.[0] ?? "")?.[1] ?? "").split(" ");
     check("a mark inside a drawing's states is a node of it",
-      r.f >= 0 && r.hosts === 0 && !/data-typst-label="vit:node"/.test(html) && steps[r.f] === "2",
-      `frame ${r.f}: ${r.hosts} host(s), steps ${steps[r.f]}`);
+      result.frame >= 0 && result.hosts === 0 && !/data-typst-label="vit:node"/.test(html) && steps[result.frame] === "2",
+      `frame ${result.frame}: ${result.hosts} host(s), steps ${steps[result.frame]}`);
   }
 
   /* `turning` for a run of pages: the settings are written once, by the rule,
      and every page of the run turns with them. */
   {
-    const r = await page.evaluate(`
+    const result = await page.evaluate(`
       window.vit.mode = 'present'; await window.__settle(300);
       const all = [...document.querySelectorAll('.vit-deck .vit-slide')];
-      const f = all.findIndex((s, i) => window.vit.title(i) === 'Run A');
-      const g = all.findIndex((s, i) => window.vit.title(i) === 'Run B');
-      if (f < 1 || g < 0) return null;
+      const frameA = all.findIndex((slide, index) => window.vit.title(index) === 'Run A');
+      const frameB = all.findIndex((slide, index) => window.vit.title(index) === 'Run B');
+      if (frameA < 1 || frameB < 0) return null;
       const measure = async to => {
         await window.__done(() => window.vit.go(to - 1));
-        const real = document.startViewTransition.bind(document); let vit;
-        document.startViewTransition = o => (vit = real(o));
+        const real = document.startViewTransition.bind(document); let transition;
+        document.startViewTransition = options => (transition = real(options));
         window.vit.go(to);
         document.startViewTransition = real;
-        if (!vit) return { types: [], ran: "no transition" };
-        await vit.ready;
+        if (!transition) return { types: [], ran: "no transition" };
+        await transition.ready;
         const ran = getComputedStyle(document.documentElement, '::view-transition-group(root)').animationDuration;
-        await vit.finished.catch(() => { });
-        return { types: [...vit.types], ran };
+        await transition.finished.catch(() => { });
+        return { types: [...transition.types], ran };
       };
-      return { a: await measure(f), b: await measure(g), typesA: all[f].dataset.transition, typesB: all[g].dataset.transition };`);
-    const ok = r && [r.a, r.b].every(m => Math.abs(parseFloat(m.ran) * 1000 - 90) < 1 && m.types.some(t => /set-duration-90ms/.test(t)))
-      && /enter-slide leave-slide set-duration-90ms/.test(r.typesA) && /enter-slide leave-slide set-duration-90ms/.test(r.typesB);
+      return { runA: await measure(frameA), runB: await measure(frameB), typesA: all[frameA].dataset.transition, typesB: all[frameB].dataset.transition };`);
+    const ok = result && [result.runA, result.runB].every(run => Math.abs(parseFloat(run.ran) * 1000 - 90) < 1 && run.types.some(type => /set-duration-90ms/.test(type)))
+      && /enter-slide leave-slide set-duration-90ms/.test(result.typesA) && /enter-slide leave-slide set-duration-90ms/.test(result.typesB);
     check("a run's turning, and its settings, hold for every page of the run", ok,
-      r ? `ran ${r.a.ran} / ${r.b.ran}; ${r.typesA} · ${r.typesB}` : "no run pages found");
+      result ? `ran ${result.runA.ran} / ${result.runB.ran}; ${result.typesA} · ${result.typesB}` : "no run pages found");
   }
 
   /* a closed dialog is out of the layout: one that is merely invisible still
      takes the wheel and the clicks meant for the deck */
   {
     const shown = await page.evaluate(`
-      return ['.vit-help', '.vit-settings'].map(s => {
-        const el = document.querySelector(s);
-        return el && !el.open && getComputedStyle(el).display !== 'none' ? s : null;
+      return ['.vit-help', '.vit-settings'].map(selector => {
+        const element = document.querySelector(selector);
+        return element && !element.open && getComputedStyle(element).display !== 'none' ? selector : null;
       }).filter(Boolean);`);
     check("a closed dialog is out of the layout", shown.length === 0, shown.join(" "));
   }
@@ -527,54 +599,54 @@ try {
   /* The rail says what the model says: a page each, numbered in order, and a
      page's dots are its positions. */
   {
-    const r = await page.evaluate(`
+    const result = await page.evaluate(`
       window.vit.mode = 'overview'; await window.__settle(500);
-      const ts = [...document.querySelectorAll('.vit-rail .vit-thumb')];
-      return { caps: ts.map(t => t.querySelector('.vit-cap b').textContent),
-               dots: ts.map(t => t.querySelectorAll('.vit-dots i').length) };`);
-    same("one thumbnail per page, numbered in order", r.caps, model.map(g => String(g.page)));
-    same("a page's dots are its positions", r.dots, model.map(g => (g.pos > 1 ? g.pos : 0)));
+      const thumbnails = [...document.querySelectorAll('.vit-rail .vit-thumb')];
+      return { captions: thumbnails.map(thumbnail => thumbnail.querySelector('.vit-cap b').textContent),
+               dots: thumbnails.map(thumbnail => thumbnail.querySelectorAll('.vit-dots i').length) };`);
+    same("one thumbnail per page, numbered in order", result.captions, model.map(group => String(group.page)));
+    same("a page's dots are its positions", result.dots, model.map(group => (group.positions > 1 ? group.positions : 0)));
   }
 
   /* Opening a page from the overview is the whole page zooming, not its marks
      morphing: leftovers from the last page turn would pair up and fly. */
   {
-    const r = await page.evaluate(`
+    const result = await page.evaluate(`
       window.vit.mode = 'overview'; await window.__settle(500);
-      const real = document.startViewTransition.bind(document); let vit;
-      document.startViewTransition = o => (vit = real(o));
+      const real = document.startViewTransition.bind(document); let transition;
+      document.startViewTransition = options => (transition = real(options));
       document.querySelectorAll('.vit-rail .vit-thumb')[2].dispatchEvent(new MouseEvent('click', { bubbles: true }));
-      await vit.ready;
+      await transition.ready;
       const groups = [...new Set(document.getAnimations()
-        .map(a => String(a.effect?.pseudoElement || '')).filter(x => x.startsWith('::view-transition-group')))];
+        .map(animation => String(animation.effect?.pseudoElement || '')).filter(pseudoElement => pseudoElement.startsWith('::view-transition-group')))];
       document.startViewTransition = real;
-      await vit.finished.catch(() => { });
+      await transition.finished.catch(() => { });
       await window.__settle(300);
-      return { types: [...vit.types], groups, mode: document.documentElement.dataset.mode, hash: location.hash };`);
+      return { types: [...transition.types], groups, mode: document.documentElement.dataset.mode, hash: location.hash };`);
     check("opening a page from the overview is a whole-page zoom",
-      r.types.includes("overview") && r.groups.some(g => g.includes("vit-zoom")) && !r.groups.some(g => /\(m-/.test(g)),
-      JSON.stringify(r));
-    check("and it leaves the overview", r.mode === "present" && r.hash === "#" + model[2].labels[0], JSON.stringify(r));
+      result.types.includes("overview") && result.groups.some(group => group.includes("vit-zoom")) && !result.groups.some(group => /\(m-/.test(group)),
+      JSON.stringify(result));
+    check("and it leaves the overview", result.mode === "present" && result.hash === "#" + model[2].labels[0], JSON.stringify(result));
   }
 
   /* A page's own entrance is for a page that is on the screen. In the overview
      the pages are thumbnails; turning to another moves the highlight, and
      nothing else may move. */
   {
-    const r = await page.evaluate(`
+    const result = await page.evaluate(`
       window.vit.mode = 'overview'; await window.__settle(600);
       let started = 0;
       const real = document.startViewTransition.bind(document);
-      document.startViewTransition = o => { started++; return real(o); };
+      document.startViewTransition = options => { started++; return real(options); };
       const rail = document.querySelector('.vit-rail');
       const before = rail.getBoundingClientRect();
-      for (let i = 0; i < 3; i++) { window.vit.next(); await window.__settle(300); }
+      for (let press = 0; press < 3; press++) { window.vit.next(); await window.__settle(300); }
       const after = rail.getBoundingClientRect();
       document.startViewTransition = real;
-      const here = [...document.querySelectorAll('.vit-rail .vit-thumb')].findIndex(t => t.classList.contains('is-here'));
+      const here = [...document.querySelectorAll('.vit-rail .vit-thumb')].findIndex(thumbnail => thumbnail.classList.contains('is-here'));
       return { started, moved: Math.round(after.x - before.x), here };`);
     check("walking the overview moves the highlight and nothing else",
-      r.started === 0 && r.moved === 0 && r.here > 0, JSON.stringify(r));
+      result.started === 0 && result.moved === 0 && result.here > 0, JSON.stringify(result));
   }
 
   /* A page turn moves the page. Presenting, the page is the screen and the
@@ -583,102 +655,102 @@ try {
      picture of itself for the length of the turn, and a thumbnail in it can
      still be clicked. */
   {
-    const r = await page.evaluate(`
+    const result = await page.evaluate(`
       const turn = async mode => {
         window.vit.mode = mode;
         await window.__done(() => { location.hash = '#${labels[0]}'; });
         await window.__settle(300);
-        const real = document.startViewTransition.bind(document); let vit;
-        document.startViewTransition = o => (vit = real(o));
+        const real = document.startViewTransition.bind(document); let transition;
+        document.startViewTransition = options => (transition = real(options));
         window.vit.next();
-        await vit.ready;
-        const cs = ps => getComputedStyle(document.documentElement, ps);
-        const named = re => !!document.getAnimations().find(a => re.test(String(a.effect?.pseudoElement || '')));
+        await transition.ready;
+        const styleOf = pseudoElement => getComputedStyle(document.documentElement, pseudoElement);
+        const named = pattern => !!document.getAnimations().find(animation => pattern.test(String(animation.effect?.pseudoElement || '')));
         /* whatever is captured is not painted, and what is not painted is not
            hit-tested: this asks the browser, of a thumbnail, mid-transition */
-        const t = [...document.querySelectorAll('.vit-rail .vit-thumb')].find(t => {
-          const b = t.getBoundingClientRect();
-          return b.width && b.top > 40 && b.bottom < innerHeight - 40;
+        const thumbnail = [...document.querySelectorAll('.vit-rail .vit-thumb')].find(candidate => {
+          const bounds = candidate.getBoundingClientRect();
+          return bounds.width && bounds.top > 40 && bounds.bottom < innerHeight - 40;
         });
-        const tb = t?.getBoundingClientRect();
+        const thumbnailBox = thumbnail?.getBoundingClientRect();
         const out = {
-          types: [...vit.types],
+          types: [...transition.types],
           page: named(/group\\(vit-page\\)/),
           root: named(/\\(root\\)/),
           /* A name is a capture and a capture is a hole, so under boxed nothing
              outside the page may carry one, especially the toolbar and the
              laser, since they sit over what the presenter is looking at. */
           outside: (() => {
-            const w = document.createTreeWalker(document.body, NodeFilter.SHOW_ELEMENT, {
-              acceptNode: el => el.classList.contains('vit-deck') ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT });
+            const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_ELEMENT, {
+              acceptNode: element => element.classList.contains('vit-deck') ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT });
             const named = [];
-            while (w.nextNode())
-              if (getComputedStyle(w.currentNode).viewTransitionName !== 'none')
-                named.push((String(w.currentNode.className).split(' ')[0] || w.currentNode.tagName));
+            while (walker.nextNode())
+              if (getComputedStyle(walker.currentNode).viewTransitionName !== 'none')
+                named.push((String(walker.currentNode.className).split(' ')[0] || walker.currentNode.tagName));
             return named;
           })(),
-          rail: tb ? !!document.elementFromPoint((tb.left + tb.right) / 2, (tb.top + tb.bottom) / 2)?.closest('.vit-thumb') : null,
-          rootOld: cs('::view-transition-old(root)').animationName,
-          rootNew: cs('::view-transition-new(root)').animationName,
-          pageOld: cs('::view-transition-old(vit-page)').animationName,
-          pageNew: cs('::view-transition-new(vit-page)').animationName,
-          clipped: cs('::view-transition-group(vit-page)').clipPath,
+          rail: thumbnailBox ? !!document.elementFromPoint((thumbnailBox.left + thumbnailBox.right) / 2, (thumbnailBox.top + thumbnailBox.bottom) / 2)?.closest('.vit-thumb') : null,
+          rootOld: styleOf('::view-transition-old(root)').animationName,
+          rootNew: styleOf('::view-transition-new(root)').animationName,
+          pageOld: styleOf('::view-transition-old(vit-page)').animationName,
+          pageNew: styleOf('::view-transition-new(vit-page)').animationName,
+          clipped: styleOf('::view-transition-group(vit-page)').clipPath,
         };
         document.startViewTransition = real;
-        await vit.finished.catch(() => { });
+        await transition.finished.catch(() => { });
         await window.__settle(300);
         return out;
       };
       return { present: await turn('present'), desk: await turn('desk') };`);
     check("presenting, the page's effect is the screen's",
-      !r.present.page && r.present.root && r.present.rootOld === "vit-leave" && r.present.rootNew === "vit-enter",
-      JSON.stringify(r.present));
+      !result.present.page && result.present.root && result.present.rootOld === "vit-leave" && result.present.rootNew === "vit-enter",
+      JSON.stringify(result.present));
     check("at the desk it is the page's box, and nothing else is captured at all",
-      r.desk.page && r.desk.types.includes("boxed") && !r.desk.root && r.desk.outside.length === 0,
-      JSON.stringify({ ...r.desk, outside: r.desk.outside }));
+      result.desk.page && result.desk.types.includes("boxed") && !result.desk.root && result.desk.outside.length === 0,
+      JSON.stringify({ ...result.desk, outside: result.desk.outside }));
     check("so the rail is still there to be clicked while the page turns",
-      r.desk.rail === true, JSON.stringify({ rail: r.desk.rail }));
+      result.desk.rail === true, JSON.stringify({ rail: result.desk.rail }));
     /* The price of that: for a frame at the start of a transition the deck is
        captured and its snapshot is not up yet, and the rest of the page goes on
        painting without it. What is behind it then has to be the page itself
        (the same <use> as a thumbnail, at the deck's own size), or the desk
        shows through the middle of the screen. */
-    const g = await page.evaluate(`
+    const grounds = await page.evaluate(`
       window.vit.mode = 'desk'; await window.__settle(400);
       const out = [];
-      for (const [w, h] of [[1280, 800], [900, 1000], [1280, 500]]) {
+      for (const [width, height] of [[1280, 800], [900, 1000], [1280, 500]]) {
         /* the window cannot be resized from here; the cell can */
-        document.body.style.setProperty('--vit-rail', (1280 - w) / 2 + 112 + 'px');
-        document.body.style.setProperty('--vit-split', h / 2 + 'px');
+        document.body.style.setProperty('--vit-rail', (1280 - width) / 2 + 112 + 'px');
+        document.body.style.setProperty('--vit-split', height / 2 + 'px');
         await window.__settle(120);
-        const deck = document.querySelector('.vit-deck'), g = document.querySelector('.vit-plate');
-        const d = deck.getBoundingClientRect(), b = g.getBoundingClientRect();
+        const deck = document.querySelector('.vit-deck'), plate = document.querySelector('.vit-plate');
+        const deckBox = deck.getBoundingClientRect(), plateBox = plate.getBoundingClientRect();
         out.push({
-          fits: Math.abs(b.width - d.width) < 1 && Math.abs(b.height - d.height) < 1
-                && Math.abs(b.x - d.x) < 1 && Math.abs(b.y - d.y) < 1,
+          fits: Math.abs(plateBox.width - deckBox.width) < 1 && Math.abs(plateBox.height - deckBox.height) < 1
+                && Math.abs(plateBox.x - deckBox.x) < 1 && Math.abs(plateBox.y - deckBox.y) < 1,
           /* and it is drawing the frame the deck is drawing, not some other */
-          shows: g.dataset.shows?.split(':')[0] === String(window.vit.index),
-          drawn: !!g.querySelector('use'),
-          box: [Math.round(d.width), Math.round(d.height)],
-          ground: [Math.round(b.width), Math.round(b.height)],
+          shows: plate.dataset.shows?.split(':')[0] === String(window.vit.index),
+          drawn: !!plate.querySelector('use'),
+          box: [Math.round(deckBox.width), Math.round(deckBox.height)],
+          ground: [Math.round(plateBox.width), Math.round(plateBox.height)],
         });
       }
-      for (const k of ['--vit-rail', '--vit-split']) document.body.style.removeProperty(k);
+      for (const property of ['--vit-rail', '--vit-split']) document.body.style.removeProperty(property);
       await window.__settle(200);
       return out;`);
     check("and what is behind the page is the page itself, exactly its box",
-      g.every(x => x.fits && x.shows && x.drawn), JSON.stringify(g));
+      grounds.every(ground => ground.fits && ground.shows && ground.drawn), JSON.stringify(grounds));
     check("and the effect plays there, clipped to that box",
-      r.desk.pageOld === "vit-leave" && r.desk.pageNew === "vit-enter" && r.desk.clipped === "inset(0px)",
-      JSON.stringify({ old: r.desk.pageOld, new: r.desk.pageNew, clip: r.desk.clipped }));
+      result.desk.pageOld === "vit-leave" && result.desk.pageNew === "vit-enter" && result.desk.clipped === "inset(0px)",
+      JSON.stringify({ old: result.desk.pageOld, new: result.desk.pageNew, clip: result.desk.clipped }));
   }
 
   /* The deck answers the keys, unless something modal is up: then only its own
      keys act and the deck stays where it is. */
   {
-    const r = await page.evaluate(`
+    const result = await page.evaluate(`
       window.vit.mode = 'present'; await window.__settle(400);
-      const key = k => document.dispatchEvent(new KeyboardEvent('keydown', { key: k, cancelable: true }));
+      const key = name => document.dispatchEvent(new KeyboardEvent('keydown', { key: name, cancelable: true }));
       const was = window.vit.index, held = {};
       key('b'); await window.__settle(120);
       held.blackHides = getComputedStyle(document.querySelector('.vit-deck')).visibility;
@@ -693,33 +765,33 @@ try {
       key('ArrowRight'); await window.__settle(400); held.thenMoves = window.vit.index !== was;
       return held;`);
     check("a modal holds the deck where it is",
-      r.black && r.help && r.panel && r.helpOpen && r.panelOpen && r.thenMoves, JSON.stringify(r));
-    check("the black screen hides the deck", r.blackHides === "hidden", r.blackHides);
+      result.black && result.help && result.panel && result.helpOpen && result.panelOpen && result.thenMoves, JSON.stringify(result));
+    check("the black screen hides the deck", result.blackHides === "hidden", result.blackHides);
   }
 
   /* Pressing faster than the deck moves: each press counts from the target
      already accepted, not from the frame still on stage, and a transition cut
      short by the next leaves every name where it found it. */
   {
-    const r = await page.evaluate(`
+    const result = await page.evaluate(`
       window.vit.mode = 'present';
       await window.__move(() => { location.hash = '#${labels[0]}'; });
-      for (let i = 0; i < 5; i++) { window.vit.next(); await window.__settle(40); }
+      for (let press = 0; press < 5; press++) { window.vit.next(); await window.__settle(40); }
       window.vit.prev();
       await window.__settle(1500);
       return { hash: location.hash,
                names: [...document.querySelectorAll('.vit-slide.is-active .vit-mark')]
-                 .map(m => getComputedStyle(m).viewTransitionName) };`);
-    check("every press counts, however fast", r.hash === "#" + labels[4], `${r.hash}, want #${labels[4]}`);
-    check("a transition cut short leaves every name intact", !r.names.includes("none"), r.names.join(" "));
+                 .map(mark => getComputedStyle(mark).viewTransitionName) };`);
+    check("every press counts, however fast", result.hash === "#" + labels[4], `${result.hash}, want #${labels[4]}`);
+    check("a transition cut short leaves every name intact", !result.names.includes("none"), result.names.join(" "));
   }
 
   /* The pointer is presentation state: the overview only tucks the cursor away,
      and it comes back on leaving. */
   {
-    const r = await page.evaluate(`
+    const result = await page.evaluate(`
       window.vit.mode = 'present'; await window.__settle(400);
-      const key = k => document.dispatchEvent(new KeyboardEvent('keydown', { key: k, cancelable: true }));
+      const key = name => document.dispatchEvent(new KeyboardEvent('keydown', { key: name, cancelable: true }));
       const look = () => ({ lasing: document.body.classList.contains('vit-lasing'),
                             cursor: getComputedStyle(document.querySelector('.vit-deck')).cursor.slice(0, 4) });
       key('l'); await window.__settle(150); const on = look();
@@ -728,9 +800,9 @@ try {
       key('l'); await window.__settle(150);
       return { on, over, back, off: look() };`);
     check("the laser survives the overview",
-      r.on.lasing && r.over.lasing && r.back.lasing && !r.off.lasing, JSON.stringify(r));
+      result.on.lasing && result.over.lasing && result.back.lasing && !result.off.lasing, JSON.stringify(result));
     check("but does not point at a thumbnail",
-      r.on.cursor === "url(" && r.over.cursor === "defa" && r.back.cursor === "url(", JSON.stringify(r));
+      result.on.cursor === "url(" && result.over.cursor === "defa" && result.back.cursor === "url(", JSON.stringify(result));
   }
 
   /* The toolbar floats over the page, so it is captured as a group of its own to
@@ -738,19 +810,19 @@ try {
      group carries backdrop-filter, and a hidden toolbar with one would be an
      invisible sheet of frosted glass over the deck. */
   {
-    const r = await page.evaluate(`
+    const result = await page.evaluate(`
       window.vit.mode = 'present';
       await window.__done(() => { location.hash = '#${labels[0]}'; });
       await window.__settle(300);
       const bar = document.querySelector('.vit-bar');
       const during = async () => {
-        const real = document.startViewTransition.bind(document); let vit;
-        document.startViewTransition = o => (vit = real(o));
-        window.vit.next(); await vit.ready;
+        const real = document.startViewTransition.bind(document); let transition;
+        document.startViewTransition = options => (transition = real(options));
+        window.vit.next(); await transition.ready;
         const out = { name: getComputedStyle(bar).viewTransitionName,
                       glass: getComputedStyle(document.documentElement, '::view-transition-group(vit-bar)').backdropFilter };
         document.startViewTransition = real;
-        await vit.finished.catch(() => { });
+        await transition.finished.catch(() => { });
         return out;
       };
       window.__reach(false); await window.__settle(250);
@@ -759,9 +831,9 @@ try {
       const shown = await during();
       window.__reach(false);
       return { hidden, shown };`);
-    check("a hidden toolbar has no group of its own", r.hidden.name === "none", JSON.stringify(r.hidden));
+    check("a hidden toolbar has no group of its own", result.hidden.name === "none", JSON.stringify(result.hidden));
     check("a shown one keeps its glass through a transition",
-      r.shown.name === "vit-bar" && /blur/.test(r.shown.glass), JSON.stringify(r.shown));
+      result.shown.name === "vit-bar" && /blur/.test(result.shown.glass), JSON.stringify(result.shown));
   }
 
   /* Over a page being shown, the toolbar is out only while somebody is reaching
@@ -770,33 +842,33 @@ try {
      reached is a patch of page under it, which therefore has to cover it, or
      part of the toolbar could not be reached at all. */
   {
-    const r = await page.evaluate(`
+    const result = await page.evaluate(`
       window.vit.mode = 'present';
       await window.__done(() => { location.hash = '#${labels[0]}'; });
       await window.__settle(400);
       const bar = document.querySelector('.vit-bar'), reach = document.querySelector('.vit-reach');
       const shown = () => window.__barOut();
-      const b = bar.getBoundingClientRect(), z = reach.getBoundingClientRect();
-      const mid = [(b.left + b.right) / 2, (b.top + b.bottom) / 2];
+      const barBox = bar.getBoundingClientRect(), reachBox = reach.getBoundingClientRect();
+      const middle = [(barBox.left + barBox.right) / 2, (barBox.top + barBox.bottom) / 2];
       const out = {
         onArrival: shown(),
-        covers: z.left <= b.left && z.top <= b.top && z.right >= b.right && z.bottom >= b.bottom,
-        underPointer: String(document.elementFromPoint(...mid)?.className ?? ''),
+        covers: reachBox.left <= barBox.left && reachBox.top <= barBox.top && reachBox.right >= barBox.right && reachBox.bottom >= barBox.bottom,
+        underPointer: String(document.elementFromPoint(...middle)?.className ?? ''),
       };
       window.__reach(true); await window.__settle(250); out.reaching = shown();
       window.__reach(false); await window.__settle(250); out.gaveUp = shown();
       /* and the press that lands there while it is hidden turns the page */
       const was = window.vit.index;
-      document.elementFromPoint(...mid).dispatchEvent(
-        new MouseEvent('click', { bubbles: true, clientX: mid[0], clientY: mid[1] }));
+      document.elementFromPoint(...middle).dispatchEvent(
+        new MouseEvent('click', { bubbles: true, clientX: middle[0], clientY: middle[1] }));
       await window.__settle(900);
       out.turned = window.vit.index !== was;
       return out;`);
     check("the toolbar is out only while it is being reached for",
-      !r.onArrival && r.reaching && !r.gaveUp, JSON.stringify(r));
+      !result.onArrival && result.reaching && !result.gaveUp, JSON.stringify(result));
     check("and hidden it is not in the page's way",
-      r.covers && !/vit-bar/.test(r.underPointer) && r.turned,
-      JSON.stringify({ covers: r.covers, under: r.underPointer, turned: r.turned }));
+      result.covers && !/vit-bar/.test(result.underPointer) && result.turned,
+      JSON.stringify({ covers: result.covers, under: result.underPointer, turned: result.turned }));
   }
 
   /* While the deck moves, the browser cannot say where the pointer is: what was
@@ -804,7 +876,7 @@ try {
      and arriving on <html> although it has not moved. If that were trusted, the
      toolbar would hide for every transition and come back after it. */
   {
-    const r = await page.evaluate(`
+    const result = await page.evaluate(`
       /* the mode change is a transition of its own: let it finish, or the move
          below overtakes it and what answers __done is the wrong one */
       window.vit.mode = 'present';
@@ -830,7 +902,7 @@ try {
       out.after = window.__barOut();
       return out;`);
     check("the toolbar does not blink when the deck moves under it",
-      r.reaching && r.moving && r.during && r.after && r.low === 1, JSON.stringify(r));
+      result.reaching && result.moving && result.during && result.after && result.low === 1, JSON.stringify(result));
   }
 
   /* While the deck moves, the document is not hit-tested: pointer events still
@@ -838,14 +910,14 @@ try {
      the pointer's position keeps up, and what needs its target does not. The
      deck takes no press while it is a picture, and the keys are the fast path. */
   {
-    const r = await page.evaluate(`
+    const result = await page.evaluate(`
       window.vit.mode = 'present';
       await window.__done(() => { location.hash = '#${labels[0]}'; });
       await window.__settle(300);
       const laser = document.querySelector('.vit-laser');
-      const key = k => document.dispatchEvent(new KeyboardEvent('keydown', { key: k, cancelable: true }));
-      const touch = (t, x, y) => document.dispatchEvent(
-        new PointerEvent(t, { pointerType: 'touch', clientX: x, clientY: y, bubbles: true }));
+      const key = name => document.dispatchEvent(new KeyboardEvent('keydown', { key: name, cancelable: true }));
+      const touch = (type, x, y) => document.dispatchEvent(
+        new PointerEvent(type, { pointerType: 'touch', clientX: x, clientY: y, bubbles: true }));
       key('l');                                   // the laser, as the DOM dot touch gets
       touch('pointerdown', 300, 300);
       await window.__settle(200);
@@ -866,10 +938,10 @@ try {
       key('l');
       return out;`);
     check("what follows the pointer's position keeps up while the deck moves",
-      r.moving && r.target === "HTML" && r.atRest === "translate(300px, 300px)"
-        && r.followed === "translate(700px, 420px)", JSON.stringify(r));
+      result.moving && result.target === "HTML" && result.atRest === "translate(300px, 300px)"
+        && result.followed === "translate(700px, 420px)", JSON.stringify(result));
     check("and a press that lands on a picture is not a press on the page",
-      !r.turnedByPress && r.settled, JSON.stringify({ turned: r.turnedByPress, settled: r.settled }));
+      !result.turnedByPress && result.settled, JSON.stringify({ turned: result.turnedByPress, settled: result.settled }));
   }
 
   /* Reaching for it is not only with a pointer: a toolbar that cannot be got at
@@ -888,26 +960,26 @@ try {
       window.vit.mode = 'present'; await window.__settle(400);
       window.__reach(false); document.activeElement?.blur();
       await window.__settle(200); return 1;`);
-    const r = { hidden: await page.evaluate("return !window.__barOut();"), focused: false };
-    for (let i = 0; i < 30 && !r.focused; i++) {
+    const result = { hidden: await page.evaluate("return !window.__barOut();"), focused: false };
+    for (let attempt = 0; attempt < 30 && !result.focused; attempt++) {
       await tab();
-      r.focused = await page.evaluate(
+      result.focused = await page.evaluate(
         "return !!document.querySelector('.vit-bar')?.contains(document.activeElement);");
     }
     await page.evaluate("await window.__settle(200); return 1;");
-    r.shown = await page.evaluate("return window.__barOut();");
+    result.shown = await page.evaluate("return window.__barOut();");
     await page.evaluate("document.activeElement?.blur(); await window.__settle(200); return 1;");
-    r.afterBlur = await page.evaluate("return window.__barOut();");
-    check("and the keyboard reaches it too", r.hidden && r.focused && r.shown && !r.afterBlur, JSON.stringify(r));
+    result.afterBlur = await page.evaluate("return window.__barOut();");
+    check("and the keyboard reaches it too", result.hidden && result.focused && result.shown && !result.afterBlur, JSON.stringify(result));
   }
 
   /* The laser is state, and what it looks like is drawn from that state, not
      only when the pointer moves. Drawn only then, the dot is left behind on
      screen when the deck changes mode under it. */
   {
-    const r = await page.evaluate(`
+    const result = await page.evaluate(`
       const laser = document.querySelector('.vit-laser');
-      const key = k => document.dispatchEvent(new KeyboardEvent('keydown', { key: k, cancelable: true }));
+      const key = name => document.dispatchEvent(new KeyboardEvent('keydown', { key: name, cancelable: true }));
       window.vit.mode = 'present'; await window.__settle(500);
       key('l');
       document.dispatchEvent(new PointerEvent('pointerdown', { pointerType: 'touch', clientX: 400, clientY: 300, bubbles: true }));
@@ -924,42 +996,42 @@ try {
       out.afterOff = document.body.classList.contains('vit-lasing');
       return out;`);
     check("the laser goes out when the deck changes under it",
-      r.presenting && r.lasing && !r.afterMode && r.stillOn && !r.afterOff, JSON.stringify(r));
+      result.presenting && result.lasing && !result.afterMode && result.stillOn && !result.afterOff, JSON.stringify(result));
   }
 
   /* At the desk the toolbar is furniture, not chrome over a picture: it stays. */
   {
-    const r = await page.evaluate(`
+    const result = await page.evaluate(`
       window.vit.mode = 'desk'; await window.__settle(400);
       window.__reach(false);
       await window.__settle(1500);
       return window.__barOut();`);
-    check("at the desk the toolbar stays out", r === true, String(r));
+    check("at the desk the toolbar stays out", result === true, String(result));
   }
 
   /* A transition may carry settings of its own. The Typst side turns them into
      a rule and names it after what it holds, and the name travels as one of the
      transition's types. The stylesheet is the only place they are read. */
   {
-    const r = await page.evaluate(`
+    const result = await page.evaluate(`
       window.vit.mode = 'present'; await window.__settle(300);
       const all = [...document.querySelectorAll('.vit-deck .vit-slide')];
-      const f = all.findIndex(s => /set-duration-\\d+ms/.test(s.dataset.transition || ''));
-      if (f < 1) return null;
-      const ms = +/set-duration-(\\d+)ms/.exec(all[f].dataset.transition)[1];
-      await window.__done(() => window.vit.go(f - 1));
-      const real = document.startViewTransition.bind(document); let vit;
-      document.startViewTransition = o => (vit = real(o));
-      window.vit.go(f); await vit.ready;
-      const cs = ps => getComputedStyle(document.documentElement, ps);
-      const out = { ms, types: [...vit.types],
-                    ran: cs('::view-transition-group(root)').animationDuration };
+      const frame = all.findIndex(slide => /set-duration-\\d+ms/.test(slide.dataset.transition || ''));
+      if (frame < 1) return null;
+      const milliseconds = +/set-duration-(\\d+)ms/.exec(all[frame].dataset.transition)[1];
+      await window.__done(() => window.vit.go(frame - 1));
+      const real = document.startViewTransition.bind(document); let transition;
+      document.startViewTransition = options => (transition = real(options));
+      window.vit.go(frame); await transition.ready;
+      const styleOf = pseudoElement => getComputedStyle(document.documentElement, pseudoElement);
+      const out = { milliseconds, types: [...transition.types],
+                    ran: styleOf('::view-transition-group(root)').animationDuration };
       document.startViewTransition = real;
-      await vit.finished.catch(() => { });
+      await transition.finished.catch(() => { });
       return out;`);
     check("a transition's own settings reach the stylesheet",
-      !r ? "n/a" : r.ran === `${r.ms / 1000}s`,
-      r ? `asked for ${r.ms}ms, group ran ${r.ran} · ${r.types.join(" ")}` : "no page in this deck sets any");
+      !result ? "n/a" : result.ran === `${result.milliseconds / 1000}s`,
+      result ? `asked for ${result.milliseconds}ms, group ran ${result.ran} · ${result.types.join(" ")}` : "no page in this deck sets any");
   }
 
   /* An element that runs along a path is placed by `offset-path`, a string of
@@ -967,56 +1039,56 @@ try {
      frame is on screen, and it has to be measured again whenever that box
      changes. Wrong, and the thing sits in a corner of the page. */
   {
-    const k = await page.evaluate(`
-      const gs = [...document.querySelectorAll('.vit-deck .vit-group')];
-      const t = document.querySelector('[data-typst-label^="waapi-track:"]');
-      return t ? gs.findIndex(g => g.contains(t)) : -1;`);
-    const r = k < 0 ? null : await page.evaluate(`
-      const at = '#${k < 0 ? 1 : model[k].labels[0]}';
+    const groupIndex = await page.evaluate(`
+      const groups = [...document.querySelectorAll('.vit-deck .vit-group')];
+      const track = document.querySelector('[data-typst-label^="waapi-track:"]');
+      return track ? groups.findIndex(group => group.contains(track)) : -1;`);
+    const result = groupIndex < 0 ? null : await page.evaluate(`
+      const at = '#${groupIndex < 0 ? 1 : model[groupIndex].labels[0]}';
       const out = {};
-      for (const m of ['present', 'desk']) {
-        window.vit.mode = m; await window.__settle(500);
+      for (const mode of ['present', 'desk']) {
+        window.vit.mode = mode; await window.__settle(500);
         await window.__done(() => { location.hash = '#${labels[0]}'; }); await window.__settle(200);
         await window.__done(() => { location.hash = at; }); await window.__settle(300);
-        const s = document.querySelector('.vit-slide.is-active');
-        const track = s.querySelector('[data-typst-label^="waapi-track:"] path');
-        const dot = [...s.querySelectorAll('*')].find(e => getComputedStyle(e).offsetPath !== 'none');
-        if (!track || !dot) { out[m] = { missing: true }; continue; }
-        const t = track.getBoundingClientRect(), d = dot.getBoundingClientRect();
-        const cx = d.x + d.width / 2, cy = d.y + d.height / 2;
-        out[m] = { on: cx >= t.x - 3 && cx <= t.right + 3 && cy >= t.y - 3 && cy <= t.bottom + 3,
-                   dot: [Math.round(cx), Math.round(cy)],
-                   track: [Math.round(t.x), Math.round(t.y), Math.round(t.right), Math.round(t.bottom)] };
+        const slide = document.querySelector('.vit-slide.is-active');
+        const track = slide.querySelector('[data-typst-label^="waapi-track:"] path');
+        const dot = [...slide.querySelectorAll('*')].find(element => getComputedStyle(element).offsetPath !== 'none');
+        if (!track || !dot) { out[mode] = { missing: true }; continue; }
+        const trackBox = track.getBoundingClientRect(), dotBox = dot.getBoundingClientRect();
+        const centreX = dotBox.x + dotBox.width / 2, centreY = dotBox.y + dotBox.height / 2;
+        out[mode] = { on: centreX >= trackBox.x - 3 && centreX <= trackBox.right + 3 && centreY >= trackBox.y - 3 && centreY <= trackBox.bottom + 3,
+                      dot: [Math.round(centreX), Math.round(centreY)],
+                      track: [Math.round(trackBox.x), Math.round(trackBox.y), Math.round(trackBox.right), Math.round(trackBox.bottom)] };
       }
       return out;`);
     check("an element that follows a path is on it, in every mode",
-      !r ? "n/a" : r.present?.on === true && r.desk?.on === true,
-      r ? JSON.stringify(r) : "no deck in this document follows a path");
+      !result ? "n/a" : result.present?.on === true && result.desk?.on === true,
+      result ? JSON.stringify(result) : "no deck in this document follows a path");
   }
 
   /* A drawing that plays itself is the page's, not the deck's: the deck only
      decides when it may run, and a page not on stage is still. */
   {
     /* A frame with states and no steps is one that plays them itself. */
-    const k = await page.evaluate(`
-      const gs = [...document.querySelectorAll('.vit-deck .vit-group')];
-      for (const [k, g] of gs.entries())
-        for (const s of g.querySelectorAll('.vit-slide'))
-          if (!window.__stepOf(s) && s.querySelector('[data-tween-at]')) return k;
+    const groupIndex = await page.evaluate(`
+      const groups = [...document.querySelectorAll('.vit-deck .vit-group')];
+      for (const [index, group] of groups.entries())
+        for (const slide of group.querySelectorAll('.vit-slide'))
+          if (!window.__stepOf(slide) && slide.querySelector('[data-tween-at]')) return index;
       return -1;`);
-    const r = k < 0 ? null : await page.evaluate(`
+    const result = groupIndex < 0 ? null : await page.evaluate(`
       window.vit.mode = 'present';
-      await window.__done(() => { location.hash = '#${k < 0 ? 1 : model[k].labels[0]}'; });
+      await window.__done(() => { location.hash = '#${groupIndex < 0 ? 1 : model[groupIndex].labels[0]}'; });
       await window.__settle(300);
-      const s = document.querySelector('.vit-slide.is-active');
-      const play = a => [...new Set(a.map(x => x.playState))].sort();
-      const here = play(s.getAnimations({ subtree: true }));
+      const slide = document.querySelector('.vit-slide.is-active');
+      const play = animations => [...new Set(animations.map(animation => animation.playState))].sort();
+      const here = play(slide.getAnimations({ subtree: true }));
       await window.__done(window.vit.prev);
       await window.__settle(300);
-      return { here, away: play(s.getAnimations({ subtree: true })) };`);
+      return { here, away: play(slide.getAnimations({ subtree: true })) };`);
     check("a drawing that plays itself runs on stage and is still off it",
-      !r ? "n/a" : r.here.includes("running") && r.away.length > 0 && r.away.every(x => x === "paused"),
-      r ? JSON.stringify(r) : "no drawing in this deck plays itself");
+      !result ? "n/a" : result.here.includes("running") && result.away.length > 0 && result.away.every(state => state === "paused"),
+      result ? JSON.stringify(result) : "no drawing in this deck plays itself");
   }
 
   /* The speaker view is another window on another screen. It drives the deck
@@ -1024,7 +1096,7 @@ try {
      audience belongs in it: its own help and its own settings panel, and the
      audience's screen left with nothing on it. */
   {
-    const r = await page.evaluate(`
+    const result = await page.evaluate(`
       window.vit.mode = 'present'; await window.__settle(500);
       await window.__done(() => { location.hash = '#${labels[0]}'; });
       await window.__settle(200);
@@ -1034,41 +1106,41 @@ try {
       const shownBefore = window.__barOut();
       document.dispatchEvent(new KeyboardEvent('keydown', { key: 's', cancelable: true }));
       await window.__settle(900);
-      const w = window.open('', 'vit-speaker');
-      if (!w || w.closed || !w.document.querySelector('.vit-bar')) return null;
-      const d = w.document;
+      const speaker = window.open('', 'vit-speaker');
+      if (!speaker || speaker.closed || !speaker.document.querySelector('.vit-bar')) return null;
+      const speakerDocument = speaker.document;
       const out = { shownBefore, shownAfter: window.__barOut(),
-                    ownDialogs: !!d.querySelector('.vit-settings') && !!d.querySelector('.vit-help'),
+                    ownDialogs: !!speakerDocument.querySelector('.vit-settings') && !!speakerDocument.querySelector('.vit-help'),
                     /* it drives the deck, it does not decide what the audience is shown */
-                    noModes: !d.querySelector('.vit-bar [data-act="desk"], .vit-bar [data-act="overview"]'),
+                    noModes: !speakerDocument.querySelector('.vit-bar [data-act="desk"], .vit-bar [data-act="overview"]'),
                     hasModes: !!document.querySelector('.vit-bar [data-act="overview"]') };
-      d.querySelector('.vit-bar [data-act="settings"]').click();
+      speakerDocument.querySelector('.vit-bar [data-act="settings"]').click();
       await window.__settle(250);
-      out.opensThere = !!d.querySelector('.vit-settings').open;
+      out.opensThere = !!speakerDocument.querySelector('.vit-settings').open;
       out.notHere = !document.querySelector('.vit-settings').open;
       const was = window.vit.index;
-      d.dispatchEvent(new w.KeyboardEvent('keydown', { key: 'ArrowRight', cancelable: true }));
+      speakerDocument.dispatchEvent(new speaker.KeyboardEvent('keydown', { key: 'ArrowRight', cancelable: true }));
       await window.__settle(500);
       out.heldWhileOpen = window.vit.index === was;
-      d.querySelector('.vit-settings').close();
+      speakerDocument.querySelector('.vit-settings').close();
       await window.__settle(200);
-      await window.__done(() => d.dispatchEvent(new w.KeyboardEvent('keydown', { key: 'ArrowRight', cancelable: true })));
+      await window.__done(() => speakerDocument.dispatchEvent(new speaker.KeyboardEvent('keydown', { key: 'ArrowRight', cancelable: true })));
       await window.__settle(300);
       out.remote = window.vit.index !== was;
       window.__reach(true);
       await window.__settle(200);
       out.backOnHover = window.__barOut();
-      w.close();
+      speaker.close();
       await window.__settle(300);
       return out;`);
     /* A window that has been behind another one paints nothing, and what does
        not paint does not advance: the checks after this need the page back. */
     await page.send("Page.bringToFront");
-    await page.evaluate("await new Promise(r => setTimeout(r, 300)); return 1;");
+    await page.evaluate("await new Promise(resolve => setTimeout(resolve, 300)); return 1;");
     check("the speaker view is the presenter's window, and the deck's remote",
-      !r ? "n/a" : r.shownBefore && !r.shownAfter && r.backOnHover && r.ownDialogs
-        && r.noModes && r.hasModes && r.opensThere && r.notHere && r.heldWhileOpen && r.remote,
-      r ? JSON.stringify(r) : "the browser would not open the window");
+      !result ? "n/a" : result.shownBefore && !result.shownAfter && result.backOnHover && result.ownDialogs
+        && result.noModes && result.hasModes && result.opensThere && result.notHere && result.heldWhileOpen && result.remote,
+      result ? JSON.stringify(result) : "the browser would not open the window");
   }
 
   /* A move is said out twice: once when it has been accepted and nothing has
@@ -1078,64 +1150,64 @@ try {
      deck is going, since where it is has not changed yet. A change of mode is
      a transition but not a move and says neither. */
   {
-    const r = await page.evaluate(`
+    const result = await page.evaluate(`
       window.vit.mode = 'present'; await window.__settle(500);
       await window.__done(() => { location.hash = '#${labels[0]}'; });
       await window.__settle(300);
       const deck = document.querySelector('.vit-deck');
       const seen = [];
-      const watch = t => e => seen.push({ t, index: e.detail.index,
-                                          where: window.vit.index, moving: window.vit.moving });
-      const b = watch('begin'), d = watch('done');
-      deck.addEventListener('vit:move-begin', b);
-      deck.addEventListener('vit:move-done', d);
+      const watch = kind => event => seen.push({ kind, index: event.detail.index,
+                                                 where: window.vit.index, moving: window.vit.moving });
+      const onBegin = watch('begin'), onDone = watch('done');
+      deck.addEventListener('vit:move-begin', onBegin);
+      deck.addEventListener('vit:move-done', onDone);
       await window.__done(window.vit.next);
       await window.__settle(250);
       const afterTurn = seen.length;
       window.vit.mode = 'desk'; await window.__settle(800);
       window.vit.mode = 'present'; await window.__settle(800);
       const quiet = seen.length === afterTurn;
-      deck.removeEventListener('vit:move-begin', b);
-      deck.removeEventListener('vit:move-done', d);
+      deck.removeEventListener('vit:move-begin', onBegin);
+      deck.removeEventListener('vit:move-done', onDone);
       return { seen, quiet };`);
-    const begin = r.seen.filter(x => x.t === "begin"), done = r.seen.filter(x => x.t === "done");
+    const begin = result.seen.filter(entry => entry.kind === "begin"), done = result.seen.filter(entry => entry.kind === "done");
     check("a move is said out before it is captured, and again once it has landed",
       begin.length === 1 && done.length === 1
         && begin[0].moving === false && begin[0].index !== begin[0].where
         && done[0].index === begin[0].index && done[0].where === done[0].index,
-      JSON.stringify(r.seen));
-    check("and a change of mode, being no move, says neither", r.quiet, JSON.stringify(r));
+      JSON.stringify(result.seen));
+    check("and a change of mode, being no move, says neither", result.quiet, JSON.stringify(result));
   }
 
   /* The clock times the talk, not the window. It cannot be checked here, since
      this deck has been on stage since the model was read, so it is checked in a
      window that has never presented. */
   {
-    const w = await open({ width: 1000, height: 700, port: 9354, args: ["--disable-popup-blocking"] });
-    let r = null;
+    const freshPage = await open({ width: 1000, height: 700, port: 9354, args: ["--disable-popup-blocking"] });
+    let result = null;
     try {
-      await w.goto("file://" + file, ".vit-deck[data-ready]");
-      const clock = () => w.evaluate(`const s = window.open('', 'vit-speaker');
-        return s && !s.closed ? s.document.querySelector('time').textContent : null;`);
-      const hold = ms => w.evaluate(`await new Promise(r => setTimeout(r, ${ms})); return 1;`);
-      await w.evaluate(`localStorage.clear();
+      await freshPage.goto("file://" + file, ".vit-deck[data-ready]");
+      const clock = () => freshPage.evaluate(`const speaker = window.open('', 'vit-speaker');
+        return speaker && !speaker.closed ? speaker.document.querySelector('time').textContent : null;`);
+      const hold = milliseconds => freshPage.evaluate(`await new Promise(resolve => setTimeout(resolve, ${milliseconds})); return 1;`);
+      await freshPage.evaluate(`localStorage.clear();
         document.dispatchEvent(new KeyboardEvent('keydown', { key: 's', cancelable: true }));
-        await new Promise(r => setTimeout(r, 2000)); return 1;`);
-      r = { mode: await w.evaluate("return window.vit.mode;") };
+        await new Promise(resolve => setTimeout(resolve, 2000)); return 1;`);
+      result = { mode: await freshPage.evaluate("return window.vit.mode;") };
       await hold(1400);
-      r.waiting = await clock();
-      await w.evaluate("window.vit.mode = 'present'; await new Promise(r => setTimeout(r, 200)); return 1;");
+      result.waiting = await clock();
+      await freshPage.evaluate("window.vit.mode = 'present'; await new Promise(resolve => setTimeout(resolve, 200)); return 1;");
       await hold(1400);
-      r.onStage = await clock();
+      result.onStage = await clock();
       /* and it does not stop for a look at the desk: the slot is still burning */
-      await w.evaluate("window.vit.mode = 'desk'; await new Promise(r => setTimeout(r, 200)); return 1;");
+      await freshPage.evaluate("window.vit.mode = 'desk'; await new Promise(resolve => setTimeout(resolve, 200)); return 1;");
       await hold(1400);
-      r.andAtTheDesk = await clock();
-    } finally { w.close(); }
+      result.andAtTheDesk = await clock();
+    } finally { freshPage.close(); }
     check("the clock times the talk, not the window it is shown in",
-      !r?.waiting ? "n/a" : r.mode === "desk" && r.waiting === "00:00"
-        && r.onStage !== "00:00" && r.andAtTheDesk > r.onStage,
-      r ? JSON.stringify(r) : "the browser would not open the window");
+      !result?.waiting ? "n/a" : result.mode === "desk" && result.waiting === "00:00"
+        && result.onStage !== "00:00" && result.andAtTheDesk > result.onStage,
+      result ? JSON.stringify(result) : "the browser would not open the window");
   }
 
   /* A preview inside the speaker view is this same document in a window that
@@ -1150,20 +1222,20 @@ try {
      once, legible while it is being read. */
   {
     const ask = async (name, port) => {
-      const w = await open({ width: 900, height: 560, port });
+      const preview = await open({ width: 900, height: 560, port });
       try {
-        await w.goto("about:blank");
-        await w.evaluate(`window.name = ${JSON.stringify(name)}; return 1;`);
-        await w.goto("file://" + file, ".vit-deck[data-ready]");
-        return await w.evaluate(`
-          await new Promise(r => setTimeout(r, 500));
+        await preview.goto("about:blank");
+        await preview.evaluate(`window.name = ${JSON.stringify(name)}; return 1;`);
+        await preview.goto("file://" + file, ".vit-deck[data-ready]");
+        return await preview.evaluate(`
+          await new Promise(resolve => setTimeout(resolve, 500));
           const deck = document.querySelector('.vit-deck');
-          const done = fn => new Promise(r => { let ok = false;
-            const f = () => { if (ok) return; ok = true; deck.removeEventListener('vit:move-done', f); r(); };
-            deck.addEventListener('vit:move-done', f); fn(); setTimeout(f, 3000); });
+          const done = action => new Promise(resolve => { let finished = false;
+            const finish = () => { if (finished) return; finished = true; deck.removeEventListener('vit:move-done', finish); resolve(); };
+            deck.addEventListener('vit:move-done', finish); action(); setTimeout(finish, 3000); });
           let started = 0;
           const real = document.startViewTransition.bind(document);
-          document.startViewTransition = o => { started++; return real(o); };
+          document.startViewTransition = options => { started++; return real(options); };
           const from = window.vit.index;
           await done(window.vit.next);
           const out = { started, from, to: window.vit.index, mode: window.vit.mode,
@@ -1172,12 +1244,12 @@ try {
           /* a frame that plays itself: states of its own, no steps */
           const slides = [...deck.querySelectorAll('.vit-slide')];
           const steps = (deck.dataset.steps || '').split(' ').filter(Boolean).map(Number);
-          const k = slides.findIndex((s, j) => !(steps[j] || 0) && s.querySelector('[data-tween-at]'));
-          if (k < 0) { out.plays = null; return out; }
-          await done(() => window.vit.go(k));
-          await new Promise(r => setTimeout(r, 300));
-          const state = a => [...new Set(a.map(x => x.playState))].sort();
-          out.plays = state(slides[k].getAnimations({ subtree: true })).includes('running');
+          const frame = slides.findIndex((slide, index) => !(steps[index] || 0) && slide.querySelector('[data-tween-at]'));
+          if (frame < 0) { out.plays = null; return out; }
+          await done(() => window.vit.go(frame));
+          await new Promise(resolve => setTimeout(resolve, 300));
+          const state = animations => [...new Set(animations.map(animation => animation.playState))].sort();
+          out.plays = state(slides[frame].getAnimations({ subtree: true })).includes('running');
           /* The pace is sent to it, and only by the window that made it. Here
              there is no such window (this one was opened by the suite, not by
              a deck), so what can be checked is the half that must hold anyway:
@@ -1186,27 +1258,27 @@ try {
              file:// a preview cannot be seen into from here at all. */
           const before = window.vit.speed;
           postMessage({ vit: 'speed', speed: 4 }, '*');
-          await new Promise(r => setTimeout(r, 150));
+          await new Promise(resolve => setTimeout(resolve, 150));
           out.pace = window.vit.speed;
           out.deaf = out.pace === before;
           return out;
         `);
-      } finally { w.close(); }
+      } finally { preview.close(); }
     };
-    const m = await ask("vit-mirror", 9353);
-    const a = await ask("vit-mirror-ahead", 9355);
+    const mirror = await ask("vit-mirror", 9353);
+    const ahead = await ask("vit-mirror-ahead", 9355);
     check("a preview presents, with neither the rail nor the toolbar",
-      [m, a].every(x => x.mode === "present" && !x.rail && !x.bar), JSON.stringify({ m, a }));
+      [mirror, ahead].every(side => side.mode === "present" && !side.rail && !side.bar), JSON.stringify({ mirror, ahead }));
     check("the one that mirrors the audience plays the page change out",
-      m.started >= 1 && m.to === m.from + 1, JSON.stringify(m));
+      mirror.started >= 1 && mirror.to === mirror.from + 1, JSON.stringify(mirror));
     check("and the one that runs ahead of them lands at once",
-      a.started === 0 && a.to === a.from + 1, JSON.stringify(a));
+      ahead.started === 0 && ahead.to === ahead.from + 1, JSON.stringify(ahead));
     check("a page that draws itself draws in either",
-      m.plays === null ? "n/a" : m.plays === true && a.plays === true,
-      m.plays === null ? "no frame in this deck plays itself"
-        : JSON.stringify({ mirror: m.plays, ahead: a.plays }));
+      mirror.plays === null ? "n/a" : mirror.plays === true && ahead.plays === true,
+      mirror.plays === null ? "no frame in this deck plays itself"
+        : JSON.stringify({ mirror: mirror.plays, ahead: ahead.plays }));
     check("and neither takes a pace from a window that did not make it",
-      m.deaf && a.deaf, JSON.stringify({ mirror: m.pace, ahead: a.pace }));
+      mirror.deaf && ahead.deaf, JSON.stringify({ mirror: mirror.pace, ahead: ahead.pace }));
   }
 
   /* The desk's two boundaries are the presenter's to move: the width of the
@@ -1214,17 +1286,17 @@ try {
      stylesheet says how far it may be taken, and the deck follows because it is
      measured against the cell it sits in and nothing else. */
   {
-    const r = await page.evaluate(`
+    const result = await page.evaluate(`
       window.vit.mode = 'desk'; await window.__settle(500);
-      const box = s => { const b = document.querySelector(s).getBoundingClientRect();
-                         return [Math.round(b.width), Math.round(b.height)]; };
-      const drag = (which, dx, dy) => {
-        const g = document.querySelector('.vit-grip[data-grip=' + which + ']');
-        const b = g.getBoundingClientRect(), x = (b.left + b.right) / 2, y = (b.top + b.bottom) / 2;
-        const at = (t, ex, ey) => new PointerEvent(t, { bubbles: true, pointerId: 1, clientX: ex, clientY: ey });
-        g.dispatchEvent(at('pointerdown', x, y));
-        document.dispatchEvent(at('pointermove', x + dx, y + dy));
-        document.dispatchEvent(at('pointerup', x + dx, y + dy));
+      const box = selector => { const bounds = document.querySelector(selector).getBoundingClientRect();
+                                return [Math.round(bounds.width), Math.round(bounds.height)]; };
+      const drag = (which, deltaX, deltaY) => {
+        const grip = document.querySelector('.vit-grip[data-grip=' + which + ']');
+        const bounds = grip.getBoundingClientRect(), x = (bounds.left + bounds.right) / 2, y = (bounds.top + bounds.bottom) / 2;
+        const at = (type, pointX, pointY) => new PointerEvent(type, { bubbles: true, pointerId: 1, clientX: pointX, clientY: pointY });
+        grip.dispatchEvent(at('pointerdown', x, y));
+        document.dispatchEvent(at('pointermove', x + deltaX, y + deltaY));
+        document.dispatchEvent(at('pointerup', x + deltaX, y + deltaY));
       };
       const drawn = { rail: box('.vit-rail')[0], pane: box('.vit-pane')[1],
                       notes: box('.vit-notes')[1], deck: box('.vit-deck')[0] };
@@ -1246,36 +1318,36 @@ try {
       const gone = [localStorage.getItem('vit-rail'), localStorage.getItem('vit-split')];
       /* and nowhere else is there a boundary to move */
       const elsewhere = {};
-      for (const m of ['present', 'overview']) {
-        window.vit.mode = m; await window.__settle(400);
-        elsewhere[m] = getComputedStyle(document.querySelector('.vit-grip')).display;
+      for (const mode of ['present', 'overview']) {
+        window.vit.mode = mode; await window.__settle(400);
+        elsewhere[mode] = getComputedStyle(document.querySelector('.vit-grip')).display;
       }
       window.vit.mode = 'desk'; await window.__settle(400);
       return { drawn, wider, shorter, capped, back, kept, gone, elsewhere };`);
     check("the desk's boundaries move, and only where there are two sides to move",
-      r.wider === r.drawn.rail + 90
-      && r.shorter.pane === r.drawn.pane - 120 && r.shorter.notes === r.drawn.notes + 120
-      && r.shorter.deck < r.drawn.deck
-      && r.capped === Math.round(0.4 * 1280)
-      && r.kept.every(v => /^-?\d+px$/.test(v ?? ""))
-      && r.back.rail === r.drawn.rail && r.back.pane === r.drawn.pane && r.back.deck === r.drawn.deck
-      && r.gone.every(v => v === null)
-      && Object.values(r.elsewhere).every(d => d === "none"),
-      JSON.stringify(r));
+      result.wider === result.drawn.rail + 90
+      && result.shorter.pane === result.drawn.pane - 120 && result.shorter.notes === result.drawn.notes + 120
+      && result.shorter.deck < result.drawn.deck
+      && result.capped === Math.round(0.4 * 1280)
+      && result.kept.every(value => /^-?\d+px$/.test(value ?? ""))
+      && result.back.rail === result.drawn.rail && result.back.pane === result.drawn.pane && result.back.deck === result.drawn.deck
+      && result.gone.every(value => value === null)
+      && Object.values(result.elsewhere).every(display => display === "none"),
+      JSON.stringify(result));
   }
 
   /* Everything the player can be asked to do, once each. The captures are
      counted across all of it. */
   {
-    const vit = await page.evaluate(`
-      const key = k => document.dispatchEvent(new KeyboardEvent('keydown', { key: k, cancelable: true }));
+    const captures = await page.evaluate(`
+      const key = name => document.dispatchEvent(new KeyboardEvent('keydown', { key: name, cancelable: true }));
       window.vit.mode = 'present'; await window.__settle(400);
-      for (const k of ['ArrowRight', 'ArrowRight', 'ArrowLeft', 'End', 'Home']) { key(k); await window.__settle(); }
-      for (const m of ['overview', 'desk', 'present', 'desk', 'overview', 'present']) { window.vit.mode = m; await window.__settle(400); }
+      for (const name of ['ArrowRight', 'ArrowRight', 'ArrowLeft', 'End', 'Home']) { key(name); await window.__settle(); }
+      for (const mode of ['overview', 'desk', 'present', 'desk', 'overview', 'present']) { window.vit.mode = mode; await window.__settle(400); }
       window.vit.mode = 'overview'; await window.__settle(400);
       document.querySelector('.vit-deck .vit-group:nth-child(3) .vit-slide')?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
       await window.__settle(400);
-      for (const k of ['?', '?', ',', ',', 'l', 'l', 'b', 'b', '-', '=', '0']) { key(k); await window.__settle(80); }
+      for (const name of ['?', '?', ',', ',', 'l', 'l', 'b', 'b', '-', '=', '0']) { key(name); await window.__settle(80); }
       await window.__settle(400);
       const seen = window.__vit;
       /* And once more with nothing watching: a rejection the player does not
@@ -1285,16 +1357,16 @@ try {
       document.startViewTransition = window.__real;
       window.vit.mode = 'present';
       await window.__move(() => { location.hash = '#${labels[0]}'; });
-      for (let i = 0; i < 4; i++) { key('ArrowRight'); await window.__settle(8); }
+      for (let press = 0; press < 4; press++) { key('ArrowRight'); await window.__settle(8); }
       await window.__settle(900);
       return seen;`);
     /* A transition overtaken by the next one is skipped on purpose. That is
        how the player handles a presenter pressing faster than the deck moves.
        Anything else is a capture that did not happen: no transition at all. */
-    const aborted = vit.failed.filter(m => !/skipped/i.test(m.why));
+    const aborted = captures.failed.filter(failure => !/skipped/i.test(failure.why));
     check("every capture succeeded", aborted.length === 0,
-      `${vit.started} transitions, ${vit.failed.length - aborted.length} overtaken, aborted: ${JSON.stringify(aborted.slice(0, 6))}`);
-    check("the sweep actually transitioned", vit.started > 8, `${vit.started} transitions`);
+      `${captures.started} transitions, ${captures.failed.length - aborted.length} overtaken, aborted: ${JSON.stringify(aborted.slice(0, 6))}`);
+    check("the sweep actually transitioned", captures.started > 8, `${captures.started} transitions`);
   }
 
   /* A field set for a scope is replaced by the one an element gives, not mixed
@@ -1302,39 +1374,39 @@ try {
      transition drops the settings of the one set around it. elembic joins two
      dictionaries by default; a native field would not. */
   {
-    const r = await page.evaluate(`
+    const result = await page.evaluate(`
       const all = [...document.querySelectorAll('.vit-deck .vit-slide')];
-      const at = t => { const i = all.findIndex((s, k) => window.vit.title(k) === t); return i < 0 ? null : all[i].dataset.transition; };
+      const at = title => { const index = all.findIndex((slide, position) => window.vit.title(position) === title); return index < 0 ? null : all[index].dataset.transition; };
       return { inner: at('Inner run'), fields: at('Fields') };`);
-    const fixture = r.inner != null && r.fields != null;
+    const fixture = result.inner != null && result.fields != null;
     const table = /const vitMarks = (\{[\s\S]*?\});<\/script>/.exec(html);
     let marks = {};
     try { marks = JSON.parse(table?.[1] ?? "{}"); } catch { }
     check("a run inside a run turns the inner way, not a mix of the two",
-      !fixture ? "n/a" : r.inner === "enter-rise leave-rise", `Inner run: ${r.inner}`);
+      !fixture ? "n/a" : result.inner === "enter-rise leave-rise", `Inner run: ${result.inner}`);
     check("a mark's own transition replaces the one set for its scope, settings and all",
       !fixture ? "n/a" : marks.mixed?.transition === "enter-zoom leave-fade" && marks.given?.transition === "enter-rise leave-rise set-duration-400ms",
       `mixed ${JSON.stringify(marks.mixed)}, given ${JSON.stringify(marks.given)}`);
     /* The settings of every page are written once, by the deck, from what the
        page resolved to, however its turn was set. */
-    const t = await page.evaluate(`
+    const turn = await page.evaluate(`
       window.vit.mode = 'present'; await window.__settle(300);
       const all = [...document.querySelectorAll('.vit-deck .vit-slide')];
-      const f = all.findIndex((s, i) => window.vit.title(i) === 'Fields');
-      if (f < 1) return null;
-      await window.__done(() => window.vit.go(f - 1));
-      const real = document.startViewTransition.bind(document); let vit;
-      document.startViewTransition = o => (vit = real(o));
-      window.vit.go(f);
+      const frame = all.findIndex((slide, index) => window.vit.title(index) === 'Fields');
+      if (frame < 1) return null;
+      await window.__done(() => window.vit.go(frame - 1));
+      const real = document.startViewTransition.bind(document); let transition;
+      document.startViewTransition = options => (transition = real(options));
+      window.vit.go(frame);
       document.startViewTransition = real;
-      if (!vit) return { none: true, transition: all[f].dataset.transition ?? null };
-      await vit.ready;
+      if (!transition) return { none: true, transition: all[frame].dataset.transition ?? null };
+      await transition.ready;
       const ran = getComputedStyle(document.documentElement, '::view-transition-group(root)').animationDuration;
-      await vit.finished.catch(() => { });
-      return { types: [...vit.types], ran };`);
+      await transition.finished.catch(() => { });
+      return { types: [...transition.types], ran };`);
     check("a turn set on the field directly has its settings in the stylesheet",
-      t === null ? "n/a" : !t.none && Math.abs(parseFloat(t.ran) * 1000 - 250) < 1 && t.types.includes("set-duration-250ms"),
-      JSON.stringify(t));
+      turn === null ? "n/a" : !turn.none && Math.abs(parseFloat(turn.ran) * 1000 - 250) < 1 && turn.types.includes("set-duration-250ms"),
+      JSON.stringify(turn));
   }
 
   /* A box inside a box. A declaration's two corners go to the box they were put
@@ -1344,29 +1416,29 @@ try {
      it: the inner region's element is inside the outer's, not beside it, so the
      outer keyframes carry the inner ink. */
   {
-    const r = await page.evaluate(`
+    const result = await page.evaluate(`
       const all = [...document.querySelectorAll('.vit-deck .vit-slide')];
-      const f = all.findIndex((s, i) => window.vit.title(i) === 'Boxes');
-      if (f < 0) return null;
-      await window.__done(() => window.vit.go(f));
+      const frame = all.findIndex((slide, index) => window.vit.title(index) === 'Boxes');
+      if (frame < 0) return null;
+      await window.__done(() => window.vit.go(frame));
       await window.__settle(200);
-      const ink = el => { const g = el.querySelector(':scope > svg'); const b = g?.getBBox(); return !!b && b.width > 0 && b.height > 0; };
-      const box = el => el.dataset.vitBox.split(' ').map(Number);
-      const anims = [...all[f].querySelectorAll('waapi-anim.vit-mark')];
+      const ink = element => { const svg = element.querySelector(':scope > svg'); const bounds = svg?.getBBox(); return !!bounds && bounds.width > 0 && bounds.height > 0; };
+      const box = element => element.dataset.vitBox.split(' ').map(Number);
+      const animated = [...all[frame].querySelectorAll('waapi-anim.vit-mark')];
       return {
-        anims: anims.map(w => ({ box: box(w), running: w.getAnimations().length, ink: ink(w),
-          holds: [...w.querySelectorAll('.vit-mark')].some(ink), inside: !!w.parentElement.closest('waapi-anim') })),
-        boxed: (() => { const m = all[f].querySelector('.vit-mark[data-vit-key=boxed]'); return m && { carried: !!m.parentElement.closest('waapi-anim'), ink: ink(m) }; })(),
+        animated: animated.map(element => ({ box: box(element), running: element.getAnimations().length, ink: ink(element),
+          holds: [...element.querySelectorAll('.vit-mark')].some(ink), inside: !!element.parentElement.closest('waapi-anim') })),
+        boxed: (() => { const mark = all[frame].querySelector('.vit-mark[data-vit-key=boxed]'); return mark && { carried: !!mark.parentElement.closest('waapi-anim'), ink: ink(mark) }; })(),
       };`);
-    const inner = r?.anims.find(a => a.inside), outer = r?.anims.find(a => !a.inside && a.holds && a.ink);
-    const within = (a, b) => a.box[0] >= b.box[0] && a.box[1] >= b.box[1]
-      && a.box[0] + a.box[2] <= b.box[0] + b.box[2] + 0.01 && a.box[1] + a.box[3] <= b.box[1] + b.box[3] + 0.01;
+    const inner = result?.animated.find(entry => entry.inside), outer = result?.animated.find(entry => !entry.inside && entry.holds && entry.ink);
+    const within = (contained, container) => contained.box[0] >= container.box[0] && contained.box[1] >= container.box[1]
+      && contained.box[0] + contained.box[2] <= container.box[0] + container.box[2] + 0.01 && contained.box[1] + contained.box[3] <= container.box[1] + container.box[3] + 0.01;
     check("a box inside a box is the layout's box for what it holds",
-      r === null ? "n/a" : r.anims.length === 3 && !!inner && !!outer && within(inner, outer) && outer.box[2] > inner.box[2] + 1,
-      JSON.stringify(r?.anims.map(a => a.box)));
+      result === null ? "n/a" : result.animated.length === 3 && !!inner && !!outer && within(inner, outer) && outer.box[2] > inner.box[2] + 1,
+      JSON.stringify(result?.animated.map(entry => entry.box)));
     check("and what is inside an animated element moves with it",
-      r === null ? "n/a" : r.anims.every(a => a.running > 0 && (a.ink || a.holds)) && r.boxed?.carried && r.boxed?.ink && !!inner,
-      JSON.stringify(r));
+      result === null ? "n/a" : result.animated.every(entry => entry.running > 0 && (entry.ink || entry.holds)) && result.boxed?.carried && result.boxed?.ink && !!inner,
+      JSON.stringify(result));
   }
 
   /* Every settings word the markup uses, on a page's frames or in the marks'
@@ -1376,8 +1448,8 @@ try {
     const sheet = /<style id="vit-style">([\s\S]*?)<\/style>/.exec(html)?.[1] ?? "";
     const table = /const vitMarks = (\{[\s\S]*?\});<\/script>/.exec(html)?.[1] ?? "{}";
     const words = new Set([...html.matchAll(/data-transition="([^"]*)"/g), ...table.matchAll(/"transition": "([^"]*)"/g)]
-      .flatMap(m => m[1].split(" ")).filter(w => w.startsWith("set-")));
-    const missing = [...words].filter(w => !sheet.includes("(" + w + ")") && !sheet.includes("(." + w + ")"));
+      .flatMap(match => match[1].split(" ")).filter(word => word.startsWith("set-")));
+    const missing = [...words].filter(word => !sheet.includes("(" + word + ")") && !sheet.includes("(." + word + ")"));
     check("every settings word in the markup has its rule in the stylesheet", words.size > 0 && missing.length === 0,
       `${words.size} words, missing: ${missing.join(" ")}`);
   }
@@ -1386,29 +1458,29 @@ try {
      moving a marked region out of the page changes that place: each drawing
      has to keep playing with its own options. */
   {
-    const r = await page.evaluate(`
+    const result = await page.evaluate(`
       const all = [...document.querySelectorAll('.vit-deck .vit-slide')];
-      const f = all.findIndex((s, i) => window.vit.title(i) === 'Two played');
-      if (f < 0) return null;
-      await window.__done(() => window.vit.go(f));
+      const frame = all.findIndex((slide, index) => window.vit.title(index) === 'Two played');
+      if (frame < 0) return null;
+      await window.__done(() => window.vit.go(frame));
       await window.__settle(300);
       const out = {};
-      for (const a of document.getAnimations()) {
-        const g = a.effect?.target?.closest?.('[data-typst-label^="tween:"]');
-        if (g) (out[g.getAttribute("data-typst-label")] ??= []).push(a.effect.getTiming().duration);
+      for (const animation of document.getAnimations()) {
+        const group = animation.effect?.target?.closest?.('[data-typst-label^="tween:"]');
+        if (group) (out[group.getAttribute("data-typst-label")] ??= []).push(animation.effect.getTiming().duration);
       }
       return out;`);
     check("each drawing that plays keeps its own options when a region is moved",
-      r === null ? "n/a" : r["tween:slow"]?.length > 0 && r["tween:slow"].every(d => d === 5000)
-        && r["tween:fast"]?.length > 0 && r["tween:fast"].every(d => d === 300),
-      JSON.stringify(r));
+      result === null ? "n/a" : result["tween:slow"]?.length > 0 && result["tween:slow"].every(duration => duration === 5000)
+        && result["tween:fast"]?.length > 0 && result["tween:fast"].every(duration => duration === 300),
+      JSON.stringify(result));
   }
 
   check("the page reported nothing", page.errors.length === 0, page.errors.slice(0, 3).join(" | "));
-} catch (e) {
+} catch (error) {
   /* A check that throws (a transition that never started, a page the deck does
      not have) ends the browser part here; what was found so far still counts. */
-  check("the browser checks ran to the end", false, String(e?.stack ?? e).split("\n").slice(0, 3).join(" | "));
+  check("the browser checks ran to the end", false, String(error?.stack ?? error).split("\n").slice(0, 3).join(" | "));
 } finally {
   page.close();
 }
@@ -1419,84 +1491,185 @@ try {
    way its README says, in the browser and on paper. */
 if (PATHMODE) {
   for (const name of ["waapi.animate inside a tween's states is refused, and says why",
+    "a key given two different transitions stops the compile",
+    "a layer with no named point stops the compile, in the browser", "and on paper",
+    "layers not laid out alike stop the compile, on paper", "and in the browser",
+    "the same settings in another order are the same transition",
+    "stacks nest, and a named point may stand anywhere",
+    "a stack of any size settles on paper in two passes",
+    "and on paper a stack is its drawing, every part where one drawing of all the layers puts it",
     "a frame on its own is not something a deck can write",
     "tween on its own plays and animates in an HTML document",
     "a field tween gives replaces the one set for its scope",
     "tween under a host shows its still on paper"]) check(name, "n/a");
 } else {
-  const dir = mkdtempSync(join(tmpdir(), "vit-docs-"));
-  const lib = join(ROOT, "dist", await VERSION(), "lib.typ");
-  const tw = TWEEN();
-  const compile = (name, src, ...args) => {
-    const f = join(dir, name);
-    writeFileSync(f, src);
-    const out = f.replace(/\.typ$/, args.includes("html") ? ".html" : ".pdf");
-    const run = spawnSync("typst", ["compile", "--root", "/", ...(args.includes("html") ? ["--features", "html"] : []), f, out], { encoding: "utf8" });
-    return { ok: run.status === 0, err: (run.stderr ?? "").split("\n").find(l => l.startsWith("error")) ?? "", out };
+  const scratch = mkdtempSync(join(tmpdir(), "vit-docs-"));
+  const libraryPath = join(ROOT, "dist", await VERSION(), "lib.typ");
+  const tweenVersion = TWEEN();
+  const compile = (name, source, ...targets) => {
+    const sourceFile = join(scratch, name);
+    writeFileSync(sourceFile, source);
+    const out = sourceFile.replace(/\.typ$/, targets.includes("html") ? ".html" : ".pdf");
+    const run = spawnSync("typst", ["compile", "--root", "/", "--features", "html", ...(targets.includes("html") ? [] : ["--format", "pdf"]), sourceFile, out], { encoding: "utf8" });
+    return { ok: run.status === 0, error: (run.stderr ?? "").split("\n").find(line => line.startsWith("error")) ?? "", out };
   };
-  const deck = body => `#import "${lib}": *\n#import "@local/tween:${tw}": tween, waapi\n#show: deck.with(title: "t", width: 640pt, height: 360pt)\n${body}\n`;
+  const deck = body => `#import "${libraryPath}": *\n#import "@local/tween:${tweenVersion}": tween, waapi\n#show: deck.with(title: "t", width: 640pt, height: 360pt)\n${body}\n`;
 
   const inStates = compile("instates.typ", deck(`#slide[#tween(waapi.animate(keyframes: ((opacity: 0), (opacity: 1)))[#box(width: 40pt, height: 30pt)], box(width: 50pt, height: 30pt))]`), "html");
   check("waapi.animate inside a tween's states is refused, and says why",
-    !inStates.ok && /cannot be inside the states of a tween/.test(inStates.err), inStates.err || "compiled");
+    !inStates.ok && /cannot be inside the states of a tween/.test(inStates.error), inStates.error || "compiled");
   const stage = compile("stage.typ", deck(`#stage[x]`), "html");
   /* `_stage` is private by the package's convention only: Typst exports every
      binding, and an underscore says "not yours". The public name is gone. */
   check("a frame on its own is not something a deck can write",
-    !stage.ok && /unknown variable `stage`/.test(stage.err), stage.err || "compiled");
+    !stage.ok && /unknown variable `stage`/.test(stage.error), stage.error || "compiled");
+
+  /* What is wrong with a deck's marks or stacks is found by a query, and is said
+     from a context that holds none of what was read: said from the one that
+     wraps it, the error would empty what it read, pass only every other time,
+     and Typst would write an empty deck with no error at all. */
+  const refusals = [
+    ["a key given two different transitions stops the compile", "html",
+      `#slide[#mark("a", transition: "zoom")[x]]\n#slide[#mark("a", transition: "rise")[x]]`, /two different transitions/],
+    ["a layer with no named point stops the compile, in the browser", "html",
+      `#slide[#layers("s", box(width: 20pt, height: 20pt), box(width: 40pt, height: 20pt))]`, /holds no named point/],
+    ["and on paper", "pdf",
+      `#slide[#layers("s", box(width: 20pt, height: 20pt), box(width: 40pt, height: 20pt))]`, /holds no named point/],
+    /* a hide that drops what it hides lays each copy out as a different
+       drawing, which is not the drawing */
+    ["layers not laid out alike stop the compile, on paper", "pdf",
+      `#slide[#layers("s", hide: part => none, anchor("p", box(width: 20pt, height: 20pt)), box(width: 40pt, height: 20pt))]`, /is laid out as/],
+    ["and in the browser", "html",
+      `#slide[#layers("s", hide: part => none, anchor("p", box(width: 20pt, height: 20pt)), box(width: 40pt, height: 20pt))]`, /is laid out as/],
+  ];
+  for (const [name, target, body, message] of refusals) {
+    const result = compile(name.replace(/\W+/g, "-").slice(0, 40) + ".typ", deck(body), target);
+    check(name, !result.ok && message.test(result.error), result.error || "compiled");
+  }
+  /* The same settings written in another order are the same transition. */
+  const same = compile("same-settings.typ", deck(`#slide[#mark("a", transition: (effect: "zoom", duration: 300, zoom: 2))[x]]\n#slide[#mark("a", transition: (effect: "zoom", zoom: 2, duration: 300))[x]]`), "html");
+  check("the same settings in another order are the same transition", same.ok, same.error);
+  /* Nothing is moved, so nothing forbids a stack inside a layer, or a named
+     point that no layer holds. */
+  const nested = `#slide[#layers("outer", draw: parts => box(parts.join(h(4pt))),
+  anchor("outer-point", layers("inner", draw: parts => box(parts.join(h(2pt))),
+    anchor("inner-point", box(width: 5pt, height: 5pt)), box(width: 6pt, height: 5pt))),
+  box(width: 40pt, height: 20pt))
+#anchor("free", box(width: 10pt, height: 10pt))]`;
+  const nestings = ["html", "pdf"].map(target => compile("nested-" + target + ".typ", deck(nested), target));
+  check("stacks nest, and a named point may stand anywhere", nestings.every(result => result.ok),
+    nestings.map(result => result.error).filter(Boolean).join("; "));
+  /* A stack whose sizes are not round numbers settles on paper in two passes,
+     as any stack does: on paper it reads nothing but its own checks. */
+  const layered = `#slide[#place(top + left, dx: 150.123pt, dy: 80.77pt, layers("pic", draw: parts => box(parts.join(h(3.3pt))),
+  anchor("pin", box(width: 17.13pt, height: 20pt, fill: green)),
+  box(width: 100.37pt, height: 20pt, fill: blue),
+  box(width: 33.37pt, height: 20.5pt, fill: red),
+))]`;
+  const stackFile = join(scratch, "stack.typ"), stackTrace = join(scratch, "stack.json");
+  writeFileSync(stackFile, deck(layered));
+  const stackRun = spawnSync("typst", ["compile", "--root", "/", "--timings", stackTrace, stackFile, join(scratch, "stack.pdf")], { encoding: "utf8" });
+  const stackPasses = stackRun.status === 0 ? traced(stackTrace).passes : null;
+  check("a stack of any size settles on paper in two passes", stackPasses === 2 && !/did not converge/.test(stackRun.stderr ?? ""),
+    `${stackPasses} passes ${(stackRun.stderr ?? "").includes("did not converge") ? "(did not converge)" : ""}`);
+  /* And a stack is its drawing: each layer is the whole drawing with the others
+     hidden, the copies stacked at one origin, so every part is written at the
+     coordinate one drawing of all the layers writes it at, to the last digit.
+     Read from the pages as exported (SVG writes nine decimals of a point) and
+     added up in integers of 10^-9 pt, so that nothing here rounds. */
+  const inkOf = (name, body) => {
+    const source = join(scratch, name + ".typ"), svg = join(scratch, name + ".svg");
+    writeFileSync(source, deck(body));
+    const run = spawnSync("typst", ["compile", "--root", "/", "--format", "svg", source, svg], { encoding: "utf8" });
+    if (run.status !== 0) return { error: (run.stderr ?? "").split("\n")[0] };
+    const nanopoints = text => {
+      const [whole, fraction = ""] = text.replace("-", "").split(".");
+      const value = BigInt(whole) * 1000000000n + BigInt((fraction + "000000000").slice(0, 9));
+      return text.startsWith("-") ? -value : value;
+    };
+    const found = [], origins = [[0n, 0n]];
+    for (const tag of readFileSync(svg, "utf8").matchAll(/<(\/?)g\b([^>]*?)(\/?)>|<path\b[^>]*fill="(#[0-9a-f]+)"[^>]*>/g)) {
+      if (tag[0].startsWith("<path")) {
+        const origin = origins.at(-1);
+        found.push(origin ? `${tag[4]} ${origin[0]} ${origin[1]}` : `${tag[4]} ?`);
+        continue;
+      }
+      if (tag[1]) { origins.pop(); continue; }
+      // translate(x) or translate(x y): the export writes the second only when it is not 0
+      const translate = /transform="translate\(([-\d.]+)(?:[ ,]+([-\d.]+))?\)"/.exec(tag[2]);
+      const origin = origins.at(-1);
+      // a transform this does not add up: say so rather than guess
+      const next = !origin ? null
+        : translate ? [origin[0] + nanopoints(translate[1]), origin[1] + nanopoints(translate[2] ?? "0")]
+        : /transform=/.test(tag[2]) ? null : origin;
+      if (!tag[3]) origins.push(next);
+    }
+    return { ink: found.sort() };
+  };
+  const layeredInk = inkOf("layered", layered);
+  const whole = inkOf("whole", `#slide[#place(top + left, dx: 150.123pt, dy: 80.77pt, box((
+  box(width: 17.13pt, height: 20pt, fill: green),
+  box(width: 100.37pt, height: 20pt, fill: blue),
+  box(width: 33.37pt, height: 20.5pt, fill: red),
+).join(h(3.3pt))))]`);
+  check("and on paper a stack is its drawing, every part where one drawing of all the layers puts it",
+    layeredInk.ink && whole.ink
+      && ["#2ecc40", "#0074d9", "#ff4136"].every(fill => layeredInk.ink.filter(entry => entry.startsWith(fill + " ")).length === 1)
+      && JSON.stringify(layeredInk.ink) === JSON.stringify(whole.ink),
+    layeredInk.error ?? whole.error ?? `stack ${JSON.stringify(layeredInk.ink)}, drawing ${JSON.stringify(whole.ink)}`);
 
   /* tween without vit: the README's setup, a drawing that plays, an element
      that animates, and a drawing inside a frame of the document's own */
-  const solo = `#import "@local/tween:${tw}" as tw
-#import "@preview/elembic:1.1.1" as e
-#html.elem("style", tw.css)
-#html.elem("script", tw.js)
-#show: tw.host
-#let sq(w) = box(width: w, height: 20pt, fill: blue)
-#tw.tween(sq(10pt), sq(30pt), play: (duration: 700))
-#tw.waapi.animate(keyframes: ((opacity: 0), (opacity: 1)), duration: 600)[#html.frame(circle(radius: 8pt))]
-#html.frame(tw.tween(sq(10pt), sq(20pt), sq(30pt), name: "inframe"))
+  const solo = `#import "@local/tween:${tweenVersion}" as tween
+#import "@preview/elembic:1.1.1" as elembic
+#html.elem("style", tween.css)
+#html.elem("script", tween.js)
+#show: tween.host
+#let swatch(width) = box(width: width, height: 20pt, fill: blue)
+#tween.tween(swatch(10pt), swatch(30pt), play: (duration: 700))
+#tween.waapi.animate(keyframes: ((opacity: 0), (opacity: 1)), duration: 600)[#html.frame(circle(radius: 8pt))]
+#html.frame(tween.tween(swatch(10pt), swatch(20pt), swatch(30pt), name: "inframe"))
 #{
-  show: e.set_(tw.tween, play: (duration: 111, iterations: 3))
-  show: e.set_(tw.waapi.animate, keyframes: ((opacity: 0.5),), easing: "linear")
-  tw.tween(sq(10pt), sq(20pt), name: "own", play: (duration: 222))
-  tw.waapi.animate(keyframes: ((opacity: 0), (opacity: 1)), easing: (0.2, 0, 0.8, 1), name: "own")[#html.frame(circle(radius: 4pt))]
+  show: elembic.set_(tween.tween, play: (duration: 111, iterations: 3))
+  show: elembic.set_(tween.waapi.animate, keyframes: ((opacity: 0.5),), easing: "linear")
+  tween.tween(swatch(10pt), swatch(20pt), name: "own", play: (duration: 222))
+  tween.waapi.animate(keyframes: ((opacity: 0), (opacity: 1)), easing: (0.2, 0, 0.8, 1), name: "own")[#html.frame(circle(radius: 4pt))]
 }
 `;
   const web = compile("solo.typ", solo, "html");
   let ran = null;
   if (web.ok) {
-    const p3 = await open({ width: 1000, height: 700, port: 9356 });
+    const soloPage = await open({ width: 1000, height: 700, port: 9356 });
     try {
-      await p3.goto("file://" + web.out, "tween-play");
-      ran = await p3.evaluate(`await new Promise(r => setTimeout(r, 600));
+      await soloPage.goto("file://" + web.out, "tween-play");
+      ran = await soloPage.evaluate(`await new Promise(resolve => setTimeout(resolve, 600));
         return { play: document.querySelector("tween-play").getAnimations({ subtree: true }).length,
-                 anim: document.querySelector("waapi-anim").getAnimations().length, errors: 0 };`);
-      ran.errors = p3.errors.length;
-    } finally { p3.close(); }
+                 animated: document.querySelector("waapi-anim").getAnimations().length, errors: 0 };`);
+      ran.errors = soloPage.errors.length;
+    } finally { soloPage.close(); }
   }
   check("tween on its own plays and animates in an HTML document",
-    web.ok && ran?.play > 0 && ran?.anim > 0 && ran.errors === 0, web.err || JSON.stringify(ran));
+    web.ok && ran?.play > 0 && ran?.animated > 0 && ran.errors === 0, web.error || JSON.stringify(ran));
   /* A dictionary or a list a drawing gives replaces the one set for its scope,
      as a native field would: nothing of the scope's is mixed in. */
   const built = web.ok ? readFileSync(web.out, "utf8") : "";
-  const specs = [...built.matchAll(/<(tween-play|waapi-anim) data-spec="([^"]*)"/g)].map(m => JSON.parse(m[2].replace(/&quot;/g, '"')));
-  const own = specs.filter(x => x.duration === 222 || x.name === "own");
+  const specs = [...built.matchAll(/<(tween-play|waapi-anim) data-spec="([^"]*)"/g)].map(match => JSON.parse(match[2].replace(/&quot;/g, '"')));
+  const own = specs.filter(spec => spec.duration === 222 || spec.name === "own");
   check("a field tween gives replaces the one set for its scope",
-    own.length === 2 && own.some(x => JSON.stringify(x) === '{"duration":222}')
-      && own.some(x => x.name === "own" && x.keyframes.length === 2 && x.easing.length === 4),
+    own.length === 2 && own.some(spec => JSON.stringify(spec) === '{"duration":222}')
+      && own.some(spec => spec.name === "own" && spec.keyframes.length === 2 && spec.easing.length === 4),
     JSON.stringify(own));
   /* On paper the host says nothing: a drawing shows its still, not its states
      stacked. The stacked states are the labelled boxes; the still is not. A
      document of drawings only, so that what is counted is the drawings. */
-  const f = join(dir, "paper.typ");
-  writeFileSync(f, `#import "@local/tween:${tw}" as tw
-#show: tw.host
-#let sq(w) = box(width: w, height: 20pt, fill: blue)
-#tw.tween(sq(10pt), sq(30pt))
-#tw.tween(sq(10pt), sq(20pt), sq(30pt), play: (duration: 500))
+  const paperFile = join(scratch, "paper.typ");
+  writeFileSync(paperFile, `#import "@local/tween:${tweenVersion}" as tween
+#show: tween.host
+#let swatch(width) = box(width: width, height: 20pt, fill: blue)
+#tween.tween(swatch(10pt), swatch(30pt))
+#tween.tween(swatch(10pt), swatch(20pt), swatch(30pt), play: (duration: 500))
 `);
-  const stacked = spawnSync("typst", ["eval", "--root", "/", "--features", "html", "--in", f, "--target", "paged",
+  const stacked = spawnSync("typst", ["eval", "--root", "/", "--features", "html", "--in", paperFile, "--target", "paged",
     'query(label("tween@1")).len()'], { encoding: "utf8" });
   check("tween under a host shows its still on paper",
     stacked.status === 0 && stacked.stdout.trim() === "0", stacked.stdout.trim() || (stacked.stderr ?? "").split("\n")[0]);
@@ -1509,28 +1682,28 @@ if (PATHMODE) {
   const cut = bare.length < html.length;
   const out = join(mkdtempSync(join(tmpdir(), "vit-bare-")), "bare.html");
   writeFileSync(out, bare);
-  const p2 = await open({ width: 1280, height: 800, port: 9352 });
+  const barePage = await open({ width: 1280, height: 800, port: 9352 });
   let walked = null;
   try {
-    await p2.goto("file://" + out, ".vit-deck[data-ready]");
-    walked = await p2.evaluate(`
-      await new Promise(r => setTimeout(r, 400));
+    await barePage.goto("file://" + out, ".vit-deck[data-ready]");
+    walked = await barePage.evaluate(`
+      await new Promise(resolve => setTimeout(resolve, 400));
       const deck = document.querySelector('.vit-deck');
-      const move = fn => new Promise(r => { let done = false;
-        const ok = () => { if (done) return; done = true; deck.removeEventListener('vit:move-here', ok); r(); };
-        deck.addEventListener('vit:move-here', ok); fn(); setTimeout(ok, 1500); });
+      const move = action => new Promise(resolve => { let done = false;
+        const finish = () => { if (done) return; done = true; deck.removeEventListener('vit:move-here', finish); resolve(); };
+        deck.addEventListener('vit:move-here', finish); action(); setTimeout(finish, 1500); });
       const from = location.hash;
       await move(window.vit.next);
       await move(window.vit.next);
-      window.vit.mode = 'overview'; await new Promise(r => setTimeout(r, 500));
+      window.vit.mode = 'overview'; await new Promise(resolve => setTimeout(resolve, 500));
       const over = document.documentElement.dataset.mode;
-      window.vit.mode = 'present'; await new Promise(r => setTimeout(r, 500));
+      window.vit.mode = 'present'; await new Promise(resolve => setTimeout(resolve, 500));
       const bar = document.querySelector('.vit-bar');
       return { from, to: location.hash, over, bar: +getComputedStyle(bar).opacity === 1 };`);
-  } finally { p2.close(); }
+  } finally { barePage.close(); }
   check("a deck without the chrome still walks and still zooms",
-    cut && walked?.to === "#" + labels[2] && walked.over === "overview" && !walked.bar && p2.errors.length === 0,
-    JSON.stringify({ cut, ...walked, errors: p2.errors.slice(0, 2) }));
+    cut && walked?.to === "#" + labels[2] && walked.over === "overview" && !walked.bar && barePage.errors.length === 0,
+    JSON.stringify({ cut, ...walked, errors: barePage.errors.slice(0, 2) }));
 }
 
 /* ── nothing grows with the page count ──────────────────────────────
@@ -1541,37 +1714,51 @@ if (PATHMODE) {
    the compiler's own trace, and every region the Typst side wrote an element
    for has to be moved into it. */
 {
-  const dir = mkdtempSync(join(tmpdir(), "vit-scale-"));
-  const out = join(dir, "scale.html"), trace = join(dir, "trace.json");
+  const scratch = mkdtempSync(join(tmpdir(), "vit-scale-"));
+  const out = join(scratch, "scale.html"), trace = join(scratch, "trace.json");
   const run = spawnSync("typst", ["compile", "--root", ROOT, "--features", "html", "--timings", trace,
     join(ROOT, "tests/scale.typ"), out], { encoding: "utf8" });
-  check("a two-hundred-page deck compiles", run.status === 0, (run.stderr ?? "").split("\n").find(l => l.startsWith("error")) ?? "");
+  check("a two-hundred-page deck compiles", run.status === 0, (run.stderr ?? "").split("\n").find(line => line.startsWith("error")) ?? "");
   if (run.status === 0) {
-    const events = JSON.parse(readFileSync(trace, "utf8"));
-    const passes = (events.traceEvents ?? events).filter(e => e.name === "html document" && (e.ph === "X" || e.ph === "B")).length;
-    check("a two-hundred-page deck settles in two layout passes", passes === 2, `${passes} passes`);
+    const atTwoHundred = traced(trace);
+    check("a two-hundred-page deck settles in two layout passes", atTwoHundred.passes === 2, `${atTwoHundred.passes} passes`);
+    /* The work grows with the page count and not with its square: the same
+       deck at half the length does about half the function calls. Each frame
+       used to walk every record from the start of the document. */
+    const half = join(scratch, "half.typ"), halfTrace = join(scratch, "half.json");
+    writeFileSync(half, readFileSync(join(ROOT, "tests/scale.typ"), "utf8")
+      .replace("range(200)", "range(100)").replace("../dist/", join(ROOT, "dist") + "/"));
+    const halfRun = spawnSync("typst", ["compile", "--root", "/", "--features", "html", "--timings", halfTrace, half, join(scratch, "half.html")], { encoding: "utf8" });
+    const atOneHundred = halfRun.status === 0 ? traced(halfTrace) : null;
+    const ratio = atOneHundred ? atTwoHundred.calls / atOneHundred.calls : NaN;
+    check("twice the pages is twice the work, not four times", ratio < 2.4,
+      `${atOneHundred?.calls} calls at 100 pages, ${atTwoHundred.calls} at 200: ×${ratio.toFixed(2)}`);
+    const paperTrace = join(scratch, "paper.json");
+    const paperRun = spawnSync("typst", ["compile", "--root", ROOT, "--timings", paperTrace, join(ROOT, "tests/scale.typ"), join(scratch, "scale.pdf")], { encoding: "utf8" });
+    const pdf = paperRun.status === 0 ? traced(paperTrace).passes : null;
+    check("and on paper it settles in at most two", pdf !== null && pdf <= 2, `${pdf} passes`);
     const big = readFileSync(out, "utf8");
     const shells = (big.match(/class="vit-mark"/g) ?? []).length;
     check("a two-hundred-page deck has an element per region", shells === 1000, `${shells} regions`);
-    const p = await open({ width: 1280, height: 720, port: 9355 });
-    await p.goto("file://" + out, ".vit-deck[data-ready]");
-    const moved = await p.evaluate(`return {
+    const scalePage = await open({ width: 1280, height: 720, port: 9355 });
+    await scalePage.goto("file://" + out, ".vit-deck[data-ready]");
+    const moved = await scalePage.evaluate(`return {
       filled: document.querySelectorAll('.vit-mark > svg').length,
       left: document.querySelectorAll('.vit-page > svg [data-typst-label^="vit:"]').length,
     };`);
     check("every region of a two-hundred-page deck is moved into its element",
       moved.filled === shells && moved.left === 0, `${moved.filled} of ${shells} filled, ${moved.left} left in the page`);
-    check("a two-hundred-page deck logs no error", p.errors.length === 0, p.errors.slice(0, 3).join(" | "));
-    p.close();
+    check("a two-hundred-page deck logs no error", scalePage.errors.length === 0, scalePage.errors.slice(0, 3).join(" | "));
+    scalePage.close();
   }
 }
 
 /* ── the verdict ────────────────────────────────────────────────────── */
-const failed = results.filter(r => r.ok !== true && r.ok !== "n/a");
-const skipped = results.filter(r => r.ok === "n/a");
-for (const r of results) {
-  const tag = r.ok === "n/a" ? "n/a " : r.ok ? "ok  " : "FAIL";
-  console.log(`${tag}  ${r.name}${r.ok === true ? "" : `\n        ${r.detail}`}`);
+const failed = results.filter(result => result.ok !== true && result.ok !== "n/a");
+const skipped = results.filter(result => result.ok === "n/a");
+for (const result of results) {
+  const tag = result.ok === "n/a" ? "n/a " : result.ok ? "ok  " : "FAIL";
+  console.log(`${tag}  ${result.name}${result.ok === true ? "" : `\n        ${result.detail}`}`);
 }
 console.log(`\n${results.length - failed.length - skipped.length}/${results.length - skipped.length} invariants hold`
   + (skipped.length ? `, ${skipped.length} had nothing to test` : "") + (failed.length ? "" : " · " + file));

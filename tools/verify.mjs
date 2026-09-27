@@ -16,59 +16,59 @@ rmSync(SHOT, { recursive: true, force: true });
 mkdirSync(SHOT, { recursive: true });
 
 const url = 'file://' + join(OUT, 'tutorial.html');
-const p = await open({ width: 1280, height: 720, port: 9411 });
+const page = await open({ width: 1280, height: 720, port: 9411 });
 /* --window-size is the window; the PDF is rasterised to the viewport, so say
    what the viewport is and let the window be whatever it likes. */
-await p.send('Emulation.setDeviceMetricsOverride',
+await page.send('Emulation.setDeviceMetricsOverride',
   { width: 1280, height: 720, deviceScaleFactor: 1, mobile: false });
-const wait = ms => p.evaluate(`await new Promise(r => setTimeout(r, ${ms})); return 1;`);
+const wait = milliseconds => page.evaluate(`await new Promise(resolve => setTimeout(resolve, ${milliseconds})); return 1;`);
 const shot = async (name, clip) => {
-  const { data } = await p.send('Page.captureScreenshot', clip ? { format: 'png', clip } : { format: 'png' });
+  const { data } = await page.send('Page.captureScreenshot', clip ? { format: 'png', clip } : { format: 'png' });
   writeFileSync(join(SHOT, name), Buffer.from(data, 'base64'));
 };
 /* the deck opens on the desk; everything here is about the page being presented.
    The toolbar goes: it is chrome, and the PDF has none. */
 const present = async () => {
-  await p.goto(url, '.vit-deck[data-ready]');
+  await page.goto(url, '.vit-deck[data-ready]');
   await wait(500);
   /* the mode change is a view transition of its own (the desk zooms into the
      page); a shot taken before it is over is the desk, half-zoomed. Wait for
      the last pseudo-element animation to be gone rather than for a number. */
-  await p.evaluate(`window.vit.mode = 'present';
-    const t0 = performance.now();
-    while (performance.now() - t0 < 4000 && (window.vit.moving || document.getAnimations().some(a => a.effect && a.effect.pseudoElement))) {
-      await new Promise(r => setTimeout(r, 50));
+  await page.evaluate(`window.vit.mode = 'present';
+    const start = performance.now();
+    while (performance.now() - start < 4000 && (window.vit.moving || document.getAnimations().some(animation => animation.effect && animation.effect.pseudoElement))) {
+      await new Promise(resolve => setTimeout(resolve, 50));
     }
-    await new Promise(r => setTimeout(r, 100)); return 1;`);
-  await p.evaluate("document.querySelector('.vit-bar')?.remove(); return 1;");
+    await new Promise(resolve => setTimeout(resolve, 100)); return 1;`);
+  await page.evaluate("document.querySelector('.vit-bar')?.remove(); return 1;");
 };
 /* move and wait for it to be over: vit:move-done pairs one for one with
    vit:move-here, so the listener goes on before the move and nothing is
    guessed */
-const move = (what, arg) => p.evaluate(`
-  const what = ${JSON.stringify(what)}, arg = ${JSON.stringify(arg)};
-  await new Promise(res => {
+const move = (what, argument) => page.evaluate(`
+  const what = ${JSON.stringify(what)}, argument = ${JSON.stringify(argument)};
+  await new Promise(resolve => {
     const deck = document.querySelector('.vit-deck');
-    const go = what === 'go' ? () => window.vit.go(arg) : () => { window.vit.step = arg === 'end' ? window.vit.steps : arg; };
-    if ((what === 'go' && window.vit.index === arg) || (what === 'step' && window.vit.steps === 0)) return res();
-    deck.addEventListener('vit:move-done', () => res(), { once: true });
+    const go = what === 'go' ? () => window.vit.go(argument) : () => { window.vit.step = argument === 'end' ? window.vit.steps : argument; };
+    if ((what === 'go' && window.vit.index === argument) || (what === 'step' && window.vit.steps === 0)) return resolve();
+    deck.addEventListener('vit:move-done', () => resolve(), { once: true });
     go();
   });
   return 1;`);
 
 /* ── 1. frames at rest, compared with the PDF ─────────────────────────── */
-const n = await (async () => {
+const total = await (async () => {
   await present();
-  const n = await p.evaluate('return window.vit.total;');
-  for (let i = 0; i < n; i++) {
-    await move('go', i);
+  const total = await page.evaluate('return window.vit.total;');
+  for (let frame = 0; frame < total; frame++) {
+    await move('go', frame);
     /* the PDF is the page at rest: step element animations to the end (the PDF shows the last state), cancel continuous ones (the PDF shows the rest state) */
     await move('step', 'end');
-    await p.evaluate("document.querySelector('.vit-slide.is-active').getAnimations({ subtree: true }).forEach(a => a.cancel()); return 1;");
+    await page.evaluate("document.querySelector('.vit-slide.is-active').getAnimations({ subtree: true }).forEach(animation => animation.cancel()); return 1;");
     await wait(100);
-    await shot(`html-${i + 1}.png`);
+    await shot(`html-${frame + 1}.png`);
   }
-  return n;
+  return total;
 })();
 
 execFileSync('pdftoppm', ['-png', '-r', '96', '-scale-to-x', '1280', '-scale-to-y', '720',
@@ -89,22 +89,22 @@ execFileSync('pdftoppm', ['-png', '-r', '96', '-scale-to-x', '1280', '-scale-to-
 const LIMIT = 2;
 console.log(`PDF vs HTML (mean after a 1px blur, out of 255; limit ${LIMIT})`);
 let worst = 0;
-for (let i = 1; i <= n; i++) {
-  const pad = String(i).padStart(String(n).length, '0');
-  const pdf = join(SHOT, `pdf-${pad}.png`), html = join(SHOT, `html-${i}.png`);
-  const soft = f => { const o = f.replace(/\.png$/, '.soft.png'); execFileSync('convert', [f, '-blur', '0x1', o]); return o; };
-  const a = soft(pdf), h = soft(html);
+for (let frame = 1; frame <= total; frame++) {
+  const pad = String(frame).padStart(String(total).length, '0');
+  const pdf = join(SHOT, `pdf-${pad}.png`), html = join(SHOT, `html-${frame}.png`);
+  const soft = file => { const blurred = file.replace(/\.png$/, '.soft.png'); execFileSync('convert', [file, '-blur', '0x1', blurred]); return blurred; };
+  const softPdf = soft(pdf), softHtml = soft(html);
   let out;
   try {
-    execFileSync('compare', ['-metric', 'MAE', a, h, 'null:'], { stdio: ['ignore', 'ignore', 'pipe'] });
+    execFileSync('compare', ['-metric', 'MAE', softPdf, softHtml, 'null:'], { stdio: ['ignore', 'ignore', 'pipe'] });
     out = '0';
-  } catch (e) { out = e.stderr.toString(); }
-  rmSync(a); rmSync(h);
+  } catch (error) { out = error.stderr.toString(); }
+  rmSync(softPdf); rmSync(softHtml);
   execFileSync('convert', [pdf, html, '-compose', 'difference', '-composite',
-    '-auto-level', join(SHOT, `diff-${i}.png`)]);
+    '-auto-level', join(SHOT, `diff-${frame}.png`)]);
   const mean = (parseFloat(out) / 65535) * 255;
   worst = Math.max(worst, mean);
-  console.log(`  page ${i}  ${mean.toFixed(3)}`);
+  console.log(`  page ${frame}  ${mean.toFixed(3)}`);
 }
 console.log(`  worst   ${worst.toFixed(3)}  ${worst < LIMIT ? '✓' : '✗'}   diff-N.png should show hollow outlines only`);
 
@@ -113,14 +113,14 @@ console.log(`  worst   ${worst.toFixed(3)}  ${worst < LIMIT ? '✓' : '✗'}   d
   await present();
   await move('go', 5);                          // the page where the A/B boxes overlap
   await shot('v-full.png');
-  await p.evaluate("document.querySelectorAll('.vit-mark').forEach(m => m.style.visibility = 'hidden'); return 1;");
+  await page.evaluate("document.querySelectorAll('.vit-mark').forEach(mark => mark.style.visibility = 'hidden'); return 1;");
   await shot('v-base.png');
-  await p.evaluate(`document.querySelectorAll('.vit-mark').forEach(m => m.style.visibility = '');
-    document.querySelectorAll('.vit-page > svg:not(.vit-mark)').forEach(s => s.style.visibility = 'hidden');
+  await page.evaluate(`document.querySelectorAll('.vit-mark').forEach(mark => mark.style.visibility = '');
+    document.querySelectorAll('.vit-page > svg:not(.vit-mark)').forEach(svg => svg.style.visibility = 'hidden');
     return 1;`);
   await shot('v-regions.png');
-  await p.evaluate(`document.querySelectorAll('.vit-mark').forEach(m => {
-      if (m.style.viewTransitionName !== 'm-A') m.style.visibility = 'hidden';
+  await page.evaluate(`document.querySelectorAll('.vit-mark').forEach(mark => {
+      if (mark.style.viewTransitionName !== 'm-A') mark.style.visibility = 'hidden';
     }); return 1;`);
   await shot('v-onlyA.png');
 }
@@ -128,16 +128,16 @@ console.log(`  worst   ${worst.toFixed(3)}  ${worst < LIMIT ? '✓' : '✗'}   d
 /* ── 3. frozen mid-transition frames ──────────────────────────────────
    Never waitForTimeout + screenshot: a screenshot lags by hundreds of ms and
    the animation looks like a jump.                                        */
-for (const [tag, t] of [['morph', 0], ['morph', 130], ['morph', 260], ['morph', 700]]) {
+for (const [tag, time] of [['morph', 0], ['morph', 130], ['morph', 260], ['morph', 700]]) {
   await present();                              // a fresh load: the override below is per document
-  await p.evaluate(`
-    const orig = document.startViewTransition.bind(document); let vit;
-    document.startViewTransition = a => (vit = orig(a));
-    window.vit.go(1); await vit.ready;
-    document.getAnimations().forEach(a => { a.pause(); a.currentTime = ${t}; });
-    await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
+  await page.evaluate(`
+    const original = document.startViewTransition.bind(document); let transition;
+    document.startViewTransition = options => (transition = original(options));
+    window.vit.go(1); await transition.ready;
+    document.getAnimations().forEach(animation => { animation.pause(); animation.currentTime = ${time}; });
+    await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
     return 1;`);
-  await shot(`${tag}-${t}.png`);
+  await shot(`${tag}-${time}.png`);
 }
-p.close();
+page.close();
 console.log('screenshots: tools/shots/');

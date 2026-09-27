@@ -6,10 +6,10 @@
 /// to the audience both are "one more press", so both are one dot. The dots are
 /// read by position, in order, and carry no indices.
 
-/// `no` is the page number, `title` its caption. The browser flattens the title
-/// to text, and the runtime reads it back as the page's.
-#let cap(no, title) = html.div(class: "vit-cap", {
-  html.b(str(no))
+/// `number` is the page number, `title` its caption. The browser flattens the
+/// title to text, and the runtime reads it back as the page's.
+#let caption(number, title) = html.div(class: "vit-cap", {
+  html.b(str(number))
   html.span(if title == none { "" } else { title })
 })
 
@@ -17,9 +17,9 @@
 /// flattened, a frame's own steps included. A page with a single position has
 /// nothing to indicate.
 #let dots(steps) = {
-  let n = steps.map(s => s + 1).sum(default: 0)
-  if n < 2 { return }
-  html.div(class: "vit-dots", range(n).map(d => html.i(title: "Step " + str(d + 1), "")).join())
+  let positions = steps.map(count => count + 1).sum(default: 0)
+  if positions < 2 { return }
+  html.div(class: "vit-dots", range(positions).map(position => html.i(title: "Step " + str(position + 1), "")).join())
 }
 
 /// One thumbnail per page, in order: `pages` is `(title:, steps:)` each, as the
@@ -30,10 +30,10 @@
   class: "vit-rail",
   pages
     .enumerate()
-    .map(((i, p)) => html.div(class: "vit-thumb", {
-      cap(i + 1, p.title)
+    .map(((index, entry)) => html.div(class: "vit-thumb", {
+      caption(index + 1, entry.title)
       html.elem("svg", attrs: (class: "vit-stand", "aria-hidden": "true"), "")
-      dots(p.steps)
+      dots(entry.steps)
     }))
     .join(),
 )

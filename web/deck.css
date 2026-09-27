@@ -9,31 +9,31 @@
    window copies the same tokens. */
 html {
   color-scheme: dark;
-  --vit-bg: #08090c;
+  --vit-background: #08090c;
   --vit-panel: #111318;
   --vit-glass: rgba(24, 27, 35, 0.82);
   --vit-line: #2b313d;
-  --vit-fg: #eef1f7;
-  --vit-fg2: #aab3c5;
+  --vit-foreground: #eef1f7;
+  --vit-foreground-secondary: #aab3c5;
   --vit-muted: #8992a5;
   --vit-accent: #7aa2ff;
   --vit-on-accent: #0d1017;
 }
 html[data-theme="light"] {
   color-scheme: light;
-  --vit-bg: #eef0f4;
+  --vit-background: #eef0f4;
   --vit-panel: #ffffff;
   --vit-glass: rgba(255, 255, 255, 0.85);
   --vit-line: #d3d8e1;
-  --vit-fg: #14171e;
-  --vit-fg2: #3f4756;
+  --vit-foreground: #14171e;
+  --vit-foreground-secondary: #3f4756;
   --vit-muted: #6b7384;
   --vit-accent: #2f62d8;
   --vit-on-accent: #ffffff;
 }
 /* The layout's constants come first in this stylesheet, written by the Typst
    side as a :root block from deck(): --vit-page, its background (content, not
-   chrome, so it does not follow the theme), --vit-w and --vit-h, its size in pt,
+   chrome, so it does not follow the theme), --vit-width and --vit-height, its size in pt,
    --vit-duration and --vit-easing, its pace. A transition can set its own
    duration, easing and effect knobs; the runtime writes only --vit-speed, the
    presenter's multiplier, which every duration here is divided by, so a
@@ -42,8 +42,8 @@ html[data-theme="light"] {
    allows, whichever binds. */
 html {
   --vit-speed: 1;
-  --vit-stage: min(100vw, calc(100svh * var(--vit-w) / var(--vit-h)));
-  background: var(--vit-bg);
+  --vit-stage: min(100vw, calc(100svh * var(--vit-width) / var(--vit-height)));
+  background: var(--vit-background);
 }
 /* The window, before the runtime has said which mode we are in and in the one
    it opens to. `place-items` is not idle here even where the layout is a block:
@@ -62,7 +62,7 @@ body {
 }
 .vit-deck {
   position: relative;
-  aspect-ratio: var(--vit-w) / var(--vit-h);
+  aspect-ratio: var(--vit-width) / var(--vit-height);
   width: var(--vit-stage);
   margin: auto;
   background: var(--vit-page);
@@ -206,7 +206,7 @@ html {
   min-height: 0;
   /* the page's box, in the cell's own units: the deck takes it, and so does
      the ground underneath */
-  --vit-fit: min(100cqw, calc(100cqh * var(--vit-w) / var(--vit-h)));
+  --vit-fit: min(100cqw, calc(100cqh * var(--vit-width) / var(--vit-height)));
 }
 /* The page's ground: the page again, at the deck's own size, under it. A
    captured element is out of the live rendering for the frame between the two
@@ -228,7 +228,7 @@ html {
   right: 0;
   margin-inline: auto;
   width: var(--vit-fit);
-  aspect-ratio: var(--vit-w) / var(--vit-h);
+  aspect-ratio: var(--vit-width) / var(--vit-height);
   background: var(--vit-page);
   border-radius: 0.5rem;
   overflow: hidden;
@@ -261,7 +261,7 @@ html {
 }
 .vit-grip:hover,
 .vit-grip.is-held {
-  color: var(--vit-fg);
+  color: var(--vit-foreground);
 }
 .vit-grip[data-grip="rail"] {
   grid-area: 1 / 2 / -1 / 3;
@@ -330,7 +330,7 @@ html {
 .vit-stand {
   display: block;
   width: 100%;
-  aspect-ratio: var(--vit-w) / var(--vit-h);
+  aspect-ratio: var(--vit-width) / var(--vit-height);
   content-visibility: auto;
   border: 1px solid var(--vit-line);
   border-radius: 0.5rem;
@@ -364,7 +364,7 @@ html {
   color: var(--vit-accent);
 }
 .vit-cap span {
-  color: var(--vit-fg2);
+  color: var(--vit-foreground-secondary);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -403,10 +403,10 @@ html {
 /* pointing at one says so whatever state it is in, so this comes last */
 .vit-dots i:hover,
 .vit-dots i.is-peek {
-  border-color: var(--vit-fg);
+  border-color: var(--vit-foreground);
 }
 .vit-dots i.is-peek {
-  box-shadow: 0 0 0 2px color-mix(in srgb, var(--vit-fg) 35%, transparent);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--vit-foreground) 35%, transparent);
 }
 
 /* narrow: the rail keeps the numbers only, and the deck takes the width it is
@@ -437,7 +437,7 @@ html {
   box-sizing: border-box;
   border: 1px solid var(--vit-line);
   width: 100%;
-  aspect-ratio: var(--vit-w) / var(--vit-h);
+  aspect-ratio: var(--vit-width) / var(--vit-height);
   border-radius: 6px;
   background: var(--vit-page);
   pointer-events: none;
@@ -448,7 +448,7 @@ html {
   border-radius: 6px;
   background: var(--vit-panel);
   border: 1px solid var(--vit-line);
-  color: var(--vit-fg);
+  color: var(--vit-foreground);
   font:
     16px/1.6 ui-sans-serif,
     system-ui,
@@ -570,7 +570,7 @@ html {
   width: 32px;
   height: 32px;
   border-radius: 7px;
-  color: var(--vit-fg2);
+  color: var(--vit-foreground-secondary);
   cursor: pointer;
   transition:
     background 0.12s,
@@ -579,7 +579,7 @@ html {
 .vit-bar button:hover,
 .vit-bar a:hover {
   background: var(--vit-line);
-  color: var(--vit-fg);
+  color: var(--vit-foreground);
 }
 .vit-bar button[aria-pressed="true"] {
   background: var(--vit-accent);
@@ -740,7 +740,7 @@ body.vit-black > * {
     14px/1.5 ui-sans-serif,
     system-ui,
     sans-serif;
-  color: var(--vit-fg2);
+  color: var(--vit-foreground-secondary);
   cursor: pointer;
 }
 /* showModal focuses the dialog itself when it holds nothing focusable, and a
@@ -774,7 +774,7 @@ body.vit-black > * {
 }
 .vit-help kbd {
   font: inherit;
-  color: var(--vit-fg);
+  color: var(--vit-foreground);
   background: var(--vit-line);
   border-radius: 4px;
   padding: 1px 7px;
@@ -794,7 +794,7 @@ body.vit-black > * {
     14px/1.5 ui-sans-serif,
     system-ui,
     sans-serif;
-  color: var(--vit-fg2);
+  color: var(--vit-foreground-secondary);
 }
 .vit-settings::backdrop {
   background: rgba(0, 0, 0, 0.5);
@@ -825,7 +825,7 @@ body.vit-black > * {
 .vit-settings output {
   font-variant-numeric: tabular-nums;
   text-align: right;
-  color: var(--vit-fg);
+  color: var(--vit-foreground);
 }
 .vit-settings input[type="range"] {
   width: 100%;
@@ -858,7 +858,7 @@ body.vit-black > * {
 }
 .vit-seg button[aria-pressed="true"] {
   border-color: var(--vit-accent);
-  color: var(--vit-fg);
+  color: var(--vit-foreground);
 }
 .vit-reset {
   justify-self: start;
@@ -871,7 +871,7 @@ body.vit-black > * {
    into it and puts .vit-speaker on its <html>, so the tokens, the toolbar and
    these rules come from one file, the layout's constants with them. */
 .vit-speaker {
-  color: var(--vit-fg2);
+  color: var(--vit-foreground-secondary);
   font:
     15px/1.55 ui-sans-serif,
     system-ui,
@@ -909,7 +909,7 @@ body.vit-black > * {
   color: var(--vit-muted);
 }
 .vit-speaker header b {
-  color: var(--vit-fg);
+  color: var(--vit-foreground);
   font-variant-numeric: tabular-nums;
 }
 .vit-speaker header span {
@@ -924,7 +924,7 @@ body.vit-black > * {
     SFMono-Regular,
     Menlo,
     monospace;
-  color: var(--vit-fg);
+  color: var(--vit-foreground);
   cursor: pointer;
   font-variant-numeric: tabular-nums;
 }

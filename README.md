@@ -23,11 +23,11 @@ navigates, tidies the DOM once at load, and hands the browser two states.
   than producing a deck stacked in the top left corner.
 - [`elembic`](https://typst.app/universe/package/elembic/): `mark`, `slide`,
   `anchor`, `tween`, `waapi.animate` and `waapi.track` are elembic elements, with
-  fields a document sets for a run (`#show: e.set_(mark, transition: "rise")`)
-  and reads back (`e.fields(it)`), and what a host tells the content under it
+  fields a document sets for a run (`#show: elembic.set_(mark, transition: "rise")`)
+  and reads back (`elembic.fields(it)`), and what a host tells the content under it
   travels the same way. Elembic is the prototype of Typst's own custom elements;
-  when those land the mapping is one to one (`e.set_` → `set`, `e.show_` →
-  `show`, `e.query` → `query`, `e.fields(it)` → `it.field`) and nothing else
+  when those land the mapping is one to one (`elembic.set_` → `set`, `elembic.show_` →
+  `show`, `elembic.query` → `query`, `elembic.fields(it)` → `it.field`) and nothing else
   changes: what is not an element — where a region is, and its label in the
   SVG — is what custom elements would not carry either. See **The introspection
   budget** in [docs/internals.md](docs/internals.md) for why none of it is a
@@ -136,7 +136,7 @@ or one object is moving**:
   `slide(..frames)`, `deck(transition:)`, `mark(key)[…]`.
 - **Element animation**: one drawing varies with a parameter while the layout
   stays the same. Runs on Web Animations on the SVG nodes, stepped with the
-  keys. `tween(s0, s1, …)`, which comes from [`tween`](packages/tween), not the
+  keys. `tween(state-1, state-2, …)`, which comes from [`tween`](packages/tween), not the
   deck: the drawing does not have to be a `mark`, and the same call works in a
   blog post.
 - **Continuous animation**: something moving on its own, without keys, for as
@@ -163,30 +163,30 @@ or one object is moving**:
 | `slide(note:)` | Speaker notes. HTML only; read by the speaker view (`s`). May be content. |
 | `slide(..frames)` | Several bodies = **frames of the same page**. Navigation walks them one by one; the overview merges them into one thumbnail. An element (elembic), like `mark`: `title`, `note`, `transition` and `turn` are its fields. |
 | `slide(transition:)` | Overrides `deck(transition:)` for this page: a name or an `(enter:, leave:)` pair, for how this page comes in and how the page before it goes out. Going back, the page being left decides, so it always replays in reverse. `none` uses the deck's. |
-| `mark(key)[…]` | Names a piece of content. The same key on two adjacent pages pairs them. An element (elembic): `#show: e.set_(mark, transition: "rise")` sets a field for every mark under it, `e.fields(it)` reads them back. |
+| `mark(key)[…]` | Names a piece of content. The same key on two adjacent pages pairs them. An element (elembic): `#show: elembic.set_(mark, transition: "rise")` sets a field for every mark under it, `elembic.fields(it)` reads them back. |
 | `mark(block:)` | What holds the identity: a box by default, which lets a mark sit inside a sentence, or an unbreakable block with `block: true`. A box is only as tall as its glyphs while a line is as tall as the line, so content that is a block in its own right (a title in a header band, a figure, a column) measures differently in a box, and anything that fits or centres it by measuring it moves. `block: true` measures exactly as the unmarked content did. |
 | `mark(transition:)` | This object's **own** enter/leave effect (same names as above, a string or an `(enter:, leave:)` pair). Applies only when the mark is one-sided in a transition; a paired mark morphs regardless. Unset, the mark folds into the page. An object has one effect: given on any occurrence of the key, it applies to all of them, and two occurrences may not disagree. Keys are letters, digits, `_` and `-`. |
-| `tween(s0, s1, …)` | **Element animation**: N states of one drawing, stepped with `→` / `←`. Comes from `tween` and is re-exported so a deck needs one import. An element (elembic): `still` and `play` are fields, `#show: e.set_(tween, still: 0)` sets them for a run of drawings. |
-| `reveal(n, (step, at) => …)` | Frames from **one** description: the body is rendered once per frame and each part says when it arrives, e.g. `at(2, thing)`. Before its frame, content keeps its space (so nothing is laid out again and nothing jumps) and anything else is `none`, which switches a stroke or a fill off. |
-| `layers(key, a, b, …)` | Layers of one picture, each its own mark (`key-1`, `key-2`, …). The last one sizes the stack; a `none` layer is left out, which is how a layer arrives. When it does, the layers already there glide as whole pictures instead of being redrawn. The layers are hung on the point they share, which is any `mark` or `anchor` named in both; it may be anywhere in the picture. |
-| `anchor(key, body)` | A named point for `layers` to hang a stack on. The body keeps its place in the layout and leaves no ink, so the later layer can redraw the earlier one's parts hidden and name one of them. |
+| `tween(state-1, state-2, …)` | **Element animation**: N states of one drawing, stepped with `→` / `←`. Comes from `tween` and is re-exported so a deck needs one import. An element (elembic): `still` and `play` are fields, `#show: elembic.set_(tween, still: 0)` sets them for a run of drawings. |
+| `reveal(count, (step, at) => …)` | Frames from **one** description: the body is rendered once per frame and each part says when it arrives, e.g. `at(2, thing)`. Before its frame, content keeps its space (so nothing is laid out again and nothing jumps) and anything else is `none`, which switches a stroke or a fill off. |
+| `layers(key, first, second, …, draw:, hide:)` | Layers of one drawing: each layer is a part of it, `none` until it arrives, and `draw` makes the drawing out of all of them (`draw: parts => diagram(parts.join())`). The page shows the drawing as a whole, laid out as a whole, on paper and in the browser alike. Each layer is its own mark (`key-1`, `key-2`, …): when one arrives, the ones already there glide as whole pictures, held at a named point each has on both frames (a `mark` or an `anchor` in it), and the new one comes in as a picture of its own. `hide` hides a layer in the others' copies and must keep the layout: `veil` by default, `fletcher.hide` for a fletcher diagram. `draw` only arranges: what it draws itself is in every layer. |
+| `anchor(key, body)` | A named point: the corner `body` starts at. The body is drawn as it is. `layers` holds a layer that glides at such a point; it may be anywhere in the picture. |
 | `turning(transition)[…]` | How the pages under it turn, for a run of them rather than the whole deck: `#turning("slide")[ …slides… ]`, or `#show: turning("slide")` for the rest of a scope. Takes what `deck(transition:)` takes; a page's own `transition:` still wins. A set rule on `slide`'s `turn` field. Until Typst has custom elements of its own, an elembic set rule is a show rule, and `#show: turning(…)` written before page after page nests them (Typst stops at 64 deep, about twenty of them); the scoped form and `transition:` nest nothing. |
-| `veil(body)` | `hide`, for content with marks in it. The deck gives every marked region an element of its own, and Typst cannot be asked whether something is hidden, so this says so as it hides. `reveal` and `anchor` use it; a bare `hide` around a mark leaves the page empty and the region drawn anyway. |
-| `build(a, b, c)` | Frames that accumulate: `a`, then `a` and `b`, then all three. For content that flows, like a list or a stack of blocks, where later parts are meant to push the layout. |
+| `veil(body)` | `hide`, for content with marks in it. The deck gives every marked region an element of its own, and Typst cannot be asked whether something is hidden, so this says so as it hides. `reveal` and `layers` use it; a bare `hide` around a mark leaves the page empty and the region drawn anyway. |
+| `build(first, second, third)` | Frames that accumulate: `first`, then `first` and `second`, then all three. For content that flows, like a list or a stack of blocks, where later parts are meant to push the layout. |
 
 `window.vit` is the deck's API for anything that displays or controls it. The
 player's own chrome uses only this API, so it could be replaced entirely.
 
 | | |
 | --- | --- |
-| `go(i, k)` · `next()` · `prev()` | move to a frame, or one step |
-| `tap(x)` · `wheel(dy)` | drive it like a pointer: `x` is where across the page the press was, 0 to 1 |
+| `go(frame, step)` · `next()` · `prev()` | move to a frame, or one step |
+| `tap(x)` · `wheel(delta)` | drive it like a pointer: `x` is where across the page the press was, 0 to 1 |
 | `hold(on)` | something else is using the pointer, so a press on the page does not turn it |
 | `index` · `total` · `pages` | the frame on stage, how many frames, how many pages |
 | `step` · `steps` | which step this frame is on (writable), how many it has |
 | `speed` · `mode` | the pace (writable), and `"desk"` / `"present"` / `"overview"` (writable) |
-| `label(i, k)` · `title(i)` · `note(i)` · `progress(i)` | a position's name, its page's caption and notes, how far through |
-| `after(i, k)` | the position after this one: `{ index, step, page }`, `page` true if it is on another page |
+| `label(frame, step)` · `title(frame)` · `note(frame)` · `progress(frame)` | a position's name, its page's caption and notes, how far through |
+| `after(frame, step)` | the position after this one: `{ index, step, page }`, `page` true if it is on another page |
 | `moving` | whether a transition is in flight. While one is, the document is not hit-tested, so a pointer event's position is still correct but its target is not |
 | `version` · `deck` | the package version, and the deck element the events are dispatched on |
 
@@ -270,14 +270,17 @@ the address bar is page 9, third position; the counter, the overview dots, the
 progress bar and the speaker view all count that way. In the PDF each frame is
 a page, as in a handout.
 
-**Keep the picture whole.** `reveal(n, (step, at) => …)` renders the body once
+**Keep the picture whole.** `reveal(count, (step, at) => …)` renders the body once
 per frame and each part says when it arrives, so the layout is identical on
 every frame and the marks morph instead of the page shifting under them.
 `layers` covers the other case: something that arrives _outside_ what is
 already there and makes the picture bigger goes in a layer of its own, and the
-layers already on the page glide to their new place as whole pictures. A layer
-that reaches into an earlier one (an arrow into a diagram it does not draw)
-draws that one's anchors hidden, so they are still laid out in the same place.
+layers already on the page glide to their new place as whole pictures. The
+layers are parts of one drawing and the page shows the drawing laid out as a
+whole, so an arrow in a later layer meets the node in an earlier one exactly,
+and the PDF and the browser show the same picture. Each layer is laid out as
+the whole drawing with the others hidden, and those copies are stacked at one
+origin: one layout, each part drawn once, nothing moved.
 
 **What a mark can wrap.** `mark` puts its content in a box, because where the
 region is and how big it is comes from a point placed in each of its two
@@ -294,9 +297,9 @@ typeset exactly as it would be unmarked. The operators stay part of the page
 and cross-fade, which is invisible where they stay put but shows a double image
 where they move, so mark the operators too if they travel.
 
-**States are one drawing under different parameters.** `tween(s0, s1, …)`
+**States are one drawing under different parameters.** `tween(state-1, state-2, …)`
 compares the states node by node and passes every property that differs to
-`el.animate()`: the path's `d`, `transform`, `fill` / `stroke`, `stroke-width`,
+`element.animate()`: the path's `d`, `transform`, `fill` / `stroke`, `stroke-width`,
 `opacity`, `x` / `y` / `width` / `height`. Duration and easing come from the
 transition, so the presenter's speed keys apply too. In practice, write a
 function of `t` and call it with a few values. A `fill` or `stroke` of `none`
@@ -315,7 +318,7 @@ first. `compat.cetz` does this for you for an element's own states.
 **Continuous animation is declared by the drawing, not the deck.** It is written
 where the moving thing is, with no DSL: the options are Web Animations' own
 (`duration` in ms, `easing`, `direction`, `iterations`; infinite and linear by
-default), passed to `el.animate()` as is. `waapi.animate(keyframes: …)` moves
+default), passed to `element.animate()` as is. `waapi.animate(keyframes: …)` moves
 one element: the tutorial's bouncing balls are five of them with piecewise
 `easing` for gravity, a `scale` squash on the landing frame and a `delay` to
 stagger them. `waapi.track` names a path and `waapi.animate(follow: …)` runs an
@@ -375,10 +378,10 @@ on everything that draws.
 #import "@preview/cetz:0.5.2"
 #import "@preview/tween:0.1.0": compat
 
-#let cz = compat.cetz.tweened(cetz)                              // once, per file
+#let tweened-cetz = compat.cetz.tweened(cetz)      // once, per file
 
 #cetz.canvas({
-  let (circle, line, over) = cz                    // in place of cetz.draw
+  let (circle, line, over) = tweened-cetz          // in place of cetz.draw
   line(..track, close: true)
   circle((over(-2, 0, 2), 1), radius: over(.3, .6, .3))
   circle((2, 1), radius: .3)                       // plain CeTZ, unchanged

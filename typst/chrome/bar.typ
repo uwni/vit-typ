@@ -20,13 +20,13 @@
   at-rest.at(1),
   act,
   {
-    let face(f, ..rest) = html.elem(
+    let draw(face, ..rest) = html.elem(
       "span",
-      attrs: ("data-icon": f.at(0), "data-title": f.at(1), ..rest.named()),
-      icon(f.at(0)),
+      attrs: ("data-icon": face.at(0), "data-title": face.at(1), ..rest.named()),
+      icon(face.at(0)),
     )
-    face(at-rest)
-    face(other, hidden: "hidden")
+    draw(at-rest)
+    draw(other, hidden: "hidden")
   },
 )
 

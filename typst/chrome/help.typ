@@ -24,14 +24,14 @@
     html.table(
       html.tbody(
         _keys
-          .map(((k, what)) => html.tr({
-            html.td(html.kbd(k))
+          .map(((keys, what)) => html.tr({
+            html.td(html.kbd(keys))
             html.td(what)
           }))
           .join(),
       ),
     )
-    let info = (
+    let about = (
       "vit",
       if version != none {
         str(version)
@@ -41,6 +41,6 @@
       },
     ).join(" ")
 
-    html.div(class: "vit-about", info)
+    html.div(class: "vit-about", about)
   },
 )

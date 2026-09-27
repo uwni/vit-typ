@@ -2,11 +2,11 @@
 /// they are written with `html.elem`, as are the attributes whose names are not
 /// Typst identifiers.
 
-#let _svg(d, extra: none) = html.elem(
+#let _svg(path-data, extra: none) = html.elem(
   "svg",
   attrs: (viewBox: "0 0 24 24", "aria-hidden": "true"),
   {
-    html.elem("path", attrs: (d: d))
+    html.elem("path", attrs: (d: path-data))
     if extra != none { extra }
   },
 )

@@ -84,26 +84,33 @@ names the cause. The fault that took this package longest to find was of that
 kind: a state answering "paged" on the first pass, and `_marks` failing on the
 record the paper branch wrote.
 
-A deck takes **two** passes, the floor, by four rules:
+A deck takes **two** passes, the floor, in the browser and on paper, by six
+rules:
 
 1. **The deck builds the page, from its own arguments.** A frame's size decides
    every position inside it, and positions are what the deck queries. So
-   `player` installs `e.show_(_stage, …)` with its own width, height and
+   `player` installs `elembic.show_(_stage, …)` with its own width, height and
    margin, and `slide` only constructs a `_stage` per frame. Whether the
-   document is HTML at all arrives the same way, as the style `waapi.hosting`
-   sets (`copy.html`): `target()` cannot be asked inside a frame, and a state
+   document is HTML at all arrives the same way, as a field the deck sets for
+   its whole body (`html` on `mark`, and on `tween` and `animate` through
+   tween's `hosting`): `target()` cannot be asked inside a frame, and a state
    answers "paged" on the first pass — which is how `mark` used to take the
    paper branch once and hand `_marks` a record without a `transition`.
 2. **A record carries no answer.** What `mark` writes down is its key, its
-   stack, its effects and whether it is under a veil, all arguments and styles
-   (`veil` is a style, `waapi.hidden`, since Typst cannot be asked whether
+   stack, its effects and whether it is under a veil, all arguments and fields
+   (`veil` sets `mark`'s `veiled`, since Typst cannot be asked whether
    something is hidden). No ordinal either: `tween` used to number its playing
    drawings with a counter, and two of them on one page cost a pass.
-3. **Which frame a record belongs to is where it falls.** `_hosts` runs after
-   its frame's records and walks up to `here()`, starting over at every
-   `vit-frame`; `_offsets` runs from inside the frame, before the stack's own
-   layers are recorded, so it counts the frame markers before it and walks that
-   whole segment. No frame is numbered by a counter anywhere.
+3. **Which frame a record belongs to is where it falls.** `_hosts` asks only
+   for its own frame's records: those after where the frame starts (the
+   location of a context the deck opens just before it, `here()`, which asks
+   the document nothing) and before `_hosts` itself, which runs right after
+   it. A stack's own check, in `layers`, asks for what was recorded between
+   the context it opens and the end of the stack, which is the stack's records
+   and nothing else. No frame is numbered by a counter anywhere, and no frame walks
+   another's records: every frame walking the document from its start made the
+   compile grow with the square of the deck's length (400 pages took 60 s; now
+   6 s, and 800 take 10).
 4. **The region is laid out once.** The page's frame is the only layout of a
    mark; the browser moves the ink. This package first drew every region a
    second time, in an `html.frame` of its own, and that copy could only be
@@ -115,9 +122,43 @@ A deck takes **two** passes, the floor, by four rules:
    recorded hash over every equation's content and location, so any equation
    in the copy cost a third pass by itself. An equation in a mark was three,
    theorion's proof in a mark four. Once was two and three.
+5. **Nothing is moved, so nothing read moves.** A stack of layers used to be
+   layers laid out apart and hung on a point they share: in the browser each
+   placed by an offset worked out from where that point landed, on paper moved
+   by it in the layout. What moved there was what had been read, so the offset
+   fed back into the next pass: a third pass for every stack, a document that
+   never settled when the sizes were not round numbers, and, once the records
+   were put back by the offset, a residue of float that could only be cleared
+   by rounding the offset to a grid, which left the layers a fraction of a
+   nanometre apart. It also drew two different things: a layer laid out on its
+   own is not always the same part of the whole drawing (fletcher put an edge
+   label on the other side of its arrow once the diagram grew), so the two
+   targets could only agree by drawing the same stack of separate layouts.
+   Now each layer is laid out as the whole drawing with the other layers
+   hidden, and the copies are stacked at one origin. Every copy is the same
+   layout, so every part is drawn once, exactly where the whole drawing puts
+   it, identically on paper and in the browser, with no offset anywhere and
+   nothing read to place it. What moves is only the animation: a layer that is
+   on two frames around different company changes its box, and the browser
+   holds it at a named point it has on both while it glides (`pin` in
+   `web/runtime.js`), from points `_hosts` writes on the layer's element out of
+   records it reads anyway. On paper a stack reads only its own check (below),
+   which moves nothing. What the copies cost is that a layer is in the
+   document once per layer of its stack, hidden in all but one (a fletcher
+   diagram does not lay a hidden node's label out at all): a counter stepped
+   inside a layer steps once per copy, the same in both targets, so paper and
+   browser still agree on every number after it.
+6. **What is found wrong by a query is said from a context of its own.** A key
+   given two transitions, a layer with no named point, layers not laid out
+   alike: each is found from what the marks recorded, and was
+   asserted inside a context that also held those marks (the deck's, or the
+   stack's). Failing, it emptied what it had read, so the next pass found
+   nothing wrong, and the one after failed again: Typst wrote the last pass,
+   an empty deck, with no error. Each is now asserted from a small context that
+   holds none of the records, and fails the compile.
 
-What the host protocol carries travels as
-[`elembic`](https://typst.app/universe/package/elembic/) styles, all of it: that
+What the host protocol carries travels as fields of the elements, set for a
+scope ([`elembic`](https://typst.app/universe/package/elembic/) set rules): that
 the document is HTML, that the deck places boxes, that a region is veiled, that
 a drawing is inside another's states.
 
@@ -127,17 +168,20 @@ is an inline equation whose presence it reads from a state
 (`theorion-qed-stack`), so the equation first exists on the second pass and the
 export's equation query sees it on the third — the same three a plain document
 with that proof takes. fletcher and cetz read nothing from the introspector
-(fletcher `get`s a state it never updates). `tests/fixture.typ` takes two, and
-so does every construct in the package, measured: an equation inside a mark,
-fletcher with equations inside a mark, two `waapi.animate` on one page, two
-`tween(play:)` on one page, all two.
+(fletcher `get`s a state it never updates). `tests/fixture.typ` takes two in
+both targets, and so does every construct in the package, measured: an
+equation inside a mark, fletcher with equations inside a mark, two
+`waapi.animate` on one page, two `tween(play:)` on one page, a stack of layers
+of any size on paper, all two. The invariants check both targets, and that the
+work (the function calls the compiler's trace counts) doubles, not quadruples,
+from 100 pages to 200.
 
 To see what a deck pays and why, `tools/typst-convergence-debug.patch` against a
 typst checkout adds `TYPST_DEBUG_CONVERGENCE=1`, which prints for every pass that
 did not settle which introspections changed and which errors were swallowed,
 and `TYPST_DEBUG_STOP_AT=n`, which emits pass n's document so two passes can be
-diffed as files. For the count alone, `--timings t.json` and count the
-`html document` spans.
+diffed as files. For the count alone, `--timings timings.json` and count the
+`html document` spans (`layout document` for the PDF).
 
 ## Elements
 
@@ -146,21 +190,21 @@ element: `mark`, `anchor` and `slide` in vit (and `_stage`, the frame a slide is
 made of, private by the underscore convention, which is all Typst has: a frame
 no page owns would be one the step counts and the rail walk past),
 `tween`, `animate` and `track` in tween. Their fields are what a set rule sets for a run
-(`e.set_(mark, transition: "rise")`, and `turning` is `e.set_(slide, turn: …)`),
-what a show rule sees (`e.fields(it)`), and what a query reads
-(`e.query(slide)` is where the rail gets its captions). What a host tells the
+(`elembic.set_(mark, transition: "rise")`, and `turning` is `elembic.set_(slide, turn: …)`),
+what a show rule sees (`elembic.fields(it)`), and what a query reads
+(`elembic.query(slide)` is where the rail gets its captions). What a host tells the
 content under it is a field of the same elements, set for a scope like any
 other: `hosting` sets `html` and `places` on `tween` and `animate`, `player`
-sets `html` on `mark`, `veil` is `e.set_(mark, veiled: true)` around a `hide`,
+sets `html` on `mark`, `veil` is `elembic.set_(mark, veiled: true)` around a `hide`,
 and `tween` sets `nested` on itself and on `animate` around its states. No
 element exists only to carry settings: an element is something the document
 has. A field that holds a dictionary or a list is declared `folds: false`:
 elembic joins two such values by default, where a native field is replaced,
 and a transition set for a run would otherwise mix its settings into the one a
 page or a mark gives. Elembic is the prototype of Typst's own
-custom elements, and the switch is one to one: `e.element.declare` → the
-native declaration, `e.set_` → `set`, `e.show_` → `show`, `e.get(g => g(x).f)`
-→ `context x.f`, `e.query` → `query`, `e.fields(it)` → `it.f`.
+custom elements, and the switch is one to one: `elembic.element.declare` → the
+native declaration, `elembic.set_` → `set`, `elembic.show_` → `show`, `elembic.get(styles => styles(element).field)`
+→ `context element.field`, `elembic.query` → `query`, `elembic.fields(it)` → `it.field`.
 
 What is not an element is what custom elements would not carry either: where a
 region is, and its name in the SVG. A mark's corners are `place`d metadata
@@ -170,9 +214,9 @@ the baseline and the corner is what a box is placed by; the frame markers
 `tween@n`, `tween-play`) are the SVG export's only channel; `vit-probe` asks
 the compiler a question. The rules for transition settings are written once,
 by the player, from what every page and mark resolved to: the pages' through
-`e.query(slide)`, whose fields are the resolved ones (set rules applied), and
+`elembic.query(slide)`, whose fields are the resolved ones (set rules applied), and
 the marks' from their records, which carry the same values. However a page's
-turn was set, `turning` or `e.set_(slide, turn: …)`, its settings reach the
+turn was set, `turning` or `elembic.set_(slide, turn: …)`, its settings reach the
 stylesheet.
 
 Three things elembic's normal mode decides, all read from `element.typ`:
@@ -183,7 +227,7 @@ Three things elembic's normal mode decides, all read from `element.typ`:
   (`tests/scale.typ`, an invariant). An element's default `count: counter.step`
   would add a counter element per instance, so every element here says
   `count: none`.
-- A *rule* (`e.set_`, `e.show_`) wraps the rest of its scope in a `context` and
+- A *rule* (`elembic.set_`, `elembic.show_`) wraps the rest of its scope in a `context` and
   a show rule, and Typst stops a show-rule chain at 64. vit and tween therefore
   emit no rule per page, frame or mark: `player` emits a fixed few, and
   `veil` and a tween's states are scoped to their body. A document

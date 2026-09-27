@@ -20,8 +20,8 @@ const url = 'file://' + join(HERE, '..', 'examples', 'tutorial.html');
 const SIZES = [{ width: 1280, height: 720 }, { width: 1920, height: 1080 },
 { width: 900, height: 600 }, { width: 1440, height: 900 }];
 
-const p = await open({ width: SIZES[0].width, height: SIZES[0].height, port: 9412 });
-const sleep = ms => p.evaluate(`await new Promise(r => setTimeout(r, ${ms})); return 1;`);
+const page = await open({ width: SIZES[0].width, height: SIZES[0].height, port: 9412 });
+const sleep = milliseconds => page.evaluate(`await new Promise(resolve => setTimeout(resolve, ${milliseconds})); return 1;`);
 
 /* The deck opens on the desk; everything here is about the page being
    presented. `.vit-deck[data-ready]` is a wait and not a timeout. The viewport
@@ -29,16 +29,16 @@ const sleep = ms => p.evaluate(`await new Promise(r => setTimeout(r, ${ms})); re
    that size rather than a resized one. `__done` is the move having finished:
    a frame in the middle of a view transition is out of the live rendering and
    measures as nothing. */
-const present = async vp => {
-  await p.send('Emulation.setDeviceMetricsOverride',
-    { width: vp.width, height: vp.height, deviceScaleFactor: 1, mobile: false });
-  await p.goto(url, '.vit-deck[data-ready]');
-  await p.evaluate(`
-    window.__done = fn => new Promise(r => {
+const present = async viewport => {
+  await page.send('Emulation.setDeviceMetricsOverride',
+    { width: viewport.width, height: viewport.height, deviceScaleFactor: 1, mobile: false });
+  await page.goto(url, '.vit-deck[data-ready]');
+  await page.evaluate(`
+    window.__done = action => new Promise(resolve => {
       const deck = document.querySelector('.vit-deck');
       let done = false;
-      const ok = () => { if (done) return; done = true; deck.removeEventListener('vit:move-done', ok); r(); };
-      deck.addEventListener('vit:move-done', ok); fn(); setTimeout(ok, 4000);
+      const finish = () => { if (done) return; done = true; deck.removeEventListener('vit:move-done', finish); resolve(); };
+      deck.addEventListener('vit:move-done', finish); action(); setTimeout(finish, 4000);
     });
     window.vit.mode = 'present';
     return 1;`);
@@ -50,33 +50,33 @@ const present = async vp => {
    of the element would compare a compile-time constant with itself. A
    declaration's host is listed but not compared — an element running along a
    path is put on the path by the runtime, which writes its own left and top. */
-const geometry = () => p.evaluate(`
+const geometry = () => page.evaluate(`
   const rows = [];
-  for (let k = 0; k < window.vit.total; k++) {
-    if (window.vit.index !== k) await window.__done(() => window.vit.go(k));
-    await new Promise(r => setTimeout(r, 60));
-    const pg = document.querySelector('.vit-slide.is-active .vit-page');
-    const box = pg?.getBoundingClientRect();
-    if (!box?.width) { rows.push({ frame: k, marks: null }); continue; }
-    rows.push({ frame: k, marks: [...pg.querySelectorAll('.vit-mark')].map(m => {
-      const r = m.getBoundingClientRect();
+  for (let frame = 0; frame < window.vit.total; frame++) {
+    if (window.vit.index !== frame) await window.__done(() => window.vit.go(frame));
+    await new Promise(resolve => setTimeout(resolve, 60));
+    const pageElement = document.querySelector('.vit-slide.is-active .vit-page');
+    const box = pageElement?.getBoundingClientRect();
+    if (!box?.width) { rows.push({ frame, marks: null }); continue; }
+    rows.push({ frame, marks: [...pageElement.querySelectorAll('.vit-mark')].map(mark => {
+      const bounds = mark.getBoundingClientRect();
       return {
-        key: m.dataset.vitKey ?? null,
-        tag: m.tagName.toLowerCase(),
-        x: (r.left - box.left) / box.width * 100,
-        y: (r.top - box.top) / box.height * 100,
+        key: mark.dataset.vitKey ?? null,
+        tag: mark.tagName.toLowerCase(),
+        x: (bounds.left - box.left) / box.width * 100,
+        y: (bounds.top - box.top) / box.height * 100,
       };
     }) });
   }
   return rows;`);
 
 const seen = [];
-for (const vp of SIZES) { await present(vp); seen.push(await geometry()); }
+for (const viewport of SIZES) { await present(viewport); seen.push(await geometry()); }
 
-const at = m => m.x.toFixed(2) + ' ' + m.y.toFixed(2);
+const at = mark => mark.x.toFixed(2) + ' ' + mark.y.toFixed(2);
 for (const row of seen[0]) {
   console.log('frame ' + (row.frame + 1) + ':' + (row.marks ? '' : ' not on stage'));
-  for (const m of row.marks ?? []) console.log('   ' + (m.key ?? m.tag + ' (runtime-placed)') + ' ' + at(m));
+  for (const mark of row.marks ?? []) console.log('   ' + (mark.key ?? mark.tag + ' (runtime-placed)') + ' ' + at(mark));
 }
 
 /* The box is snapped to whole pixels before it is reported, so the same
@@ -84,22 +84,22 @@ for (const row of seen[0]) {
    something other than the layout misses by percentage points, not by this. */
 const TOLERANCE = 0.2;
 const drift = [];
-for (let k = 1; k < SIZES.length; k++) {
+for (let sizeIndex = 1; sizeIndex < SIZES.length; sizeIndex++) {
   let worst = 0, how = '';
-  for (let f = 0; f < seen[0].length; f++) {
-    const a = seen[0][f].marks, b = seen[k][f]?.marks;
-    if (!a || !b || a.length !== b.length) { worst = Infinity; how = 'frame ' + (f + 1) + ' has a different set of regions'; break; }
-    for (let i = 0; i < a.length; i++) {
-      if (a[i].key == null) continue;                       // the runtime placed it
-      const d = Math.max(Math.abs(a[i].x - b[i].x), Math.abs(a[i].y - b[i].y));
-      if (d > worst) { worst = d; how = a[i].key + ' on frame ' + (f + 1) + ' by ' + d.toFixed(3) + 'pp'; }
+  for (let frame = 0; frame < seen[0].length; frame++) {
+    const reference = seen[0][frame].marks, compared = seen[sizeIndex][frame]?.marks;
+    if (!reference || !compared || reference.length !== compared.length) { worst = Infinity; how = 'frame ' + (frame + 1) + ' has a different set of regions'; break; }
+    for (let index = 0; index < reference.length; index++) {
+      if (reference[index].key == null) continue;                       // the runtime placed it
+      const distance = Math.max(Math.abs(reference[index].x - compared[index].x), Math.abs(reference[index].y - compared[index].y));
+      if (distance > worst) { worst = distance; how = reference[index].key + ' on frame ' + (frame + 1) + ' by ' + distance.toFixed(3) + 'pp'; }
     }
   }
-  if (worst > TOLERANCE) drift.push(SIZES[k].width + 'x' + SIZES[k].height + ': ' + how);
+  if (worst > TOLERANCE) drift.push(SIZES[sizeIndex].width + 'x' + SIZES[sizeIndex].height + ': ' + how);
 }
 console.log('resolution independence: ' + (drift.length
   ? '✗ ' + drift.join('; ')
-  : '✓ ' + SIZES.map(v => v.width + 'x' + v.height).join(' / ') + ' agree to within ' + TOLERANCE + 'pp'));
+  : '✓ ' + SIZES.map(viewport => viewport.width + 'x' + viewport.height).join(' / ') + ' agree to within ' + TOLERANCE + 'pp'));
 /* ── one key across several pages: every transition must start where the
    previous one ended. That is the criterion for "continuous change": pairs are
    computed per transition (forward with the next frame, back with the
@@ -107,56 +107,56 @@ console.log('resolution independence: ' + (drift.length
    travelling. */
 {
   await present(SIZES[0]);
-  const total = await p.evaluate('return window.vit.total;');
+  const total = await page.evaluate('return window.vit.total;');
   const steps = [];
-  for (let i = 1; i < total; i++) {
-    await p.evaluate(`window.vit.go(${i - 1}); return 1;`);
+  for (let index = 1; index < total; index++) {
+    await page.evaluate(`window.vit.go(${index - 1}); return 1;`);
     await sleep(760);
     /* String.raw, so that the backslashes in the regexes below reach the page
        as they are written: an ordinary template literal eats them. */
-    steps.push(await p.evaluate(String.raw`
+    steps.push(await page.evaluate(String.raw`
       const rest = document.querySelectorAll('.vit-mark').length;
-      const orig = document.startViewTransition.bind(document); let vit;
-      document.startViewTransition = a => (vit = orig(a));
-      window.vit.go(${i}); await vit.ready;
+      const original = document.startViewTransition.bind(document); let transition;
+      document.startViewTransition = options => (transition = original(options));
+      window.vit.go(${index}); await transition.ready;
       const seen = {};
-      document.getAnimations().forEach(a => {
-        const pe = a.effect && a.effect.pseudoElement; if (!pe) return;
-        const m = /^::view-transition-(old|new|group)\(m-(.+)\)$/.exec(pe);
-        if (m) (seen[m[2]] = seen[m[2]] || {})[m[1]] = a;
+      document.getAnimations().forEach(animation => {
+        const pseudoElement = animation.effect && animation.effect.pseudoElement; if (!pseudoElement) return;
+        const match = /^::view-transition-(old|new|group)\(m-(.+)\)$/.exec(pseudoElement);
+        if (match) (seen[match[2]] = seen[match[2]] || {})[match[1]] = animation;
       });
       const out = {};
-      Object.keys(seen).forEach(k => {
-        const s = seen[k];
-        if (!s.old || !s.new) { out[k] = s.old ? 'leaves' : 'enters'; return; }
-        const kf = s.group && s.group.effect.getKeyframes();
-        if (!kf || kf.length < 2) { out[k] = 'paired'; return; }
+      Object.keys(seen).forEach(key => {
+        const sides = seen[key];
+        if (!sides.old || !sides.new) { out[key] = sides.old ? 'leaves' : 'enters'; return; }
+        const keyframes = sides.group && sides.group.effect.getKeyframes();
+        if (!keyframes || keyframes.length < 2) { out[key] = 'paired'; return; }
         /* the width/height strings at the two ends differ in precision
            (27.5312px vs 27.531px); normalise before comparing or the chain
            breaks spuriously */
-        const num = v => Math.round(parseFloat(v) * 100) / 100;
-        const box = f => num(f.width) + 'x' + num(f.height) + ' @' +
-          (f.transform || '').replace(/matrix\(|\)/g, '').split(',').slice(4)
-            .map(v => Math.round(+v)).join(',');
-        out[k] = [box(kf[0]), box(kf[kf.length - 1])];
+        const rounded = value => Math.round(parseFloat(value) * 100) / 100;
+        const box = keyframe => rounded(keyframe.width) + 'x' + rounded(keyframe.height) + ' @' +
+          (keyframe.transform || '').replace(/matrix\(|\)/g, '').split(',').slice(4)
+            .map(value => Math.round(+value)).join(',');
+        out[key] = [box(keyframes[0]), box(keyframes[keyframes.length - 1])];
       });
       const during = document.querySelectorAll('.vit-mark').length;
       /* only fast-forward the transition (pseudo-element animations); the continuous slide(anim:) animations loop forever and finish() would throw */
-      document.getAnimations().forEach(a => { if (a.effect && a.effect.pseudoElement) a.finish(); });
-      await new Promise(r => setTimeout(r, 200));
+      document.getAnimations().forEach(animation => { if (animation.effect && animation.effect.pseudoElement) animation.finish(); });
+      await new Promise(resolve => setTimeout(resolve, 200));
       return {
         marks: out,
         cloned: during - rest,
         clean: document.querySelectorAll('.vit-mark').length === rest,
-        unique: [...document.querySelectorAll('.vit-slide')].every(sl => {
-          const n = [...sl.querySelectorAll('.vit-mark')].map(m => m.style.viewTransitionName).filter(Boolean);   // a mark no transition has named yet has none
-          return n.length === new Set(n).size;      // uniqueness is only required among elements rendered **together**
+        unique: [...document.querySelectorAll('.vit-slide')].every(slide => {
+          const names = [...slide.querySelectorAll('.vit-mark')].map(mark => mark.style.viewTransitionName).filter(Boolean);   // a mark no transition has named yet has none
+          return names.length === new Set(names).size;      // uniqueness is only required among elements rendered **together**
         }),
       };`));
   }
 
-  const dirty = steps.map((s, i) => (!s.clean || !s.unique) ? (i + 1) + '→' + (i + 2) : null).filter(Boolean);
-  const cloned = steps.map((s, i) => s.cloned ? (i + 1) + '→' + (i + 2) + ' cloned ' + s.cloned : null).filter(Boolean);
+  const dirty = steps.map((step, index) => (!step.clean || !step.unique) ? (index + 1) + '→' + (index + 2) : null).filter(Boolean);
+  const cloned = steps.map((step, index) => step.cloned ? (index + 1) + '→' + (index + 2) + ' cloned ' + step.cloned : null).filter(Boolean);
   console.log('split/merge: ' + (cloned.length ? cloned.join(', ') : 'no count changes in this deck'));
   console.log('clone clean-up: ' + (dirty.length ? '✗ not clean or duplicate names after ' + dirty.join(', ') : '✓ every transition returns to rest with unique names per page'));
 
@@ -165,32 +165,32 @@ console.log('resolution independence: ' + (drift.length
      the name is not an identity across transitions and the chain rightly breaks
      there. Exclude both sides of such a transition; the rest must chain strictly. */
   const breaks = [], runs = {};
-  let last = {}, prevCloned = false, skipped = 0;
-  steps.forEach((st, i) => {
-    const cut = st.cloned > 0 || prevCloned;
+  let last = {}, previousCloned = false, skipped = 0;
+  steps.forEach((step, index) => {
+    const cut = step.cloned > 0 || previousCloned;
     if (cut) skipped++;
     const next = {};
-    Object.keys(st.marks).forEach(k => {
-      const v = st.marks[k];
-      if (!Array.isArray(v)) return;           // enters / leaves: the chain restarts
-      if (!cut && last[k] !== undefined) {
-        if (last[k] !== v[0]) breaks.push('m-' + k + ' breaks at ' + (i + 1) + '→' + (i + 2));
-        else runs[k] = (runs[k] || 1) + 1;
+    Object.keys(step.marks).forEach(key => {
+      const ends = step.marks[key];
+      if (!Array.isArray(ends)) return;           // enters / leaves: the chain restarts
+      if (!cut && last[key] !== undefined) {
+        if (last[key] !== ends[0]) breaks.push('m-' + key + ' breaks at ' + (index + 1) + '→' + (index + 2));
+        else runs[key] = (runs[key] || 1) + 1;
       }
-      if (!cut) next[k] = v[1];
+      if (!cut) next[key] = ends[1];
     });
     /* a key absent from this transition also restarts its chain: one on neither
        page, or an unpaired mark folded into root (its name is `none` for the
        duration, so no pseudo-element carries it) */
     last = next;
-    prevCloned = st.cloned > 0;
+    previousCloned = step.cloned > 0;
   });
-  const longest = Object.keys(runs).sort((a, b) => runs[b] - runs[a])[0];
+  const longest = Object.keys(runs).sort((first, second) => runs[second] - runs[first])[0];
   console.log('continuity: ' + (breaks.length ? '✗ ' + breaks.join('; ')
     : '✓ every transition starts where the previous one ended' +
     (longest ? ' (longest chain: m-' + longest + ', ' + runs[longest] + ' transitions)' : '') +
     (skipped ? '; skipped ' + skipped + ' transitions with count changes' : '')));
 }
 
-console.log('errors:', p.errors.length ? p.errors : 'none');
-p.close();
+console.log('errors:', page.errors.length ? page.errors : 'none');
+page.close();

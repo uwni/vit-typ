@@ -20,21 +20,21 @@
 #import "@preview/cetz:0.5.2"
 #import "../packages/tween/compat/cetz.typ": tweened
 
-#let cz = tweened(cetz)
+#let tweened-cetz = tweened(cetz)
 #set page(width: 340pt, height: 240pt, margin: 10pt, fill: white)
 
 // ── 1. an element with states among plain ones ───────────────────────
 // its name is still its own, its anchors still resolve from outside, and the
 // current point after it is where it left it. One state: the wrapping alone,
 // with nothing about the picture changed, is what this case is about
-#let one(k) = cetz.canvas(length: 1cm, {
+#let one(with-states) = cetz.canvas(length: 1cm, {
   import cetz.draw: *
-  let (circle: kcircle, content: kcontent, over) = cz
+  let (circle: tweened-circle, content: tweened-content, over) = tweened-cetz
   rect((-1, -1), (5, 3), stroke: none)
   line((-0.5, -0.5), (4.5, 2.5), stroke: 2pt + blue)
-  if k {
-    kcircle((1, 1), radius: over(0.5), fill: red, stroke: 1pt + black, name: "c")
-    kcontent((1, 1), over(text(fill: white)[x]))
+  if with-states {
+    tweened-circle((1, 1), radius: over(0.5), fill: red, stroke: 1pt + black, name: "c")
+    tweened-content((1, 1), over(text(fill: white)[x]))
   } else {
     circle((1, 1), radius: 0.5, fill: red, stroke: 1pt + black, name: "c")
     content((1, 1), text(fill: white)[x])
@@ -46,25 +46,25 @@
 // ── 2. under a rotation and a scale ──────────────────────────────────
 // the box is in the transformed space; placing it through the CTM again is the
 // mistake this catches
-#let two(k) = cetz.canvas(length: 1cm, {
+#let two(with-states) = cetz.canvas(length: 1cm, {
   import cetz.draw: *
-  let (circle: kcircle, over) = cz
+  let (circle: tweened-circle, over) = tweened-cetz
   rotate(12deg)
   scale(1.1)
   rect((-1, -1), (5, 3), stroke: none)
-  if k { kcircle((1, 1), radius: over(0.5), fill: red) } else { circle((1, 1), radius: 0.5, fill: red) }
+  if with-states { tweened-circle((1, 1), radius: over(0.5), fill: red) } else { circle((1, 1), radius: 0.5, fill: red) }
   circle((3, 2), radius: 0.3, fill: green)
 })
 
 // ── 3. states, as over() on the arguments ────────────────────────────
 // the control is what the wrapper is expected to draw: every state in the box
 // of them all (the pin), and the last state on top, which is what a PDF shows
-#let three(k) = cetz.canvas(length: 1cm, {
+#let three(with-states) = cetz.canvas(length: 1cm, {
   import cetz.draw: *
-  let (circle: kcircle, over) = cz
+  let (circle: tweened-circle, over) = tweened-cetz
   rect((-1, -1), (5, 3), stroke: none)
-  if k {
-    kcircle((over(1, 2, 3.5), 1), radius: over(0.3, 0.5, 0.8), fill: red)
+  if with-states {
+    tweened-circle((over(1, 2, 3.5), 1), radius: over(0.3, 0.5, 0.8), fill: red)
   } else {
     rect((0.7, 0.5), (4.3, 1.8), stroke: none, fill: none)
     circle((3.5, 1), radius: 0.8, fill: red)
@@ -75,13 +75,13 @@
 // ── 4. what else reads a drawing ─────────────────────────────────────
 // intersections with a circle that has states, one inside a plain group (whose
 // bounds must not move), and a group that has them itself
-#let four(k) = cetz.canvas(length: 1cm, {
+#let four(with-states) = cetz.canvas(length: 1cm, {
   import cetz.draw: *
-  let (circle: kcircle, rect: krect, group: kgroup, over) = cz
+  let (circle: tweened-circle, rect: tweened-rect, group: tweened-group, over) = tweened-cetz
   rect((-1, -1), (6, 3), stroke: none)
   intersections("i", {
-    if k {
-      kcircle((1.5, 1), radius: over(0.8), stroke: 2pt + blue, name: "c")
+    if with-states {
+      tweened-circle((1.5, 1), radius: over(0.8), stroke: 2pt + blue, name: "c")
     } else {
       circle((1.5, 1), radius: 0.8, stroke: 2pt + blue, name: "c")
     }
@@ -90,7 +90,7 @@
   circle("i.0", radius: 0.12, fill: orange)
   circle("i.1", radius: 0.12, fill: orange)
   group(name: "g", {
-    if k { krect((3, 0), (4.2, 1.2), fill: over(aqua)) } else { rect((3, 0), (4.2, 1.2), fill: aqua) }
+    if with-states { tweened-rect((3, 0), (4.2, 1.2), fill: over(aqua)) } else { rect((3, 0), (4.2, 1.2), fill: aqua) }
     circle((4.6, 1.6), radius: 0.2, fill: purple)
   })
   line("g.south-west", (0, -0.8), stroke: 1pt + green)
@@ -98,20 +98,20 @@
     hobby((4.6, -0.6), (5.2, 0.4), (5.8, -0.4), stroke: 1.5pt + red)
     content((5.2, 1.2), [h])
   }
-  if k { kgroup(name: "h", over(body)) } else { group(name: "h", body) }
+  if with-states { tweened-group(name: "h", over(body)) } else { group(name: "h", body) }
   line("h.north-west", "h.south-east", stroke: 0.5pt + black)
 })
 
 // ── 5. several elements varying together ─────────────────────────────
-#let five(k) = cetz.canvas(length: 1cm, {
+#let five(with-states) = cetz.canvas(length: 1cm, {
   import cetz.draw: *
-  let (states,) = cz
+  let (states,) = tweened-cetz
   rect((-1, -1), (5, 2.5), stroke: none)
-  if k {
+  if with-states {
     states(
-      ..range(0, 4).map(i => {
-        line((0, 0), (i, 1.5), stroke: 1.5pt + blue)
-        circle((i, 1.5), radius: 0.2, fill: red)
+      ..range(0, 4).map(x => {
+        line((0, 0), (x, 1.5), stroke: 1.5pt + blue)
+        circle((x, 1.5), radius: 0.2, fill: red)
       }),
     )
   } else {
@@ -125,14 +125,14 @@
 // content padding, a content frame and auto-scale are all set here: the
 // placement has to be deaf to them, or the element drifts, gets a border, or is
 // scaled twice
-#let six(k) = cetz.canvas(length: 1cm, {
+#let six(with-states) = cetz.canvas(length: 1cm, {
   import cetz.draw: *
-  let (circle: kcircle, content: kcontent, over) = cz
+  let (circle: tweened-circle, content: tweened-content, over) = tweened-cetz
   set-style(content: (padding: 0.3, frame: "rect", stroke: 1pt + olive, auto-scale: true))
   scale(1.2)
   rect((-1, -1), (5, 3), stroke: none)
-  if k {
-    kcircle((1.5, 1), radius: over(0.6), fill: red)
+  if with-states {
+    tweened-circle((1.5, 1), radius: over(0.6), fill: red)
   } else {
     circle((1.5, 1), radius: 0.6, fill: red)
   }
@@ -140,9 +140,9 @@
 })
 
 #let cases = (one, two, three, four, five, six)
-#for f in cases {
-  f(false)
+#for case in cases {
+  case(false)
   pagebreak()
-  f(true)
-  if f != cases.last() { pagebreak() }
+  case(true)
+  if case != cases.last() { pagebreak() }
 }

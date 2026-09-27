@@ -28,24 +28,24 @@ const TYPST = join(ROOT, "typst");
 /* `version` under [package], and not a `version` of any later table */
 export const version = () => {
   const toml = readFileSync(join(TYPST, "typst.toml"), "utf8");
-  const pkg = /^\[package\][^\n]*\n([\s\S]*?)(?=^\[|$(?![\s\S]))/m.exec(toml)?.[1] ?? "";
-  const v = /^\s*version\s*=\s*"([^"]+)"/m.exec(pkg)?.[1];
-  if (!v) throw new Error("typst/typst.toml has no [package] version");
-  return v;
+  const section = /^\[package\][^\n]*\n([\s\S]*?)(?=^\[|$(?![\s\S]))/m.exec(toml)?.[1] ?? "";
+  const found = /^\s*version\s*=\s*"([^"]+)"/m.exec(section)?.[1];
+  if (!found) throw new Error("typst/typst.toml has no [package] version");
+  return found;
 };
 
-export const out = () => join(ROOT, "dist", version());
+export const output = () => join(ROOT, "dist", version());
 
-const copy = dir => {
-  cpSync(TYPST, dir, { recursive: true, filter: f => basename(f) !== ".DS_Store" });
-  for (const f of ["README.md", "LICENSE"]) cpSync(join(ROOT, f), join(dir, f));
+const copy = directory => {
+  cpSync(TYPST, directory, { recursive: true, filter: source => basename(source) !== ".DS_Store" });
+  for (const name of ["README.md", "LICENSE"]) cpSync(join(ROOT, name), join(directory, name));
 };
 
-const options = dir => ({
+const options = directory => ({
   absWorkingDir: ROOT,
   entryPoints: ["web/hoist.js", "web/runtime.js", "web/chrome.js", "web/deck.css"],
   outbase: ".",
-  outdir: dir,
+  outdir: directory,
   outExtension: { ".js": ".min.js" },
   minify: true,
   charset: "utf8",
@@ -55,11 +55,11 @@ const options = dir => ({
 
 /* from nothing, so a file gone from typst/ or web/ is gone from the package */
 export const build = async () => {
-  const dir = out();
-  rmSync(dir, { recursive: true, force: true });
-  copy(dir);
-  await esbuild.build(options(dir));
-  return dir;
+  const directory = output();
+  rmSync(directory, { recursive: true, force: true });
+  copy(directory);
+  await esbuild.build(options(directory));
+  return directory;
 };
 
 const DOCS = ["--root", ROOT, join(ROOT, "docs/api.typ"), join(ROOT, "docs/api.pdf")];
@@ -67,18 +67,18 @@ const DOCS = ["--root", ROOT, join(ROOT, "docs/api.typ"), join(ROOT, "docs/api.p
 export const docs = () => execFileSync("typst", ["compile", ...DOCS], { stdio: "inherit" });
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
-  const dir = await build();
-  console.log("built " + dir);
+  const directory = await build();
+  console.log("built " + directory);
   if (process.argv.includes("--watch")) {
-    const ctx = await esbuild.context({ ...options(dir), logLevel: "info" });
-    await ctx.watch();
-    watch(TYPST, { recursive: true }, (_, f) => {
-      copy(dir);
-      console.log("copied typst/" + (f ?? ""));
+    const context = await esbuild.context({ ...options(directory), logLevel: "info" });
+    await context.watch();
+    watch(TYPST, { recursive: true }, (_, file) => {
+      copy(directory);
+      console.log("copied typst/" + (file ?? ""));
     });
     const reference = spawn("typst", ["watch", ...DOCS], { stdio: "inherit" });
     // a Ctrl-C reaches both, a kill only this one: the watcher goes with it
-    for (const s of ["SIGINT", "SIGTERM"]) process.on(s, () => { reference.kill(); process.exit(); });
+    for (const signal of ["SIGINT", "SIGTERM"]) process.on(signal, () => { reference.kill(); process.exit(); });
   } else {
     docs();
     console.log("built docs/api.pdf");
