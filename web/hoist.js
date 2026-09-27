@@ -72,6 +72,20 @@
       }
       plan.push({ g, shell, m: above(g, root) });
     }
+
+    /* A region inside an animated element moves with it: its element goes
+       inside that one's, not beside it, or the keyframes would move a box the
+       region has been taken out of. Marks inside marks stay side by side: a
+       view transition pairs each on its own. The nearest animated element
+       above a group is found before anything is moved, while the groups are
+       still nested as the page drew them. */
+    const shellOf = new Map(plan.map(p => [p.g, p.shell]));
+    for (const p of plan) {
+      for (let a = p.g.parentNode?.closest("[data-typst-label]"); a; a = a.parentNode?.closest("[data-typst-label]")) {
+        const s = shellOf.get(a);
+        if (s?.localName === "waapi-anim") { p.into = s; break; }
+      }
+    }
     for (const [k, rest] of shells) {
       if (rest.length) console.warn(`[vit] ${rest.length} element(s) for "${k}" found no region`);
     }
@@ -96,7 +110,40 @@
       host.appendChild(wrap);
       shell.appendChild(host);
     }
+
+    /* Nested last, once every group is out of the page: the percentages the
+       page wrote are of the page, so inside another element they are worked
+       out again against that element's box, from the corners both carry in
+       the page's units (where each goes, and how big each is). */
+    for (const { shell, into } of plan) {
+      if (!into) continue;
+      const [px, py] = into.dataset.vitAt.split(" ").map(Number);
+      const [, , pw, ph] = into.dataset.vitBox.split(" ").map(Number);
+      const [x, y] = shell.dataset.vitAt.split(" ").map(Number);
+      const [, , w, h] = shell.dataset.vitBox.split(" ").map(Number);
+      if (!(pw > 0 && ph > 0)) continue;
+      const pc = v => `${v * 100}%`;
+      Object.assign(shell.style, { left: pc((x - px) / pw), top: pc((y - py) / ph), width: pc(w / pw), height: pc(h / ph) });
+      into.appendChild(shell);
+    }
   };
 
+  /* tween's playing drawings are found by position: the n-th <tween-play>
+     pointer the deck wrote (`.waapi-decls`) is for the n-th group labelled
+     `tween-play` in the document, which is the order the frames laid them out
+     in. Moving a group changes that order (a marked one now comes after the
+     page's unmarked ones), so the pointers are renumbered to where their
+     groups went. This runs before tween's runtime reads them. */
+  const plays = sel => [...document.querySelectorAll(sel)];
+  const before = plays('[data-typst-label="tween-play"]');
+
   for (const page of document.querySelectorAll(".vit-page")) lift(page);
+
+  if (before.length) {
+    const after = plays('[data-typst-label="tween-play"]');
+    for (const p of plays(".waapi-decls > tween-play[data-at]")) {
+      const g = before[+p.dataset.at];
+      if (g) p.dataset.at = String(after.indexOf(g));
+    }
+  }
 })();

@@ -104,8 +104,9 @@
   #place(right + horizon, mark("later", sq(amber, w: 40pt)))
 ]
 
-// 11 · a run of pages that turn one way, set once for the run: `turning`
-//      writes the settings' rule once and every page of the run carries them
+// 11 · a run of pages that turn one way, set once for the run: the deck
+//      writes the settings' rule once, from what the pages resolved to, and
+//      every page of the run carries them
 #turning((effect: "slide", duration: 90))[
   #slide(title: "Run A")[#place(left + horizon, mark("run", sq(blue)))]
   #slide(title: "Run B")[#place(right + horizon, mark("run", sq(blue)))]
@@ -132,4 +133,46 @@
 #slide(title: "Counted")[
   #context [#metadata(c.get().first())<vit-fixture-count>]
   #align(center + horizon, text(30pt)[after])
+]
+
+// 15 · a run inside a run: the inner transition replaces the outer one rather
+//      than being mixed with it, and a mark's own transition replaces the one
+//      set for its scope. A turn set on the field directly (`e.set_(slide,
+//      turn: …)`, which is all `turning` is) has its settings in the
+//      stylesheet like any other.
+#turning((effect: "slide", duration: 90))[
+  #turning((effect: "rise"))[#slide(title: "Inner run")[#place(center + horizon, mark("inner", sq(green)))]]
+]
+#{
+  show: e.set_(slide, turn: (effect: "zoom", duration: 250))
+  show: e.set_(mark, transition: (effect: "rise", duration: 400))
+  slide(title: "Fields")[
+    #place(left + horizon, mark("mixed", transition: (enter: "zoom", leave: "fade"), sq(blue)))
+    #place(right + horizon, mark("given", sq(amber)))
+  ]
+}
+
+// 16 · a box inside a box: a mark inside an animated element, and an animated
+//      element inside another, with more after it, so that the two boxes end
+//      in different places. Each gets an element of its own, of its own size,
+//      and the inner one's is inside the outer one's, which carries it.
+#slide(title: "Boxes")[
+  #place(left + horizon, waapi.animate(keyframes: ((opacity: 1), (opacity: .6)), duration: 900)[#mark("boxed", sq(blue, w: 40pt))])
+  #place(right + horizon, waapi.animate(keyframes: ((opacity: 1), (opacity: .6)), duration: 900)[
+    #sq(green, w: 60pt)#waapi.animate(keyframes: ((opacity: 1), (opacity: .6)), duration: 700)[#sq(amber, w: 20pt)]#sq(green, w: 30pt)
+  ])
+]
+
+// 17 · two drawings that play on one frame, the first inside a mark: its
+//      region is moved out of the page, and each drawing still plays with its
+//      own options
+#slide(title: "Two played")[
+  #place(left + horizon, mark("slow", tween(name: "slow", play: (duration: 5000, iterations: none), sq(blue, w: 20pt), sq(blue, w: 60pt))))
+  #place(right + horizon, tween(name: "fast", play: (duration: 300, iterations: none), sq(amber, w: 20pt), sq(amber, w: 60pt)))
+]
+
+// 18 · settings on one side of a transition, on a page and on a mark: the
+//      form the docs give, and the one branch of the rules nothing else writes
+#slide(title: "Sides", transition: (enter: (effect: "slide", duration: 200), leave: "fade"))[
+  #place(center + horizon, mark("sided", transition: (enter: "rise", leave: (effect: "zoom", zoom: 3)), sq(green)))
 ]

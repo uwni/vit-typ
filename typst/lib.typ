@@ -496,14 +496,17 @@
     let t(dir, side, what) = (
       "html:active-view-transition-type(" + dir + ")" + what + "::view-transition-" + side + "("
     )
-    _page.map(p => (
+    // Two expressions, not one split over two lines: in Typst a line that
+    // starts with `+` is a new expression, a unary plus on an array.
+    let pages = _page.map(p => (
       t("fwd", fwd, ":active-view-transition-type(" + tag + ")") + p + ")",
       t("back", back, ":active-view-transition-type(" + tag + ")") + p + ")",
     )).flatten()
-      + (
-        t("fwd", fwd, "") + "." + tag + ")",
-        t("back", back, "") + "." + tag + ")",
-      )
+    let marks = (
+      t("fwd", fwd, "") + "." + tag + ")",
+      t("back", back, "") + "." + tag + ")",
+    )
+    pages + marks
   }
   (
     sels.join(",\n") + " {\n" + vars.pairs().map(((k, v)) => "  --vit-" + k + ": " + v + ";\n").join() + "}\n"
@@ -534,29 +537,37 @@
   "enter-" + p.enter.effect + " leave-" + p.leave.effect + _bundles(p).map(b => " " + _tag(b.role, b.vars)).join()
 )
 
+/// A transition, with every rule its settings need worked out where it is
+/// written. The rules themselves are written once, by the player, from a query
+/// (`_sheet`), and an error there happens only on the passes that have an
+/// answer: Typst would retry it, find it gone on the next pass, and write a
+/// deck with nothing in it. Worked out here, a mistake fails on every pass, and
+/// so fails the compile.
+/// -> none | dictionary
+#let _checked(
+  /// -> none | dictionary
+  p,
+) = {
+  if p != none { for b in _bundles(p) { let _ = _rule(b.role, b.vars) } }
+  p
+}
+
 /// Between frames of one page the layout stays put and changes incrementally,
 /// so the page cross-fades (what is the same stays, what was added fades in),
 /// and elements enter and leave by their own `mark(transition:)`.
 /// -> dictionary
 #let _frame = _pair("fade")
 
-/// The rules a transition's settings need, written where the transition is:
-/// the deck's default with the stylesheet, a page's own in its own `<style>`,
-/// a mark's with the marks. All of them land after deck.css, so they are what
-/// the effects read. (A query for them all would not settle: what the pages
-/// emit depends on the deck's default, which is what this is part of.)
-/// -> str
-#let _sets(
-  /// -> none | dictionary
-  fx,
-) = if fx == none { "" } else { _bundles(fx).map(b => _rule(b.role, b.vars)).join("") }
-
 /// One frame of a page, as the deck lays it out: one picture. On paper it is a
 /// page of its own. In the browser the deck's show rule (`player`) draws it: the
 /// `html.frame`, from the deck's own size, and the elements its regions are
 /// moved into. The frame's marker goes first either way: a record belongs to
 /// the frame whose marker it falls after, and nothing is counted.
-#let stage = _e.element.declare(
+///
+/// Private: a frame exists only as part of a `slide`, which is what the
+/// runtime and the step counts walk. One written on its own would be a frame
+/// no page owns.
+#let _stage = _e.element.declare(
   "stage",
   prefix: "@preview/vit,v0.1.0",
   doc: "One frame of a page.",
@@ -609,8 +620,11 @@
     _e.field("frames", _e.types.array(content), required: true, named: true, doc: "The frames, in order."),
     _e.field("title", _e.types.option(_e.types.union(str, content)), default: none, doc: "The caption."),
     _e.field("note", _e.types.option(content), default: none, doc: "Speaker notes."),
-    _e.field("transition", _e.types.option(_e.types.union(str, dictionary)), default: none, doc: "This page's own transition; none takes the run's."),
-    _e.field("turn", _e.types.option(_e.types.union(str, dictionary)), default: "fade", doc: "How the pages of this run turn."),
+    // A transition set for a scope is replaced by the one a page gives, as a
+    // native field would be; elembic joins two dictionaries by default, which
+    // would mix the settings of one into the other.
+    _e.field("transition", _e.types.option(_e.types.union(str, dictionary)), default: none, folds: false, doc: "This page's own transition; none takes the run's."),
+    _e.field("turn", _e.types.option(_e.types.union(str, dictionary)), default: "fade", folds: false, doc: "How the pages of this run turn."),
     _e.field("inside", bool, default: false, doc: "There is a deck around this page. Only `player` sets it."),
   ),
   // the frames are the positional arguments, as many as there are; a page
@@ -626,8 +640,8 @@
     orig(frames: bodies, ..args.named())
   },
   display: it => context {
-    let own = _pair(it.transition)
-    let fx = if own == none { _pair(it.turn) } else { own }
+    let own = _checked(_pair(it.transition))
+    let fx = if own == none { _checked(_pair(it.turn)) } else { own }
     // The layout a frame is cut to is the deck's, and the deck builds the frame
     // itself (the show rule in `player`). All a page needs to know is that
     // there is a deck at all, and that is a field a set rule filled, not an
@@ -650,19 +664,16 @@
         "div",
         attrs: (class: "vit-group"),
         {
-          // the rules this page's own settings need, written where the
-          // transition is (see `_sets`); a name alone needs none, and the run's
-          // are `turning`'s to write, once
-          let css = _sets(own)
-          if type(css) == str and css != "" { html.elem("style", css) }
-          it.frames.enumerate().map(((i, body)) => html.elem("section", attrs: attrs(i), stage(body))).join()
+          // the rules the settings need are the player's to write, once for the
+          // deck (see `_sheet`)
+          it.frames.enumerate().map(((i, body)) => html.elem("section", attrs: attrs(i), _stage(body))).join()
           // notes are hidden inside the group (CSS display:none); the runtime
           // reads innerHTML
           if it.note != none { html.elem("aside", attrs: (class: "vit-note"), it.note) }
         },
       )
     } else {
-      for body in it.frames { stage(body) }
+      for body in it.frames { _stage(body) }
     }
   },
 )
@@ -689,15 +700,13 @@
   /// -> content
   ..scope,
 ) = {
-  let p = _pair(transition)
+  // what is wrong with it is said here, where it is written
+  let _ = _checked(_pair(transition))
   assert(scope.named().len() == 0 and scope.pos().len() <= 1, message: "turning takes a transition and, optionally, the pages it applies to")
-  let rule(doc) = {
-    // the rules the run's settings need, once for the run rather than once per
-    // page (see `_sets`); a name alone needs none, and paper needs nothing
-    let css = _sets(p)
-    if type(css) == str and css != "" { context { if target() == "html" { html.elem("style", css) } } }
-    _e.set_(slide, turn: transition)(doc)
-  }
+  // The rules its settings need are written by the player, from what each page
+  // resolved to, so setting the field any other way (`e.set_(slide, turn: …)`)
+  // is the same thing.
+  let rule = _e.set_(slide, turn: transition)
   if scope.pos().len() == 0 { rule } else { rule(scope.pos().first()) }
 }
 
@@ -792,8 +801,9 @@
   fields: (
     _e.field("key", str, required: true, doc: "The name: letters, digits, _ and -."),
     _e.field("body", content, required: true, doc: "What the object is."),
-    _e.field("transition", _e.types.option(_e.types.union(str, dictionary)), default: none, doc: "This object's own enter/leave effect; none folds it into the page."),
-    _e.field("stack", _e.types.option(array), default: none, doc: "Which stack of layers this is one of: (key, index)."),
+    // replaced, not joined, by the one a mark gives (see `slide`)
+    _e.field("transition", _e.types.option(_e.types.union(str, dictionary)), default: none, folds: false, doc: "This object's own enter/leave effect; none folds it into the page."),
+    _e.field("stack", _e.types.option(array), default: none, folds: false, doc: "Which stack of layers this is one of: (key, index)."),
     _e.field("block", bool, default: false, doc: "Hold the identity in an unbreakable block rather than a box."),
     // what the deck says, set for a scope like any field: never an argument
     _e.field("html", bool, default: false, doc: "The document is an HTML one. The deck sets it (`player`)."),
@@ -814,7 +824,7 @@
     let key = it.key
     let stack = it.stack
     let body = it.body
-    let fx = _pair(it.transition)
+    let fx = _checked(_pair(it.transition))
     // `block` is the field here, so the element has to be named through `std`
     let hold = if it.block { std.block.with(breakable: false) } else { std.box }
     // whether this is inside a drawing's states is the drawing's own field
@@ -987,7 +997,30 @@
     t.insert(v.key, (transition: v.transition))
     for b in v.sets { if b not in sets { sets.push(b) } }
   }
-  (table: t, css: sets.map(b => _rule(b.role, b.vars)).join(""))
+  (table: t, sets: sets)
+}
+
+/// The rules the transitions' settings need, one per distinct bundle, for the
+/// whole deck: the bundles every page turns with, as its fields resolved them
+/// (its own `transition`, or the run's `turn`, set rules and all), and the ones
+/// the marks declared. Written once, with the stylesheet, and after deck.css,
+/// so they are what the effects read.
+///
+/// The pages are read back with a query, which on the document's first pass
+/// is empty. Nothing reads the stylesheet back, so that costs no pass.
+/// -> str
+#let _sheet(
+  /// The marks' bundles, from `_marks`.
+  /// -> array
+  sets,
+) = {
+  let all = sets
+  for f in _e.query(slide).map(_e.fields) {
+    let own = _pair(f.transition)
+    let fx = if own == none { _pair(f.turn) } else { own }
+    if fx != none { for b in _bundles(fx) { if b not in all { all.push(b) } } }
+  }
+  all.map(b => _rule(b.role, b.vars)).join("")
 }
 
 /// How far each layer of each stack on this frame has to move so that the point
@@ -1112,12 +1145,18 @@
   /// be built wrong once and the document would take a pass longer to settle.
   let mine = ()
   let open = ()
+  // The declarations whose box is open, as their places in `mine`: a mark or
+  // another declaration inside the box is pushed before the box's far corner
+  // comes, so the corners go to the entry they were put down for, not to the
+  // last one.
+  let boxes = ()
   for m in query(selector.or(
     <vit-frame>, <vit-mark>, <vit-mark-end>, <vit-anchor>, <waapi-decl>, <waapi-at>, <waapi-end>,
   ).before(here())) {
     if m.label == <vit-frame> {
       mine = ()
       open = ()
+      boxes = ()
     } else if m.label == <vit-mark> {
       let v = m.value
       let at = m.location().position()
@@ -1142,6 +1181,7 @@
         ))
       }
     } else if m.label == <waapi-decl> and m.value.placed {
+      boxes.push(mine.len())
       mine.push((
         kind: "decl",
         v: m.value,
@@ -1149,17 +1189,15 @@
         size: none,
         layer: if open.len() > 0 { open.last().layer } else { none },
       ))
-    } else if m.label == <waapi-at> and mine.len() > 0 {
+    } else if m.label == <waapi-at> and boxes.len() > 0 {
       // the corner of the declaration just recorded: it comes right after it
-      let last = mine.pop()
-      last.at = m.location().position()
-      mine.push(last)
-    } else if m.label == <waapi-end> and mine.len() > 0 {
-      // and its far corner, after the body
-      let last = mine.pop()
+      mine.at(boxes.last()).at = m.location().position()
+    } else if m.label == <waapi-end> and boxes.len() > 0 {
+      // and its far corner, after the body and whatever was recorded in it
+      let i = boxes.pop()
       let to = m.location().position()
-      last.size = (width: to.x - last.at.x, height: to.y - last.at.y)
-      mine.push(last)
+      let at = mine.at(i).at
+      mine.at(i).size = (width: to.x - at.x, height: to.y - at.y)
     }
   }
 
@@ -1283,7 +1321,7 @@
   /// -> content
   body,
 ) = {
-  let fx = _pair(transition)
+  let fx = _checked(_pair(transition))
   _bezier(easing)
   assert(theme in (auto, "dark", "light"), message: "theme must be auto, \"dark\" or \"light\"")
   context {
@@ -1313,8 +1351,7 @@
           + _strip(_tween.css)
           + read("web/deck.css")
           + _effects
-          + _sets(fx)
-          + marks.css,
+          + _sheet(marks.sets),
       )
       // the marks and the drawings under this deck are in an HTML document, and
       // the deck gives a declaration that needs a CSS box an element of its own:
@@ -1329,7 +1366,7 @@
       // wrong once and the document would need a pass more to settle. Here it
       // is this function's own argument, right from the first pass.
       let geo = (width: width, height: height, margin: margin)
-      show: _e.show_(stage, it => {
+      show: _e.show_(_stage, it => {
         let body = _e.fields(it).body
         [#metadata(none)<vit-frame>]
         html.elem("div", attrs: (class: "vit-page"), {

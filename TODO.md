@@ -74,9 +74,9 @@ declaration, `e.set_` → `set`, `e.show_` → `show`, `e.get` → `context x.f`
   deep, around twenty. A native `set` nests nothing, and the note on `turning`
   can go.
 - **The record's copy of the effect.** `_marks` reads a mark's effect from the
-  record its display wrote, because that is where set rules have been applied.
-  A native `query(mark)` answers with the resolved fields, and the record can
-  go back to being geometry only.
+  record its display wrote. `e.query(mark)` already answers with the resolved
+  fields (the pages' settings are read that way), so the record could be
+  geometry only, now or with the switch.
 
 What stays is what custom elements do not carry: the corners, the frame
 markers, the labels in the SVG, the compiler probe.

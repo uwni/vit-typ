@@ -88,8 +88,8 @@ A deck takes **two** passes, the floor, by four rules:
 
 1. **The deck builds the page, from its own arguments.** A frame's size decides
    every position inside it, and positions are what the deck queries. So
-   `player` installs `e.show_(stage, …)` with its own width, height and
-   margin, and `slide` only constructs a `stage` per frame. Whether the
+   `player` installs `e.show_(_stage, …)` with its own width, height and
+   margin, and `slide` only constructs a `_stage` per frame. Whether the
    document is HTML at all arrives the same way, as the style `waapi.hosting`
    sets (`copy.html`): `target()` cannot be asked inside a frame, and a state
    answers "paged" on the first pass — which is how `mark` used to take the
@@ -142,16 +142,22 @@ diffed as files. For the count alone, `--timings t.json` and count the
 ## Elements
 
 Everything a document writes is an [`elembic`](https://typst.app/universe/package/elembic/)
-element: `mark`, `anchor`, `slide` and its `stage` in vit, `tween`, `animate`
-and `track` in tween. Their fields are what a set rule sets for a run
+element: `mark`, `anchor` and `slide` in vit (and `_stage`, the frame a slide is
+made of, private by the underscore convention, which is all Typst has: a frame
+no page owns would be one the step counts and the rail walk past),
+`tween`, `animate` and `track` in tween. Their fields are what a set rule sets for a run
 (`e.set_(mark, transition: "rise")`, and `turning` is `e.set_(slide, turn: …)`),
 what a show rule sees (`e.fields(it)`), and what a query reads
 (`e.query(slide)` is where the rail gets its captions). What a host tells the
 content under it is a field of the same elements, set for a scope like any
 other: `hosting` sets `html` and `places` on `tween` and `animate`, `player`
 sets `html` on `mark`, `veil` is `e.set_(mark, veiled: true)` around a `hide`,
-and `tween` sets its own `nested` around its states. No element exists only to
-carry settings: an element is something the document has. Elembic is the prototype of Typst's own
+and `tween` sets `nested` on itself and on `animate` around its states. No
+element exists only to carry settings: an element is something the document
+has. A field that holds a dictionary or a list is declared `folds: false`:
+elembic joins two such values by default, where a native field is replaced,
+and a transition set for a run would otherwise mix its settings into the one a
+page or a mark gives. Elembic is the prototype of Typst's own
 custom elements, and the switch is one to one: `e.element.declare` → the
 native declaration, `e.set_` → `set`, `e.show_` → `show`, `e.get(g => g(x).f)`
 → `context x.f`, `e.query` → `query`, `e.fields(it)` → `it.f`.
@@ -162,9 +168,12 @@ region is, and its name in the SVG. A mark's corners are `place`d metadata
 the baseline and the corner is what a box is placed by; the frame markers
 (`vit-frame`) are where a segment begins; the labels (`vit:key`, `waapi-anim`,
 `tween@n`, `tween-play`) are the SVG export's only channel; `vit-probe` asks
-the compiler a question. The effect a mark ends up with is read from its
-record rather than from `e.query(mark)`, because the record is written by the
-display, where the set rules have already been applied.
+the compiler a question. The rules for transition settings are written once,
+by the player, from what every page and mark resolved to: the pages' through
+`e.query(slide)`, whose fields are the resolved ones (set rules applied), and
+the marks' from their records, which carry the same values. However a page's
+turn was set, `turning` or `e.set_(slide, turn: …)`, its settings reach the
+stylesheet.
 
 Three things elembic's normal mode decides, all read from `element.typ`:
 
@@ -177,7 +186,7 @@ Three things elembic's normal mode decides, all read from `element.typ`:
 - A *rule* (`e.set_`, `e.show_`) wraps the rest of its scope in a `context` and
   a show rule, and Typst stops a show-rule chain at 64. vit and tween therefore
   emit no rule per page, frame or mark: `player` emits a fixed few, and
-  `veil` (`hidden`) and `tween` (`inner`) are scoped to their body. A document
+  `veil` and a tween's states are scoped to their body. A document
   that writes `#show: turning(…)` before page after page is nesting rules
   itself, and runs out around twenty; `turning(…)[…]` and `transition:` do
   not.

@@ -759,7 +759,9 @@
     const src = page?.querySelector(":scope > svg");
     if (!stand || !src) return;
     src.id ||= `vit-src-${i}`;
-    const marks = [...page.querySelectorAll(":scope > [data-vit-at]")];
+    // every region's element, a nested one too: `data-vit-at` is in the
+    // page's units wherever the element sits
+    const marks = [...page.querySelectorAll("[data-vit-at]")];
     const shows = `${i}:${marks.length}`;
     if (stand.dataset.shows === shows) return;
     stand.dataset.shows = shows;
@@ -769,7 +771,7 @@
     stand.replaceChildren(
       svgEl("use", { href: `#${src.id}`, width: w, height: h }),
       ...marks.flatMap((el, k) => {
-        const svg = el.querySelector("svg");
+        const svg = el.querySelector(":scope > svg");
         if (!svg) return [];
         svg.id ||= `${src.id}-m${k}`;
         const [x, y] = el.dataset.vitAt.split(/\s+/).map(Number);

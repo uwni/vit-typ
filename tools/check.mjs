@@ -58,7 +58,7 @@ const geometry = () => p.evaluate(`
     const pg = document.querySelector('.vit-slide.is-active .vit-page');
     const box = pg?.getBoundingClientRect();
     if (!box?.width) { rows.push({ frame: k, marks: null }); continue; }
-    rows.push({ frame: k, marks: [...pg.querySelectorAll(':scope > .vit-mark')].map(m => {
+    rows.push({ frame: k, marks: [...pg.querySelectorAll('.vit-mark')].map(m => {
       const r = m.getBoundingClientRect();
       return {
         key: m.dataset.vitKey ?? null,

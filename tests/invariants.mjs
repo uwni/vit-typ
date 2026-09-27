@@ -26,6 +26,15 @@ const check = (name, ok, detail = "") => results.push({ name, ok: ok === "n/a" ?
 const same = (name, got, want) =>
   check(name, JSON.stringify(got) === JSON.stringify(want), `got ${JSON.stringify(got)}, want ${JSON.stringify(want)}`);
 
+/* Where dist/ puts the package (the version the build reads from
+   typst.toml), and the version of tween that package imports (from the import
+   lib.typ writes, which tween's own manifest need not agree with). Asked only
+   when something is compiled here: checking a deck that is already built
+   needs neither. */
+const VERSION = async () => (await import("../build.mjs")).version();
+const TWEEN = () => /@local\/tween:([0-9.]+)/.exec(readFileSync(join(ROOT, "typst", "lib.typ"), "utf8"))?.[1];
+const PATHMODE = !!process.argv[2];
+
 /* ── the deck under test ────────────────────────────────────────────── */
 const build = async () => {
   /* the fixture imports the package in dist/: built first, or it tests
@@ -372,7 +381,9 @@ try {
         const src = pg?.querySelector(':scope > svg');
         if (!box?.width || !src) continue;
         const [, , w, h] = src.getAttribute('viewBox').split(' ').map(Number);
-        for (const m of pg.querySelectorAll(':scope > .vit-mark')) {
+        // every region's element, a nested one too (inside an animated
+        // element, which carries it)
+        for (const m of pg.querySelectorAll('.vit-mark')) {
           out.marks++;
           const said = m.dataset.vitAt;
           if (!said) { out.noAt++; continue; }
@@ -385,24 +396,33 @@ try {
              of a transition carries a transform. */
           if (!m.dataset.vitKey) continue;
           const [x, y] = said.split(' ').map(Number);
-          const d = m.offsetParent === pg
-            ? Math.max(Math.abs(m.offsetLeft - box.width * x / w),
-                       Math.abs(m.offsetTop - box.height * y / h))
+          // offset from the page, through the element it is nested in if any
+          let ox = 0, oy = 0, e = m;
+          while (e && e !== pg) { ox += e.offsetLeft; oy += e.offsetTop; e = e.offsetParent; }
+          const d = e === pg
+            ? Math.max(Math.abs(ox - box.width * x / w), Math.abs(oy - box.height * y / h))
             : Infinity;
           if (d > 1.5) out.off.push(m.dataset.vitKey + ' by ' + d.toFixed(2) + 'px');
           /* The ink is moved into the element, not drawn again, and the
              element's viewBox is what cuts it out of the page's coordinates:
              a viewBox given the wrong corner leaves the element placed right
-             and its ink drawn back where the page had it. The ink's own box,
-             in the element's units, has to sit inside the viewBox. */
+             and its ink drawn back where the page had it. The centre of the
+             ink's own box, in the element's units, has to be inside the
+             viewBox. Measured still: a drawing that plays inside a mark is
+             paused and set back to its first state for the measurement, and
+             then left as it was. */
           const svg = m.querySelector(':scope > svg');
           if (!svg) { out.empty.push(m.dataset.vitKey); continue; }
+          const anims = svg.getAnimations({ subtree: true });
+          const was = anims.map(a => [a.playState, a.currentTime]);
+          anims.forEach(a => { a.pause(); a.currentTime = 0; });
           const vb = svg.viewBox.baseVal, b = svg.getBBox();
+          anims.forEach((a, i) => { a.currentTime = was[i][1]; if (was[i][0] === 'running') a.play(); });
           if (!b.width && !b.height) continue;
           const cx = b.x + b.width / 2, cy = b.y + b.height / 2;
           if (cx < vb.x || cx > vb.x + vb.width || cy < vb.y || cy > vb.y + vb.height) {
-            out.ink.push(m.dataset.vitKey + ' on frame ' + (k + 1) + ': ink centred at ' + cx.toFixed(0) + ',' + cy.toFixed(0)
-              + ' outside ' + [vb.x, vb.y, vb.width, vb.height].map(v => v.toFixed(0)).join(' '));
+            out.ink.push(m.dataset.vitKey + ' on frame ' + (k + 1) + ': ink at ' + [b.x, b.y, b.width, b.height].map(v => v.toFixed(0)).join(' ')
+              + ', box at ' + [vb.x, vb.y, vb.width, vb.height].map(v => v.toFixed(0)).join(' '));
           }
         }
       }
@@ -474,9 +494,11 @@ try {
         await window.__done(() => window.vit.go(to - 1));
         const real = document.startViewTransition.bind(document); let vit;
         document.startViewTransition = o => (vit = real(o));
-        window.vit.go(to); await vit.ready;
-        const ran = getComputedStyle(document.documentElement, '::view-transition-group(root)').animationDuration;
+        window.vit.go(to);
         document.startViewTransition = real;
+        if (!vit) return { types: [], ran: "no transition" };
+        await vit.ready;
+        const ran = getComputedStyle(document.documentElement, '::view-transition-group(root)').animationDuration;
         await vit.finished.catch(() => { });
         return { types: [...vit.types], ran };
       };
@@ -1275,9 +1297,209 @@ try {
     check("the sweep actually transitioned", vit.started > 8, `${vit.started} transitions`);
   }
 
+  /* A field set for a scope is replaced by the one an element gives, not mixed
+     with it: a run inside a run turns the inner way only, and a mark's own
+     transition drops the settings of the one set around it. elembic joins two
+     dictionaries by default; a native field would not. */
+  {
+    const r = await page.evaluate(`
+      const all = [...document.querySelectorAll('.vit-deck .vit-slide')];
+      const at = t => { const i = all.findIndex((s, k) => window.vit.title(k) === t); return i < 0 ? null : all[i].dataset.transition; };
+      return { inner: at('Inner run'), fields: at('Fields') };`);
+    const fixture = r.inner != null && r.fields != null;
+    const table = /const vitMarks = (\{[\s\S]*?\});<\/script>/.exec(html);
+    let marks = {};
+    try { marks = JSON.parse(table?.[1] ?? "{}"); } catch { }
+    check("a run inside a run turns the inner way, not a mix of the two",
+      !fixture ? "n/a" : r.inner === "enter-rise leave-rise", `Inner run: ${r.inner}`);
+    check("a mark's own transition replaces the one set for its scope, settings and all",
+      !fixture ? "n/a" : marks.mixed?.transition === "enter-zoom leave-fade" && marks.given?.transition === "enter-rise leave-rise set-duration-400ms",
+      `mixed ${JSON.stringify(marks.mixed)}, given ${JSON.stringify(marks.given)}`);
+    /* The settings of every page are written once, by the deck, from what the
+       page resolved to, however its turn was set. */
+    const t = await page.evaluate(`
+      window.vit.mode = 'present'; await window.__settle(300);
+      const all = [...document.querySelectorAll('.vit-deck .vit-slide')];
+      const f = all.findIndex((s, i) => window.vit.title(i) === 'Fields');
+      if (f < 1) return null;
+      await window.__done(() => window.vit.go(f - 1));
+      const real = document.startViewTransition.bind(document); let vit;
+      document.startViewTransition = o => (vit = real(o));
+      window.vit.go(f);
+      document.startViewTransition = real;
+      if (!vit) return { none: true, transition: all[f].dataset.transition ?? null };
+      await vit.ready;
+      const ran = getComputedStyle(document.documentElement, '::view-transition-group(root)').animationDuration;
+      await vit.finished.catch(() => { });
+      return { types: [...vit.types], ran };`);
+    check("a turn set on the field directly has its settings in the stylesheet",
+      t === null ? "n/a" : !t.none && Math.abs(parseFloat(t.ran) * 1000 - 250) < 1 && t.types.includes("set-duration-250ms"),
+      JSON.stringify(t));
+  }
+
+  /* A box inside a box. A declaration's two corners go to the box they were put
+     down for, whatever was recorded inside it in between (a mark, another box):
+     each element is the layout's box for what it holds, and an inner box lies
+     inside its outer one. And what is inside an animated element moves with
+     it: the inner region's element is inside the outer's, not beside it, so the
+     outer keyframes carry the inner ink. */
+  {
+    const r = await page.evaluate(`
+      const all = [...document.querySelectorAll('.vit-deck .vit-slide')];
+      const f = all.findIndex((s, i) => window.vit.title(i) === 'Boxes');
+      if (f < 0) return null;
+      await window.__done(() => window.vit.go(f));
+      await window.__settle(200);
+      const ink = el => { const g = el.querySelector(':scope > svg'); const b = g?.getBBox(); return !!b && b.width > 0 && b.height > 0; };
+      const box = el => el.dataset.vitBox.split(' ').map(Number);
+      const anims = [...all[f].querySelectorAll('waapi-anim.vit-mark')];
+      return {
+        anims: anims.map(w => ({ box: box(w), running: w.getAnimations().length, ink: ink(w),
+          holds: [...w.querySelectorAll('.vit-mark')].some(ink), inside: !!w.parentElement.closest('waapi-anim') })),
+        boxed: (() => { const m = all[f].querySelector('.vit-mark[data-vit-key=boxed]'); return m && { carried: !!m.parentElement.closest('waapi-anim'), ink: ink(m) }; })(),
+      };`);
+    const inner = r?.anims.find(a => a.inside), outer = r?.anims.find(a => !a.inside && a.holds && a.ink);
+    const within = (a, b) => a.box[0] >= b.box[0] && a.box[1] >= b.box[1]
+      && a.box[0] + a.box[2] <= b.box[0] + b.box[2] + 0.01 && a.box[1] + a.box[3] <= b.box[1] + b.box[3] + 0.01;
+    check("a box inside a box is the layout's box for what it holds",
+      r === null ? "n/a" : r.anims.length === 3 && !!inner && !!outer && within(inner, outer) && outer.box[2] > inner.box[2] + 1,
+      JSON.stringify(r?.anims.map(a => a.box)));
+    check("and what is inside an animated element moves with it",
+      r === null ? "n/a" : r.anims.every(a => a.running > 0 && (a.ink || a.holds)) && r.boxed?.carried && r.boxed?.ink && !!inner,
+      JSON.stringify(r));
+  }
+
+  /* Every settings word the markup uses, on a page's frames or in the marks'
+     table, names a rule the deck's stylesheet has: the deck writes them all,
+     once, from what the pages and the marks resolved to. */
+  {
+    const sheet = /<style id="vit-style">([\s\S]*?)<\/style>/.exec(html)?.[1] ?? "";
+    const table = /const vitMarks = (\{[\s\S]*?\});<\/script>/.exec(html)?.[1] ?? "{}";
+    const words = new Set([...html.matchAll(/data-transition="([^"]*)"/g), ...table.matchAll(/"transition": "([^"]*)"/g)]
+      .flatMap(m => m[1].split(" ")).filter(w => w.startsWith("set-")));
+    const missing = [...words].filter(w => !sheet.includes("(" + w + ")") && !sheet.includes("(." + w + ")"));
+    check("every settings word in the markup has its rule in the stylesheet", words.size > 0 && missing.length === 0,
+      `${words.size} words, missing: ${missing.join(" ")}`);
+  }
+
+  /* Played drawings are found by their place among the labelled groups, and
+     moving a marked region out of the page changes that place: each drawing
+     has to keep playing with its own options. */
+  {
+    const r = await page.evaluate(`
+      const all = [...document.querySelectorAll('.vit-deck .vit-slide')];
+      const f = all.findIndex((s, i) => window.vit.title(i) === 'Two played');
+      if (f < 0) return null;
+      await window.__done(() => window.vit.go(f));
+      await window.__settle(300);
+      const out = {};
+      for (const a of document.getAnimations()) {
+        const g = a.effect?.target?.closest?.('[data-typst-label^="tween:"]');
+        if (g) (out[g.getAttribute("data-typst-label")] ??= []).push(a.effect.getTiming().duration);
+      }
+      return out;`);
+    check("each drawing that plays keeps its own options when a region is moved",
+      r === null ? "n/a" : r["tween:slow"]?.length > 0 && r["tween:slow"].every(d => d === 5000)
+        && r["tween:fast"]?.length > 0 && r["tween:fast"].every(d => d === 300),
+      JSON.stringify(r));
+  }
+
   check("the page reported nothing", page.errors.length === 0, page.errors.slice(0, 3).join(" | "));
+} catch (e) {
+  /* A check that throws (a transition that never started, a page the deck does
+     not have) ends the browser part here; what was found so far still counts. */
+  check("the browser checks ran to the end", false, String(e?.stack ?? e).split("\n").slice(0, 3).join(" | "));
 } finally {
   page.close();
+}
+
+/* ── what must not compile, and tween on its own ─────────────────────
+   Small documents written for the occasion, compiled with the same typst. A
+   refusal has to say what is wrong; tween, used without vit, has to work the
+   way its README says, in the browser and on paper. */
+if (PATHMODE) {
+  for (const name of ["waapi.animate inside a tween's states is refused, and says why",
+    "a frame on its own is not something a deck can write",
+    "tween on its own plays and animates in an HTML document",
+    "a field tween gives replaces the one set for its scope",
+    "tween under a host shows its still on paper"]) check(name, "n/a");
+} else {
+  const dir = mkdtempSync(join(tmpdir(), "vit-docs-"));
+  const lib = join(ROOT, "dist", await VERSION(), "lib.typ");
+  const tw = TWEEN();
+  const compile = (name, src, ...args) => {
+    const f = join(dir, name);
+    writeFileSync(f, src);
+    const out = f.replace(/\.typ$/, args.includes("html") ? ".html" : ".pdf");
+    const run = spawnSync("typst", ["compile", "--root", "/", ...(args.includes("html") ? ["--features", "html"] : []), f, out], { encoding: "utf8" });
+    return { ok: run.status === 0, err: (run.stderr ?? "").split("\n").find(l => l.startsWith("error")) ?? "", out };
+  };
+  const deck = body => `#import "${lib}": *\n#import "@local/tween:${tw}": tween, waapi\n#show: deck.with(title: "t", width: 640pt, height: 360pt)\n${body}\n`;
+
+  const inStates = compile("instates.typ", deck(`#slide[#tween(waapi.animate(keyframes: ((opacity: 0), (opacity: 1)))[#box(width: 40pt, height: 30pt)], box(width: 50pt, height: 30pt))]`), "html");
+  check("waapi.animate inside a tween's states is refused, and says why",
+    !inStates.ok && /cannot be inside the states of a tween/.test(inStates.err), inStates.err || "compiled");
+  const stage = compile("stage.typ", deck(`#stage[x]`), "html");
+  /* `_stage` is private by the package's convention only: Typst exports every
+     binding, and an underscore says "not yours". The public name is gone. */
+  check("a frame on its own is not something a deck can write",
+    !stage.ok && /unknown variable `stage`/.test(stage.err), stage.err || "compiled");
+
+  /* tween without vit: the README's setup, a drawing that plays, an element
+     that animates, and a drawing inside a frame of the document's own */
+  const solo = `#import "@local/tween:${tw}" as tw
+#import "@preview/elembic:1.1.1" as e
+#html.elem("style", tw.css)
+#html.elem("script", tw.js)
+#show: tw.host
+#let sq(w) = box(width: w, height: 20pt, fill: blue)
+#tw.tween(sq(10pt), sq(30pt), play: (duration: 700))
+#tw.waapi.animate(keyframes: ((opacity: 0), (opacity: 1)), duration: 600)[#html.frame(circle(radius: 8pt))]
+#html.frame(tw.tween(sq(10pt), sq(20pt), sq(30pt), name: "inframe"))
+#{
+  show: e.set_(tw.tween, play: (duration: 111, iterations: 3))
+  show: e.set_(tw.waapi.animate, keyframes: ((opacity: 0.5),), easing: "linear")
+  tw.tween(sq(10pt), sq(20pt), name: "own", play: (duration: 222))
+  tw.waapi.animate(keyframes: ((opacity: 0), (opacity: 1)), easing: (0.2, 0, 0.8, 1), name: "own")[#html.frame(circle(radius: 4pt))]
+}
+`;
+  const web = compile("solo.typ", solo, "html");
+  let ran = null;
+  if (web.ok) {
+    const p3 = await open({ width: 1000, height: 700, port: 9356 });
+    try {
+      await p3.goto("file://" + web.out, "tween-play");
+      ran = await p3.evaluate(`await new Promise(r => setTimeout(r, 600));
+        return { play: document.querySelector("tween-play").getAnimations({ subtree: true }).length,
+                 anim: document.querySelector("waapi-anim").getAnimations().length, errors: 0 };`);
+      ran.errors = p3.errors.length;
+    } finally { p3.close(); }
+  }
+  check("tween on its own plays and animates in an HTML document",
+    web.ok && ran?.play > 0 && ran?.anim > 0 && ran.errors === 0, web.err || JSON.stringify(ran));
+  /* A dictionary or a list a drawing gives replaces the one set for its scope,
+     as a native field would: nothing of the scope's is mixed in. */
+  const built = web.ok ? readFileSync(web.out, "utf8") : "";
+  const specs = [...built.matchAll(/<(tween-play|waapi-anim) data-spec="([^"]*)"/g)].map(m => JSON.parse(m[2].replace(/&quot;/g, '"')));
+  const own = specs.filter(x => x.duration === 222 || x.name === "own");
+  check("a field tween gives replaces the one set for its scope",
+    own.length === 2 && own.some(x => JSON.stringify(x) === '{"duration":222}')
+      && own.some(x => x.name === "own" && x.keyframes.length === 2 && x.easing.length === 4),
+    JSON.stringify(own));
+  /* On paper the host says nothing: a drawing shows its still, not its states
+     stacked. The stacked states are the labelled boxes; the still is not. A
+     document of drawings only, so that what is counted is the drawings. */
+  const f = join(dir, "paper.typ");
+  writeFileSync(f, `#import "@local/tween:${tw}" as tw
+#show: tw.host
+#let sq(w) = box(width: w, height: 20pt, fill: blue)
+#tw.tween(sq(10pt), sq(30pt))
+#tw.tween(sq(10pt), sq(20pt), sq(30pt), play: (duration: 500))
+`);
+  const stacked = spawnSync("typst", ["eval", "--root", "/", "--features", "html", "--in", f, "--target", "paged",
+    'query(label("tween@1")).len()'], { encoding: "utf8" });
+  check("tween under a host shows its still on paper",
+    stacked.status === 0 && stacked.stdout.trim() === "0", stacked.stdout.trim() || (stacked.stderr ?? "").split("\n")[0]);
 }
 
 /* The chrome is written against the deck and the deck knows nothing of it, so
