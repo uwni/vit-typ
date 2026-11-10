@@ -548,7 +548,7 @@
   }
   slide(
     title: "Assemblies: layers",
-    note: [When X's layer arrives the square glides over as one picture, because it *is* one picture: its own layer, laid out as the whole diagram with X hidden, so it sits exactly where the whole diagram puts it. It is held at the point it names (`pbA`) while its box grows around it, and the PDF shows the same diagram.],
+    note: [When X's layer arrives the square glides over as one picture, because it *is* one picture: its own layer, laid out as the whole diagram with X hidden, so it sits exactly where the whole diagram puts it. While its box grows around it, it is held by the first thing fletcher draws for it, which the deck anchors on its own, and the PDF shows the same diagram.],
     ..reveal(3, (step, at) => lesson(
       "Assemblies: layers",
       [A group interpolates its *box* and cross-fades its two *pictures*. What is inside them is never moved. So what moves has to be one picture.],
@@ -588,7 +588,7 @@
           edge((-1, -1), (0, 0), mark("pbU", transition: "wipe-right")[$exists!$], "-->")
         },
       ))),
-      when: [`reveal` keeps a picture from being re-laid-out; `layers` is for what arrives *outside* it. The layers are parts of one drawing; a layer that stays is held at a point named in it.],
+      when: [`reveal` keeps a picture from being re-laid-out; `layers` is for what arrives *outside* it. The layers are parts of one drawing; a layer that stays is held by an anchor the deck finds itself.],
     )),
   )
 

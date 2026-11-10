@@ -13,5 +13,7 @@
     attrs: (class: "vit-trail", "aria-hidden": "true"),
     range(_segments).map(_ => html.elem("path")).join(),
   )
+  // Persistent strokes are session content, created by the chrome as needed.
+  html.elem("svg", attrs: (class: "vit-strokes", "aria-hidden": "true"))
   html.div(class: "vit-laser", "")
 }

@@ -113,7 +113,7 @@
       const thumbnail = thumbnails[groups.length];
       const caption = thumbnail?.querySelector(".vit-cap span");
       const group = {
-        element, thumbnail,
+        element, thumbnail, index: groups.length,
         stand: thumbnail?.querySelector(".vit-stand"),
         title: caption ? caption.textContent.trim() : "",
         from: groupOfFrame.length, to: groupOfFrame.length,
@@ -160,24 +160,38 @@
      one thumbnail shows, so it calls syncRail() alone rather than redrawing
      every frame's class on every pointer move. */
   let held = false;   // the pointer is someone else's for now: see vit.hold
+  let renderedFrame = -1, deckWidth = null, boxDirty = true;
 
   const render = (scroll = false) => {
-    root.dataset.mode = mode;
-    slides.forEach((slide, frame) => {
-      slide.classList.toggle("is-active", frame === current);
-      if (frame !== current) halt(frame);
-      runAnimations(frame);
-    });
+    const changing = root.dataset.mode !== mode;
+    if (changing) root.dataset.mode = mode;
+    if (renderedFrame !== current) {
+      if (renderedFrame >= 0) {
+        slides[renderedFrame].classList.remove("is-active");
+        halt(renderedFrame);
+        runAnimations(renderedFrame);
+      }
+      slides[current].classList.add("is-active");
+      renderedFrame = current;
+    }
+    runAnimations(current);
     syncRail(scroll);
     /* and the ground under the deck, which is the same page by another route:
        what it shows is what the deck shows, so a frame in which the deck is
        captured and its snapshot is not up yet is not a hole */
-    point(plate, current);
+    if (mode === "desk") point(plate, current);
     /* The zoom's lens is a quarter of the page, and only the browser knows how
        wide it came out. Drawn from the state here rather than chased whenever
        the box changes: a custom property on the root costs the whole document
        a recalculation, and the desk's boundaries are draggable. */
-    root.style.setProperty("--vit-box", `${deck.clientWidth}px`);
+    if (changing || boxDirty) {
+      const width = deck.clientWidth;
+      if (width !== deckWidth) {
+        deckWidth = width;
+        root.style.setProperty("--vit-box", `${width}px`);
+      }
+      boxDirty = false;
+    }
     /* said out for whatever is drawn from the state and is not the deck's:
        the toolbar's counter, the notes beside the page, a speaker view */
     deck.dispatchEvent(new CustomEvent("vit:drawn", { detail: { index: current, step: at(current), mode } }));
@@ -224,26 +238,29 @@
      move, so the rail does not jump. Hovering a dot passes neither: a preview
      must leave the rail where the reader put it. */
   const syncRail = (scroll = false) => {
+    if (!rail || current < 0) return;
+    const selected = groups[groupOfFrame[current]];
+    const preview = peeked ? groups[groupOfFrame[peeked.frame]] : null;
+    const previous = railCurrent, previousPreview = railPeek;
+    const changing = railMode !== mode;
+    railCurrent = selected;
+    railPeek = preview;
+    railMode = mode;
+    if (previous !== selected) previous?.thumbnail?.classList.remove("is-here");
+    selected.thumbnail?.classList.add("is-here");
+    if (presenting()) return;
+    if (scroll) selected.thumbnail?.scrollIntoView({ block: scroll === "center" ? "center" : "nearest" });
+    // A mode change must have its pictures before its first paint, even if the
+    // observer has not delivered an entry yet. Ordinary moves use its set.
+    if (changing) primeThumbnails();
+    warmThumbnails.clear();
+    for (const group of visibleThumbnails) warmThumbnail(group);
+    warmThumbnail(selected);
+    if (preview) warmThumbnail(preview);
+    if (previous) warmThumbnails.add(previous);
+    if (previousPreview) warmThumbnails.add(previousPreview);
     const now = positionIndex(current);
-    groups.forEach((group, groupIndex) => {
-      if (!group.thumbnail) return;
-      const here = groupOfFrame[current] === groupIndex;
-      const peekHere = peeked && groupOfFrame[peeked.frame] === groupIndex;
-      point(group.stand, peekHere ? peeked.frame : here ? current : group.to - 1);
-      group.thumbnail.classList.toggle("is-here", here);
-      if (scroll && here && !presenting()) {
-        group.thumbnail.scrollIntoView({ block: scroll === "center" ? "center" : "nearest" });
-      }
-      /* Dots show progress, not position: everything passed is solid, the current
-         one a notch brighter. The same rule applies to every page: pages behind
-         us are fully solid, pages ahead fully hollow. */
-      group.dots?.forEach((dot, dotIndex) => {
-        const position = group.positions[dotIndex];
-        dot.classList.toggle("is-on", position.index <= now);
-        dot.classList.toggle("is-now", position.index === now);
-        dot.classList.toggle("is-peek", !!peekHere && position.frame === peeked.frame && position.at === peeked.at);
-      });
-    });
+    for (const group of warmThumbnails) syncThumbnail(group, now);
   };
 
   /* The dots pair off with the page's positions in order: the nth dot is the
@@ -319,9 +336,11 @@
       const source = Math.floor((occurrence * sourceCount) / count);
       let element;
       if (used.has(source)) {
+        const slide = elements[source].closest(".vit-slide");
         element = elements[source].cloneNode(true);
         elements[source].parentNode.insertBefore(element, elements[source].nextSibling);
-        undo.push(() => element.remove());
+        invalidatePoint(slide);
+        undo.push(() => { element.remove(); invalidatePoint(slide); });
       } else {
         element = elements[source];
         used.add(source);
@@ -372,9 +391,9 @@
      drawing with the other layers hidden, so a layer that is on two frames
      around different company keeps what it draws and changes its box. A group
      interpolates its box, and each image stretched into it would smear. So a
-     layer on both frames is pinned: both images at their own size, held at a
-     named point the layer has on both (the Typst side lists a layer's points,
-     data-vit-points, its own before the hidden ones).
+     layer on both frames is pinned: both images at their own size, held at the
+     anchor the Typst side put in the layer (data-vit-anchor), which is the
+     same point of the layer on every frame it is on.
 
      The group moves and resizes its box with one easing, so an image placed at
      object-position p = Δa / Δs along an axis (a: the point's offset in the
@@ -385,27 +404,23 @@
      that, so there the images get an animation of their own that moves them by
      e(t)·Δa, started with the group's and eased like it.
 
-     Positions are the page's units (data-vit-box, data-vit-points), which the
+     Positions are the page's units (data-vit-box, data-vit-anchor), which the
      percentages do not care about. The pixels the stage shows a unit as are
      read off the element leaving, which is on the stage while this runs. */
-  const pointsOf = element => (element.dataset.vitPoints ?? "").split(";").filter(Boolean)
-    .map(entry => { const [key, x, y] = entry.split(" "); return [key, +x, +y]; });
+  const anchorOf = element => element.dataset.vitAnchor.split(" ").map(Number);
   const boxOf = element => element.dataset.vitBox.split(" ").map(Number);
   const pin = (from, to, undo, ready) => {
-    const entering = new Map([...to.querySelectorAll(".vit-mark[data-vit-points]")]
+    const entering = new Map([...to.querySelectorAll(".vit-mark[data-vit-anchor]")]
       .map(element => [element.style.viewTransitionName, element]));
     const rules = [];
-    for (const leaving of from.querySelectorAll(".vit-mark[data-vit-points]")) {
+    for (const leaving of from.querySelectorAll(".vit-mark[data-vit-anchor]")) {
       const transitionName = leaving.style.viewTransitionName;
       const arriving = entering.get(transitionName);
       if (!arriving || !transitionName || transitionName === "none") continue;
-      const before = new Map(pointsOf(leaving).map(([key, x, y]) => [key, [x, y]]));
-      const shared = pointsOf(arriving).find(([key]) => before.has(key));
-      if (!shared) continue;
       const leavingBox = boxOf(leaving), arrivingBox = boxOf(arriving);
+      const before = anchorOf(leaving), after = anchorOf(arriving);
       const axes = [0, 1];
-      const pointShift = axes.map(axis =>
-        (shared[1 + axis] - arrivingBox[axis]) - (before.get(shared[0])[axis] - leavingBox[axis]));
+      const pointShift = axes.map(axis => (after[axis] - arrivingBox[axis]) - (before[axis] - leavingBox[axis]));
       const sizeChange = axes.map(axis => arrivingBox[2 + axis] - leavingBox[2 + axis]);
       if (sizeChange.every(value => value === 0) && pointShift.every(value => value === 0)) continue;   // nothing moves inside: an ordinary morph
       const fraction = axes.map(axis => sizeChange[axis] !== 0 ? pointShift[axis] / sizeChange[axis] : 0.5);
@@ -536,6 +551,7 @@
   /* Cut a running step short. The new state already rests on its own
      attributes, so cancelling is jumping to the end. */
   const halt = frame => {
+    if (!stepCount(frame)) return;
     for (const animation of waapi.of(slides[frame], STEP)) animation.cancel();
     for (const restore of owed[frame] ?? []) restore();
     owed[frame] = [];
@@ -553,8 +569,11 @@
      is one writer of it. Step animations are the deck's own; halt() cancels
      those. */
 
+  const liveOfFrame = [];
   const runAnimations = frame => {
     const live = frame === current && !busy && mode !== "overview" && !reduced.matches;
+    if (liveOfFrame[frame] === live) return;
+    liveOfFrame[frame] = live;
     for (const animation of waapi.of(slides[frame])) {
       if (animation.id !== STEP) live ? animation.play() : animation.pause();
     }
@@ -589,6 +608,7 @@
     };
     pendingUndo = flush;
     busy++;
+    runAnimations(current);
     const viewTransition = document.startViewTransition({ update: () => update(pendingUndo === flush), types });
     /* Overtaking one is how the player answers a presenter pressing faster than
        the deck moves, so the skip it rejects with is expected, not a fault. */
@@ -639,12 +659,22 @@
   const move = (where, done) => {
     const to = clamp(where.frame ?? want), toMode = where.mode ?? mode, was = mode;
     const turning = to !== want, changing = toMode !== was;
+    /* A click on the current preview commits the picture already shown. It
+       must neither restore the old step on leave nor replay its animation. */
+    if (!turning && !changing && to === current && peeked?.frame === to && where.step === peeked.at) {
+      const moved = peeked.was !== peeked.at;
+      peeked = null;
+      if (moved) { announce(true); moveDone(to); }
+      else syncRail();
+      done?.();
+      return;
+    }
+    unpeek();
     if (!turning && !changing) {
       if (where.step != null) stepTo(to, where.step);
       done?.();
       return;
     }
-    unpeek();
     want = to;
     mode = toMode;
     stepTo(to, where.step ?? (turning ? 0 : at(to)), true);
@@ -740,12 +770,53 @@
   };
   const tap = fraction => { if (fraction.x < 1 / 3) previous(); else next(); };
 
+  /* Captured elements stop being hit-tested, but pointer coordinates still
+     arrive at the document. Keep the stage and its exclusions at layout
+     changes, not on every wheel event. The exclusions keep a link, a code
+     block, or furniture over the stage from turning into a navigation area
+     just because the browser currently reports <html> for its target. */
+  const INTERACTIVE = "a, button, input, select, textarea, pre, table, [contenteditable]";
+  let inputBounds = null, inputBlocks = [], inputFrame = -1, inputMode = null;
+  const cacheInputBounds = (force = false) => {
+    if (!force && inputFrame === current && inputMode === mode) return;
+    inputFrame = current;
+    inputMode = mode;
+    inputBounds = deck.getBoundingClientRect();
+    const candidates = [
+      ...(slides[current]?.querySelectorAll(INTERACTIVE) ?? []),
+      ...[...document.body.children].filter(element => element !== deck && !element.contains(deck)),
+    ];
+    inputBlocks = candidates.flatMap(element => {
+      const style = getComputedStyle(element);
+      if (style.display === "none" || style.visibility !== "visible" || style.pointerEvents === "none") return [];
+      return [...element.getClientRects()].filter(bounds => bounds.width > 0 && bounds.height > 0)
+        .map(bounds => ({ element, bounds }));
+    });
+  };
+  const fractionIn = (pointer, bounds) => {
+    if (!bounds?.width || !bounds.height) return null;
+    const x = (pointer.clientX - bounds.left) / bounds.width;
+    const y = (pointer.clientY - bounds.top) / bounds.height;
+    return x >= 0 && x <= 1 && y >= 0 && y <= 1 ? { x, y } : null;
+  };
+  const locate = (clientX, clientY) => {
+    const pointer = { clientX, clientY };
+    return blockedPoint(pointer) ? null : fractionIn(pointer, inputBounds);
+  };
+  // A dialog may close without a layout change or another pointer press.
+  // Its live `open` flag keeps a cached modal rectangle from blocking ink.
+  const blockedPoint = pointer => inputBlocks.some(({ element, bounds }) =>
+    (element.localName !== "dialog" || element.open) && fractionIn(pointer, bounds));
+  const capturedPointer = event => busy && !inOverview()
+    && (event.target === root || event.target === document.body)
+    && !blockedPoint(event);
+
   /* Clicking the page: the left third goes back, the rest forward. Anything
      the layout put there that answers a click of its own is left alone. */
   const onDeckClick = event => {
-    if (event.target.closest("a, button, input, select, textarea, pre, table")) return;
+    if (event.defaultPrevented || event.target.closest(INTERACTIVE)) return;
     if (held && event.pointerType !== "mouse") return;   // pointing by touch is not a page turn
-    const fraction = fractionOf(event, deck);
+    const fraction = fractionIn(event, inputBounds);
     if (fraction) tap(fraction);
   };
 
@@ -776,23 +847,27 @@
     if (Math.abs(deltaX) > 44 && Math.abs(deltaX) > Math.abs(deltaY)) (deltaX < 0 ? next : previous)();
   };
 
-  /* Wheel navigation: down is forward, up is back. A mouse wheel notch is
-     deltaY≈100, one notch one position; a trackpad gesture is a burst of small
-     deltas, accumulated until a threshold, then reset and cooled down for
-     300ms so the gesture's inertia mostly lands in the cool-down. In the
-     overview the wheel scrolls the grid. The main deck and the speaker
-     preview share wheel(). */
-  let wheelTotal = 0, wheelAt = 0;
+  /* Navigation consumes distance, never elapsed time. Small trackpad deltas
+     add up to 40px; reversing clears the old direction's remainder. Each
+     event can turn at most one position, even a very large delta, and only
+     its sub-threshold remainder carries over. That keeps a strong event from
+     jumping several pages while consecutive mouse notches act immediately.
+     The speaker preview and vit.wheel use the same accumulator. */
+  let wheelTotal = 0, wheelDirection = 0;
   const wheel = event => {
-    const now = Date.now();
-    if (now - wheelAt < 300) { wheelTotal = 0; return; }
-    wheelTotal += event.deltaY;
+    if (event.ctrlKey || !Number.isFinite(event.deltaY) || !event.deltaY) return;
+    const units = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? inputBounds?.height || innerHeight : 1;
+    const delta = event.deltaY * units, direction = Math.sign(delta);
+    if (direction !== wheelDirection) wheelTotal = 0;
+    wheelDirection = direction;
+    wheelTotal += delta;
     if (Math.abs(wheelTotal) < 40) return;
-    wheelAt = now;
-    if (wheelTotal > 0) next(); else previous();
-    wheelTotal = 0;
+    wheelTotal %= 40;
+    (direction > 0 ? next : previous)();
   };
-  const onWheel = event => { if (!inOverview() && fractionOf(event, deck)) wheel(event); };
+  const onWheel = event => {
+    if (!event.defaultPrevented && !inOverview() && !event.target.closest(INTERACTIVE) && fractionIn(event, inputBounds)) wheel(event);
+  };
 
   /* "#3" = page 3, first position; "#3.4" = page 3, fourth position (frames and steps flattened) */
   const fromHash = () => {
@@ -805,14 +880,20 @@
 
   const initializeInput = () => {
     document.addEventListener("keydown", onKey);
-    /* Each root hears only what is its own: the browser routes the event, so a
-       dialog's click, a toolbar button and the margin beside the stage never
-       arrive here at all, and neither has to ask what mode we are in. */
+    deck.addEventListener("vit:drawn", () => cacheInputBounds());
+    new ResizeObserver(() => cacheInputBounds(true)).observe(deck);
+    addEventListener("resize", () => cacheInputBounds(true));
+    document.addEventListener("scroll", () => cacheInputBounds(true), true);
+    document.addEventListener("pointerdown", () => { if (!busy) cacheInputBounds(true); }, true);
+    /* Normal events stay on their own roots. Only the browser's missing
+       snapshot target gets a coordinate fallback, once, at the document. */
     deck.addEventListener("click", onDeckClick);
+    document.addEventListener("click", event => { if (capturedPointer(event)) onDeckClick(event); });
     rail?.addEventListener("click", onRailClick);
     deck.addEventListener("touchstart", onTouchStart, { passive: true });
     deck.addEventListener("touchend", onTouchEnd, { passive: true });
     deck.addEventListener("wheel", onWheel, { passive: true });
+    document.addEventListener("wheel", event => { if (capturedPointer(event)) onWheel(event); }, { passive: true });
     /* follow the address bar (replaceState does not fire this, so our own writes don't loop back) */
     addEventListener("hashchange", () => goto(fromHash()));
   };
@@ -821,8 +902,12 @@
 
   /* Which face of a page a mode shows: the page itself in the deck, or the
      picture of it in the rail. */
-  const face = (groupIndex, forMode) =>
-    (forMode === "overview" ? groups[groupIndex].stand : groups[groupIndex].element);
+  const face = (groupIndex, forMode) => {
+    if (forMode !== "overview") return groups[groupIndex].element;
+    // The transition's target is known synchronously; it must not wait for an
+    // observer, including when a dot chose a frame of another page.
+    return ensureThumbnail(groupIndex, groupOfFrame[want] === groupIndex ? want : undefined);
+  };
 
   const toggleOverview = () => move({ mode: inOverview() ? "present" : "overview" });
   const toggleDesk = () => move({ mode: atDesk() ? "present" : "desk" });
@@ -844,6 +929,79 @@
     plate = document.querySelector(".vit-plate");
   };
 
+  const visibleThumbnails = new Set(), warmThumbnails = new Set();
+  let railCurrent = null, railPeek = null, railMode = null, thumbnailObserver = null;
+  const thumbnailFrame = group => peeked && groupOfFrame[peeked.frame] === group.index
+    ? peeked.frame : groupOfFrame[current] === group.index ? current : group.to - 1;
+  const ensureThumbnail = (groupIndex, frame) => {
+    const group = groups[groupIndex];
+    point(group.stand, frame ?? thumbnailFrame(group));
+    return group.stand;
+  };
+  const warmThumbnail = group => {
+    for (let index = Math.max(0, group.index - 1); index <= Math.min(groupCount - 1, group.index + 1); index++) {
+      warmThumbnails.add(groups[index]);
+    }
+  };
+  const syncThumbnail = (group, now) => {
+    if (!group.thumbnail) return;
+    const here = group.index === groupOfFrame[current];
+    const preview = peeked && group.index === groupOfFrame[peeked.frame];
+    point(group.stand, thumbnailFrame(group));
+    group.thumbnail.classList.toggle("is-here", here);
+    // Off-screen dots catch up when their thumbnail enters the warm set.
+    group.dots?.forEach((dot, index) => {
+      const position = group.positions[index];
+      dot.classList.toggle("is-on", position.index <= now);
+      dot.classList.toggle("is-now", position.index === now);
+      dot.classList.toggle("is-peek", !!preview && position.frame === peeked.frame && position.at === peeked.at);
+    });
+  };
+  const primeThumbnails = () => {
+    visibleThumbnails.clear();
+    if (!thumbnailObserver) {
+      for (const group of groups) if (group.thumbnail) visibleThumbnails.add(group);
+      return;
+    }
+    const bounds = rail.getBoundingClientRect();
+    const left = Math.max(-240, atDesk() ? bounds.left : -240);
+    const right = Math.min(innerWidth + 240, atDesk() ? bounds.right : innerWidth + 240);
+    const top = Math.max(-240, atDesk() ? bounds.top : -240);
+    const bottom = Math.min(innerHeight + 240, atDesk() ? bounds.bottom : innerHeight + 240);
+    // Read the newly arranged rail once on mode entry, before any thumbnails
+    // are changed. Thereafter scrolling is reported by IntersectionObserver.
+    for (const group of groups) {
+      const box = group.thumbnail?.getBoundingClientRect();
+      if (box?.width && box.height && box.right >= left && box.left <= right && box.bottom >= top && box.top <= bottom) {
+        visibleThumbnails.add(group);
+      }
+    }
+  };
+  const initializeThumbnails = () => {
+    if (!rail) return;
+    if (typeof IntersectionObserver !== "function") {
+      for (const group of groups) if (group.thumbnail) visibleThumbnails.add(group);
+      return;
+    }
+    const owners = new WeakMap();
+    // A viewport root also respects the rail's scroll clipping at the desk.
+    // In the overview the rail grows with the document, so rooting at the rail
+    // itself would incorrectly treat every page as visible.
+    thumbnailObserver = new IntersectionObserver(entries => {
+      for (const entry of entries) {
+        const group = owners.get(entry.target);
+        if (entry.isIntersecting) visibleThumbnails.add(group);
+        else visibleThumbnails.delete(group);
+      }
+      if (!presenting() && current >= 0) syncRail();
+    }, { root: null, rootMargin: "240px", threshold: 0 });
+    for (const group of groups) {
+      if (!group.thumbnail) continue;
+      owners.set(group.thumbnail, group);
+      thumbnailObserver.observe(group.thumbnail);
+    }
+  };
+
   const svgElement = (tag, attributes) => {
     const element = document.createElementNS("http://www.w3.org/2000/svg", tag);
     for (const [attribute, value] of Object.entries(attributes)) element.setAttribute(attribute, value);
@@ -859,32 +1017,43 @@
      `data-vit-at` is the corner, in the page's own units, and the frame states
      its own size in its attributes.
 
-     `data-shows` is the frame and how many marks it has: aiming at what it
-     already shows is nothing. */
+     `data-shows` is the frame and its region version. An unchanged target
+     returns before querying any SVG descendants; split/merge clones invalidate
+     that frame when they are inserted and removed. */
+  const pointVersions = [], pointFrames = new Map();
+  const invalidatePoint = frame => {
+    if (typeof frame !== "number") frame = slides.indexOf(frame);
+    if (frame < 0) return;
+    pointVersions[frame] = (pointVersions[frame] ?? 0) + 1;
+    pointFrames.delete(frame);
+  };
   const point = (stand, frame) => {
-    const page = slides[frame]?.querySelector(".vit-page");
-    const source = page?.querySelector(":scope > svg");
-    if (!stand || !source) return;
-    source.id ||= `vit-src-${frame}`;
-    // every region's element, a nested one too: `data-vit-at` is in the
-    // page's units wherever the element sits
-    const marks = [...page.querySelectorAll("[data-vit-at]")];
-    const shows = `${frame}:${marks.length}`;
+    if (!stand || !slides[frame]) return;
+    const shows = `${frame}:${pointVersions[frame] ?? 0}`;
     if (stand.dataset.shows === shows) return;
-    stand.dataset.shows = shows;
-    const box = source.getAttribute("viewBox");
-    const [, , width, height] = box.split(/\s+/).map(Number);
-    stand.setAttribute("viewBox", box);
-    stand.replaceChildren(
-      svgElement("use", { href: `#${source.id}`, width, height }),
-      ...marks.flatMap((mark, markIndex) => {
+    let drawing = pointFrames.get(frame);
+    if (!drawing) {
+      const page = slides[frame].querySelector(".vit-page");
+      const source = page?.querySelector(":scope > svg");
+      if (!source) return;
+      source.id ||= `vit-src-${frame}`;
+      const marks = [...page.querySelectorAll("[data-vit-at]")];
+      const box = source.getAttribute("viewBox");
+      const [, , width, height] = box.split(/\s+/).map(Number);
+      drawing = { source, box, width, height, regions: marks.flatMap((mark, index) => {
         const svg = mark.querySelector(":scope > svg");
         if (!svg) return [];
-        svg.id ||= `${source.id}-m${markIndex}`;
+        svg.id ||= `${source.id}-m${index}`;
         const [x, y] = mark.dataset.vitAt.split(/\s+/).map(Number);
-        const size = attribute => parseFloat(svg.getAttribute(attribute));
-        return [svgElement("use", { href: `#${svg.id}`, x, y, width: size("width"), height: size("height") })];
-      }),
+        return [{ href: `#${svg.id}`, x, y, width: parseFloat(svg.getAttribute("width")), height: parseFloat(svg.getAttribute("height")) }];
+      }) };
+      pointFrames.set(frame, drawing);
+    }
+    stand.dataset.shows = shows;
+    stand.setAttribute("viewBox", drawing.box);
+    stand.replaceChildren(
+      svgElement("use", { href: `#${drawing.source.id}`, width: drawing.width, height: drawing.height }),
+      ...drawing.regions.map(region => svgElement("use", region)),
     );
   };
 
@@ -901,7 +1070,12 @@
     root.style.setProperty("--vit-speed", speed);
     const landing = fromHash();
     stepTo(landing.frame, landing.at, true);
-    for (let frame = 0; frame < frameCount; frame++) if (frame !== landing.frame) settle(frame);
+    // Off-stage drawings are stopped once at load. Later renders touch only
+    // the frame leaving and the frame arriving, including their play state.
+    for (let frame = 0; frame < frameCount; frame++) {
+      if (frame !== landing.frame) settle(frame);
+      runAnimations(frame);
+    }
     /* the deck opens on the desk; a preview opens on its page */
     mode = mirror ? "present" : "desk";
     apply(want = landing.frame);
@@ -909,7 +1083,10 @@
     /* The deck's box changes without a window resize: desk ⇄ presenting, and
        the presenter moving the desk's boundaries. What follows a path is a
        string of pixels, so it is measured again against the box it is in. */
-    new ResizeObserver(() => waapi.refit()).observe(deck);
+    new ResizeObserver(([entry]) => {
+      boxDirty = Math.round(entry.contentRect.width) !== deckWidth;
+      waapi.refit();
+    }).observe(deck);
     /* The deck, for anything that shows it or drives it, including the
        player's own chrome, which is written against this and nothing else. */
     window.vit = {
@@ -941,7 +1118,10 @@
       /* Driving it like a pointer, for a remote with a box of its own: `tap`
          takes where across the page the press was, 0 to 1. */
       tap: x => (x < 1 / 3 ? previous() : next()),
-      wheel: deltaY => wheel({ deltaY }),
+      wheel: (deltaY, deltaMode = 0) => wheel({ deltaY, deltaMode }),
+      /* The cached stage hit test, shared by page navigation and ink tools:
+         fractions of the page, or null over furniture and interactive content. */
+      locate,
       /* Something else (the laser, for example) is using the pointer, so a
          press on the page is not a page turn. Touch only: a mouse can point and click. */
       hold: on => { held = !!on; },
@@ -966,6 +1146,7 @@
     findRail();
     buildModel();
     readDots();
+    initializeThumbnails();
     initializeInput();
     land();
   };

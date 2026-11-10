@@ -18,9 +18,11 @@ navigates, tidies the DOM once at load, and hands the browser two states.
 ## Requirements
 
 - A Typst with [typst#8832](https://github.com/typst/typst/pull/8832), which
-  makes a position resolve inside an `html.frame`. That is typst main; no
-  release carries it yet, and 0.15.1 is refused by name at compile time rather
-  than producing a deck stacked in the top left corner.
+  makes a position resolve inside an `html.frame`. The compiler may still
+  report 0.15.1, so the package manifest accepts that version. For HTML output,
+  vit probes frame positions at compile time and rejects a compiler without
+  the fix rather than producing a deck stacked in the top left corner.
+  PDF output does not require this HTML-specific fix.
 - [`elembic`](https://typst.app/universe/package/elembic/): `mark`, `slide`,
   `anchor`, `tween`, `waapi.animate` and `waapi.track` are elembic elements, with
   fields a document sets for a run (`#show: elembic.set_(mark, transition: "rise")`)
@@ -59,6 +61,17 @@ Then import the built `lib.typ` by path, or link `dist/` as a local package
 ```typst
 #import "../dist/0.1.0/lib.typ": *   // once published: "@preview/vit:0.1.0"
 ```
+
+vit imports `@local/tween:0.1.0`. Put that package in
+`<packages>/local/tween/0.1.0/` and point Typst at the directory containing
+`local/`:
+
+```sh
+export TYPST_PACKAGE_PATH=/path/to/packages
+```
+
+Typst and `npm test` use this path for local packages; `tween` stays an
+`@local` import.
 
 Element animation is a separate package: [`tween`](packages/tween) handles N
 states of one drawing and the browser moving between them. It has no notion of
@@ -168,8 +181,8 @@ or one object is moving**:
 | `mark(transition:)` | This object's **own** enter/leave effect (same names as above, a string or an `(enter:, leave:)` pair). Applies only when the mark is one-sided in a transition; a paired mark morphs regardless. Unset, the mark folds into the page. An object has one effect: given on any occurrence of the key, it applies to all of them, and two occurrences may not disagree. Keys are letters, digits, `_` and `-`. |
 | `tween(state-1, state-2, …)` | **Element animation**: N states of one drawing, stepped with `→` / `←`. Comes from `tween` and is re-exported so a deck needs one import. An element (elembic): `still` and `play` are fields, `#show: elembic.set_(tween, still: 0)` sets them for a run of drawings. |
 | `reveal(count, (step, at) => …)` | Frames from **one** description: the body is rendered once per frame and each part says when it arrives, e.g. `at(2, thing)`. Before its frame, content keeps its space (so nothing is laid out again and nothing jumps) and anything else is `none`, which switches a stroke or a fill off. |
-| `layers(key, first, second, …, draw:, hide:)` | Layers of one drawing: each layer is a part of it, `none` until it arrives, and `draw` makes the drawing out of all of them (`draw: parts => diagram(parts.join())`). The page shows the drawing as a whole, laid out as a whole, on paper and in the browser alike. Each layer is its own mark (`key-1`, `key-2`, …): when one arrives, the ones already there glide as whole pictures, held at a named point each has on both frames (a `mark` or an `anchor` in it), and the new one comes in as a picture of its own. `hide` hides a layer in the others' copies and must keep the layout: `veil` by default, `fletcher.hide` for a fletcher diagram. `draw` only arranges: what it draws itself is in every layer. |
-| `anchor(key, body)` | A named point: the corner `body` starts at. The body is drawn as it is. `layers` holds a layer that glides at such a point; it may be anywhere in the picture. |
+| `layers(key, first, second, …, draw:, hide:)` | Layers of one drawing: each layer is a part of it, `none` until it arrives, and `draw` makes the drawing out of all of them (`draw: parts => diagram(parts.join())`). The page shows the drawing as a whole, laid out as a whole, on paper and in the browser alike. Each layer is its own mark (`key-1`, `key-2`, …): when one arrives, the ones already there glide as whole pictures, each held by an anchor the deck finds itself (the corner of a box, block or mark in a layer of content, the first thing a drawing library lays out for a layer of its objects, or an `anchor`), so layers may come and go in any order, and the new one comes in as a picture of its own. `hide` hides a layer in the others' copies and must keep the layout: `veil` by default, `fletcher.hide` for a fletcher diagram. `draw` only arranges: what it draws itself is in every layer. |
+| `anchor(body)` | The point a layer of `layers` is held by while it glides, chosen rather than found. The deck finds one on its own (the corner of the first box, block or mark in a layer of content, the first thing a drawing library lays out for a layer of its objects); `anchor` says which part stays put where the layer's own layout changes when another arrives, and anchors a layer of running text, which has no corner of its own and says so at compile time. The body is drawn as it is, in a box. |
 | `turning(transition)[…]` | How the pages under it turn, for a run of them rather than the whole deck: `#turning("slide")[ …slides… ]`, or `#show: turning("slide")` for the rest of a scope. Takes what `deck(transition:)` takes; a page's own `transition:` still wins. A set rule on `slide`'s `turn` field. Until Typst has custom elements of its own, an elembic set rule is a show rule, and `#show: turning(…)` written before page after page nests them (Typst stops at 64 deep, about twenty of them); the scoped form and `transition:` nest nothing. |
 | `veil(body)` | `hide`, for content with marks in it. The deck gives every marked region an element of its own, and Typst cannot be asked whether something is hidden, so this says so as it hides. `reveal` and `layers` use it; a bare `hide` around a mark leaves the page empty and the region drawn anyway. |
 | `build(first, second, third)` | Frames that accumulate: `first`, then `first` and `second`, then all three. For content that flows, like a list or a stack of blocks, where later parts are meant to push the layout. |
@@ -180,7 +193,8 @@ player's own chrome uses only this API, so it could be replaced entirely.
 | | |
 | --- | --- |
 | `go(frame, step)` · `next()` · `prev()` | move to a frame, or one step |
-| `tap(x)` · `wheel(delta)` | drive it like a pointer: `x` is where across the page the press was, 0 to 1 |
+| `tap(x)` · `wheel(delta, deltaMode)` | drive it like a pointer: `x` is where across the page the press was, 0 to 1; `deltaMode` defaults to pixels (`0`), with lines (`1`) and pages (`2`) supported |
+| `locate(clientX, clientY)` | cached hit test for ink tools: page coordinates from 0 to 1, or `null` outside the page and over controls |
 | `hold(on)` | something else is using the pointer, so a press on the page does not turn it |
 | `index` · `total` · `pages` | the frame on stage, how many frames, how many pages |
 | `step` · `steps` | which step this frame is on (writable), how many it has |
@@ -433,10 +447,11 @@ object handles motion inside itself.
 | `Esc` / `Enter` | Desk ⇄ presenting: `Esc` puts the deck back on the desk, `Enter` presents the page shown there |
 | `o` / `a` | Overview (`Esc` closes it). Click a thumbnail to open it; hover or click the dots in its corner to preview / open a position |
 | `l` | Laser pointer |
+| `c` | Clear the current page's persistent strokes |
 | `b` / `.` | Black screen; the same key, or `Esc`, brings the page back |
 | `-` / `=` / `0` | Slower / faster / reset (a factor on every duration, kept in `localStorage`) |
 | `s` | Speaker view |
-| `,` | Settings: speed, laser colour and size, tracer length, theme. Stored per presenter in `localStorage`, never in the file |
+| `,` | Settings: speed, laser colour and size, tracer length and mode, theme. Preferences are stored per presenter in `localStorage`, never in the file |
 | `?` | The key table |
 | Wheel | Next / previous page: one notch per page with a mouse, one gesture (inertia included) per page on a trackpad; in the overview it scrolls the grid |
 | Click / swipe | Left third goes back, the rest goes forward; swipe left / right on touch. While a transition runs the page is a static image and ignores clicks |
@@ -451,6 +466,19 @@ The **overview** shows one thumbnail per page (the current frame on the page
 you are on, the finished page elsewhere) and zooms a page into place when you
 open it. The **laser pointer** is a system cursor with a mouse and a DOM dot on
 touch or pen; while it is on, taps and swipes do not turn pages.
+
+The laser's trail fades by default. In Settings (`,`), choose **Trail mode →
+Persistent** to draw strokes: with the laser on, hold the left mouse button and
+drag, or draw with a pressed finger or pen. Releasing ends the stroke; hovering
+without pressing draws nothing. Drawing gestures do not turn pages. Fading mode
+continues to follow pointer movement without pressing. Each page keeps its
+strokes across all its frames and steps; navigating back restores them. Turning
+the laser off restores normal click navigation and leaves existing strokes
+visible while presenting. The desk and overview hide them until you present
+again. Press `c` or choose **Clear page strokes** in Settings to erase the
+current page's strokes. The
+trail-mode preference is remembered in `localStorage`; the strokes themselves
+last only for this session and disappear on refresh.
 
 The **speaker view** (`s`) opens a window you can drag to another screen, with a
 progress bar, the current and next page, notes, a clock, and its own chrome: a
@@ -499,7 +527,7 @@ mid-presentation.
   each glyph must be animated by hand.
 - **A mark is hidden with `veil`, not `hide`**: the deck gives every marked
   region an element of its own, and has to be told that one has not arrived
-  yet. `reveal` and `anchor` say so; a bare `hide` leaves the region hidden on
+  yet. `reveal` and `layers` say so; a bare `hide` leaves the region hidden on
   paper and named in the browser, an empty element that still morphs.
 - **`dash: (phase:)` is not portable**: Typst writes it to `stroke-dashoffset`
   without flipping the sign, so the PDF and the browser draw the dash in
@@ -560,12 +588,22 @@ packages/tween/compat/cetz.typ    cetz.draw with the states of a drawing on ever
 `node tests/invariants.mjs` builds the package, compiles the fixture and checks
 it. Give it a path to check a deck that is already built
 (`node tests/invariants.mjs examples/tutorial.html`); nothing is rebuilt then.
-It needs `typst` on PATH and finds a Chrome by itself (`CHROME=` overrides).
+Compiling the fixture needs `typst` on PATH and the local packages above.
+Checking an existing HTML file needs no compiler or package installation.
+Both modes find a Chrome by themselves (`CHROME=` overrides).
 Each check tests a property rather than a single case (one press is one
 position, no name is used twice, one picture per thumbnail, every capture
 succeeded, a modal keeps the deck where it is), because the bugs found so far
 have all been of that kind. A property the deck under test cannot exercise is
 reported as `n/a`, not counted as passed.
+
+`npm test` also runs the SVG clipping regressions. Run those on their own with
+`npm run test:hoist`; they need only Node and Chrome.
+`npm run test:settings` builds the package and checks generated transition
+settings in Chrome, including page/side/mark overrides and live-document
+fallbacks. It needs Typst and the local packages, but does not use `html.frame`.
+The invariants also run persistent-laser checks in a separate browser. Run them
+on an existing deck with `npm run test:laser -- examples/tutorial.html`.
 
 `tools/` need `playwright` (`paths.mjs` only needs Node); `verify.mjs` and
 `cetz.mjs` need `pdftoppm` (poppler) and `compare` (ImageMagick) instead, and

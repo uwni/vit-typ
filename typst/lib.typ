@@ -483,8 +483,9 @@
 }
 
 /// The rule a bundle of settings becomes. Without a role it is the whole
-/// transition's: on `html` for the page, where every image of it inherits the
-/// values, and on the mark's own images if a mark carries the class. With one
+/// transition's: on the view-transition tree for independent effect settings,
+/// and on the mark's own images if a mark carries the class. Bundles that also
+/// affect the live document or depend on its variables stay on `html`. With one
 /// it is that side's, and lands where deck.css puts that side's effect (the
 /// enter side is the new image forward and the old image back, the leave side
 /// the other two), so a side's own settings beat the transition's, being on
@@ -498,9 +499,17 @@
   settings,
 ) = {
   let tag = _tag(role, settings)
+  // Keep context-dependent values and live-document knobs at their original
+  // scope, as one bundle: a retained value may depend on another setting.
+  let isolated = role == none and settings.pairs().all(((name, value)) => (
+    name in ("duration", "easing", "zoom", "push", "fit", "anchor")
+      and value.contains(regex("^[A-Za-z0-9 .,%()+*/-]+$"))
+      and not value.contains("/*")
+      and not value.contains(regex("(?i)(^|[^a-z-])(inherit|initial|unset|revert|revert-layer)([^a-z-]|$)|(var|env|attr)\\s*\\("))
+  ))
   let selectors = if role == none {
     (
-      "html:active-view-transition-type(" + tag + ")",
+      "html:active-view-transition-type(" + tag + ")" + if isolated { "::view-transition" } else { "" },
       "::view-transition-group(." + tag + ")",
       "::view-transition-old(." + tag + ")",
       "::view-transition-new(." + tag + ")",
@@ -800,8 +809,8 @@
 ///   whatever pace the page keeps.
 /// - `stack`: which stack of layers this is one of, as `layers` says: `(key,
 ///   index)`. A layer that is on two frames changes its box when the others
-///   around it change, and the deck holds it at a named point it has on both
-///   while it glides (see `layers`).
+///   around it change, and the deck holds it by the anchor `layers` gave it
+///   while it glides.
 /// - `block`: how the identity is held: in a box (the default), or in a block.
 ///   A box is what lets a mark sit inside a sentence or a formula. But a box is
 ///   only as tall as the glyphs in it, where a line is as tall as the line. So
@@ -860,8 +869,8 @@
       hold(body)
     } else if not it.html {
       // On paper the deck places nothing. These say what is nested in what,
-      // for the one thing paper checks (that a layer holds a named point, see
-      // `layers`), and neither draws.
+      // for the one thing paper checks (that the layers of a stack are laid
+      // out alike, see `layers`), and neither draws.
       hold({
         place(top + left, [#metadata((key: key, stack: stack, shown: not it.veiled))<vit-mark>])
         body
@@ -888,8 +897,8 @@
       // between the two and the deck can see what is nested in what.
       let ending = place(bottom + right, [#metadata(none)<vit-mark-end>])
       if it.veiled {
-        // under a veil: the region keeps its place and shows nothing, and it is
-        // still a named point, so it records itself and gets no element
+        // under a veil: the region keeps its place and shows nothing, so it
+        // records where it is and gets no element
         hold({ record; body; ending })
       } else {
         [#hold({ record; body; ending })#label("vit:" + key)]
@@ -913,37 +922,38 @@
   hide(body)
 }
 
-/// A named point: the corner `body` starts at, called `key`. The body is drawn
-/// as it is and the name says where it is, so the point may be anywhere in a
-/// picture rather than at a corner of it or in the middle.
+/// The point a layer of `layers` is held by while it glides: the corner
+/// `body` starts at. The body is drawn as it is, in a box.
 ///
-/// What names a point for: a layer of `layers` that is on two frames changes
-/// its box when the layers around it change, and the deck holds it at a point
-/// it has on both while it glides. A `mark` is a named point too, at the
-/// corner its box starts at, so a layer with a marked object in it needs
-/// nothing else.
+/// The deck anchors a layer on its own, at the corner of the first box, block
+/// or mark in it, or at the first thing a drawing library lays out for it.
+/// `anchor` is for choosing, in two cases. A layer whose own layout changes
+/// when another arrives (a wide node in its column widens it) cannot glide as
+/// one picture: the point it is held by stays put and the rest cross-fades
+/// into place, and `anchor` says which part stays put. And a layer that is
+/// running text has no such corner, since a point in running text moves with
+/// whatever is in front of it on the line: it says so at compile time, and
+/// `anchor` around a part of it, its first word say, is the answer.
 ///
 /// ```typ
-/// node((0, 0), anchor("pbA", $A$))
+/// node((1, 1), anchor($D$))   // D stays put, the rest of the layer moves
+/// layers("words", [#anchor[the] words that stay], if step >= 2 [new ones])
 /// ```
 ///
-/// An element (elembic): fields `key` (the name) and `body` (what the point is
-/// the corner of).
+/// An element (elembic), with one field, `body`.
 /// -> content
 #let anchor = _elembic.element.declare(
   "anchor",
   prefix: "@preview/vit,v0.1.0",
-  doc: "A named point: the corner its body starts at.",
+  doc: "The point a layer is held by while it glides: the corner its body starts at.",
   count: none,
   fields: (
-    _elembic.field("key", str, required: true, doc: "The name."),
     _elembic.field("body", content, required: true, doc: "What the point is the corner of."),
   ),
-  // Under a veil the point is still where it is, and says so: the deck prefers
-  // a layer's own points, drawn, to the ones it keeps the place of for another
-  // layer (see `layers`).
+  // Under a veil the point is still where it is, and says so: in another
+  // layer's copy the layer it is in is hidden, and its point is not this one's.
   display: it => _elembic.get(styles => std.box({
-    place(top + left, [#metadata((key: it.key, shown: not styles(mark).veiled))<vit-anchor>])
+    place(top + left, [#metadata((shown: not styles(mark).veiled))<vit-anchor>])
     it.body
   })),
 )
@@ -1053,6 +1063,66 @@
   all.map(bundle => _rule(bundle.role, bundle.settings)).join("")
 }
 
+/// A layer of a stack, as the records between its mark's corners describe it:
+/// where it starts and ends, and what it can be anchored by (see `layers`).
+/// -> dictionary
+#let _layer(
+  /// The layer's `<vit-mark>` record, as `(label, value, at)`.
+  /// -> dictionary
+  record,
+) = (
+  key: record.value.stack.first(),
+  index: record.value.stack.last(),
+  from: record.at,
+  to: none,
+  library: false,
+  written: none,
+  boxed: none,
+  drawn: none,
+)
+
+/// What a record inside a layer adds to what the layer can be anchored by.
+/// An `anchor` someone wrote counts where it is drawn: in another layer's copy
+/// the layer it is in is hidden, and its point is not this layer's. A corner
+/// recorded inside a box or block counts where it says it is this layer's own.
+/// -> dictionary
+#let _noted(
+  /// -> dictionary
+  layer,
+  /// `(label, value, at)`.
+  /// -> dictionary
+  record,
+) = {
+  let own = record.value.at("stack", default: none) == layer.key and record.value.at("layer", default: none) == layer.index
+  if record.label == <vit-layer> and own {
+    layer.library = record.value.library
+  } else if record.label == <vit-anchor> and layer.written == none and record.value.shown {
+    layer.written = record.at
+  } else if record.label == <vit-box> and layer.boxed == none and own {
+    layer.boxed = record.at
+  } else if record.label == <vit-mark> and layer.boxed == none and record.value.shown {
+    // A mark is a box too, with its own record in its corner, which is where
+    // the corner of its box is recorded on paper. In the browser its box
+    // carries the mark's label and is left alone (see `_cornered`), so its own
+    // record stands for it, and both targets hold the layer at the same point.
+    // Drawn, it is this layer's: another layer's is hidden, under a veil.
+    layer.boxed = record.at
+  } else if record.label == <vit-drawn> and layer.drawn == none {
+    layer.drawn = record.at
+  }
+  layer
+}
+
+/// The point a layer is held by while it glides: an `anchor` written in it,
+/// and otherwise, for content, the corner of its first box or block, and for
+/// a drawing library's objects, the first thing the library laid out for it.
+/// `none` where it has none.
+/// -> dictionary | none
+#let _anchor(
+  /// -> dictionary
+  layer,
+) = if layer.written != none { layer.written } else if layer.library { layer.drawn } else { layer.boxed }
+
 /// What is wrong with the stacks in some records. Each record is `(label,
 /// value, at)`, in the order the layout put them down, so what is nested in
 /// what is which records fall between a mark's two corners.
@@ -1060,12 +1130,9 @@
 /// Two things can be. The copies of a stack not laid out alike: each layer is
 /// the whole drawing with the others hidden, which is one layout only if
 /// hiding keeps the layout exactly, and a hide that does not would draw a
-/// picture that is not the drawing. And a layer, other than the last, that
-/// holds no named point: a layer that is on two frames changes its box when
-/// the layers around it change, and the deck holds it, while it glides, at a
-/// named point it has on both. The last layer is the one that has just
-/// arrived or has had nothing arrive after it; a layer before it has, and
-/// without a point its picture would be stretched into the box it glides to.
+/// picture that is not the drawing. And a layer the deck cannot anchor by
+/// itself: content with no box or block in it, running text, where a point
+/// moves with whatever is in front of it on the line.
 ///
 /// Returns the errors, the caller's to raise from a context that holds none
 /// of these records (see `_marks`).
@@ -1080,38 +1147,30 @@
   let layers = ()
   for record in records {
     if record.label == <vit-mark> {
-      // a mark is a named point of every layer it is drawn inside
-      for index in open { if index != none { layers.at(index).named = true } }
+      for index in open { if index != none { layers.at(index) = _noted(layers.at(index), record) } }
       if record.value.stack == none { open.push(none) } else {
         open.push(layers.len())
-        layers.push((
-          key: record.value.stack.first(),
-          index: record.value.stack.last(),
-          named: false,
-          from: record.at,
-          to: none,
-        ))
+        layers.push(_layer(record))
       }
     } else if record.label == <vit-mark-end> {
       let index = open.pop()
       if index != none { layers.at(index).to = record.at }
-    } else if record.label == <vit-anchor> {
-      for index in open { if index != none { layers.at(index).named = true } }
+    } else {
+      for index in open { if index != none { layers.at(index) = _noted(layers.at(index), record) } }
     }
   }
   let errors = ()
   let size(layer) = repr(layer.to.x - layer.from.x) + " × " + repr(layer.to.y - layer.from.y)
   for layer in layers {
-    let stack = layers.filter(other => other.key == layer.key)
-    let first = stack.first()
+    let first = layers.filter(other => other.key == layer.key).first()
     if layer.from != first.from or layer.to != first.to {
       errors.push("layers(\"" + layer.key + "\"): layer " + str(layer.index + 1) + " is laid out as " + size(layer)
         + " and layer " + str(first.index + 1) + " as " + size(first)
         + ". Each layer is the whole drawing with the others hidden, so hiding has to keep the layout exactly: a drawing library's objects want its own (hide: fletcher.hide).")
     }
-    if layer.index < calc.max(..stack.map(other => other.index)) and not layer.named {
+    if not layer.library and _anchor(layer) == none {
       errors.push("layers(\"" + layer.key + "\"): layer " + str(layer.index + 1)
-        + " holds no named point. A layer that has seen a later one arrive glides to where it now sits, held at a point it has on both frames, and without one its picture would be stretched into the new box. Name a part of it with anchor(\"…\"), or mark one.")
+        + " has nothing the deck can hold it by while it glides. It holds a layer by the corner of a box, a block or a mark in it, or by the first thing a drawing library lays out for it, and this layer has neither: a point in running text moves with whatever is in front of it on the line. Tip: wrap a part of it in anchor(…), its first word say, and it glides held there.")
     }
   }
   errors
@@ -1142,10 +1201,10 @@
   let percent(part, whole) = str(part / whole * 100) + "%"
 
   /// One walk over what the frames recorded: what is nested in what, and where
-  /// every named point landed. A region's corner is where the page put it, a
-  /// layer of a stack too (its copies are laid out at one origin, see
-  /// `layers`), and a layer carries the named points inside it, for the
-  /// browser to hold it by when it glides.
+  /// it landed. A region's corner is where the page put it, a layer of a stack
+  /// too (its copies are laid out at one origin, see `layers`), and a layer
+  /// carries where its anchor landed, for the browser to hold it by when it
+  /// glides.
   ///
   /// Which of these belong to this frame is not a number anyone counted: they
   /// are the ones between where the frame starts and here, which runs right
@@ -1163,24 +1222,29 @@
   // last one.
   let boxes = ()
   let records = query(selector.or(
-    <vit-mark>, <vit-mark-end>, <vit-anchor>, <waapi-decl>, <waapi-at>, <waapi-end>,
+    <vit-mark>, <vit-mark-end>, <vit-layer>, <vit-anchor>, <vit-box>, <vit-drawn>,
+    <waapi-decl>, <waapi-at>, <waapi-end>,
   ).after(start).before(here()))
   for record in records {
     if record.label == <vit-mark> {
+      let at = record.location().position()
       let value = record.value
-      let at = record.location().position()
-      // a mark is a named point of every region it is drawn inside
-      for index in range(open.len()) { open.at(index).points.push((key: value.key, at: at, shown: value.shown)) }
-      open.push((value: value, at: at, points: ()))
-    } else if record.label == <vit-anchor> {
-      let at = record.location().position()
+      let noted = (label: record.label, value: value, at: at)
+      // a mark inside a layer is a box of it (see `_noted`)
       for index in range(open.len()) {
-        open.at(index).points.push((key: record.value.key, at: at, shown: record.value.shown))
+        if open.at(index).layer != none { open.at(index).layer = _noted(open.at(index).layer, noted) }
+      }
+      let layer = if value.stack == none { none } else { _layer(noted) }
+      open.push((value: value, at: at, layer: layer))
+    } else if record.label in (<vit-layer>, <vit-anchor>, <vit-box>, <vit-drawn>) {
+      // what a layer can be held by, while it glides (see `layers`)
+      let noted = (label: record.label, value: record.value, at: record.location().position())
+      for index in range(open.len()) {
+        if open.at(index).layer != none { open.at(index).layer = _noted(open.at(index).layer, noted) }
       }
     } else if record.label == <vit-mark-end> {
       let region = open.pop()
-      // a veiled region keeps its place and shows nothing: it is a named point
-      // and gets no element
+      // a veiled region keeps its place and shows nothing, and gets no element
       if region.value.shown {
         let to = record.location().position()
         mine.push((
@@ -1188,7 +1252,7 @@
           value: region.value,
           at: region.at,
           size: (width: to.x - region.at.x, height: to.y - region.at.y),
-          points: region.points,
+          anchor: if region.layer == none { none } else { _anchor(region.layer) },
         ))
       }
     } else if record.label == <waapi-decl> and record.value.placed {
@@ -1228,19 +1292,11 @@
     let at = (corner.x, corner.y).map(coordinate => str(coordinate.pt())).join(" ")
     let box = (host.at.x, host.at.y, host.size.width, host.size.height).map(distance => str(distance.pt())).join(" ")
     if host.kind == "mark" {
-      // A layer's named points, its own (drawn) before the ones it keeps the
-      // place of for another layer or a later step: the browser holds the
-      // layer by the first it finds on both frames.
-      let points = host.points.filter(point => point.shown) + host.points.filter(point => not point.shown)
       html.elem(
         "div",
         attrs: (class: "vit-mark", "data-vit-key": value.key, "data-vit-at": at, "data-vit-box": box, style: where)
-          + if value.stack != none and points.len() > 0 {
-            (
-              "data-vit-points": points
-                .map(point => point.key + " " + str(point.at.x.pt()) + " " + str(point.at.y.pt()))
-                .join(";"),
-            )
+          + if value.stack != none and host.anchor != none {
+            ("data-vit-anchor": str(host.anchor.x.pt()) + " " + str(host.anchor.y.pt()))
           },
       )
     } else {
@@ -1291,6 +1347,10 @@
   /// so the two sides match.
   /// -> color
   fill: rgb("#111318"),
+  /// Content behind each frame. On the PDF side this is the page background;
+  /// on the HTML side it is placed behind every `html.frame`.
+  /// -> none | content
+  background: none,
   /// Target of the toolbar's PDF download link. `auto` = the `.pdf` with the
   /// HTML's name, `none` = no button, a string is used as is.
   /// -> auto | none | str
@@ -1386,14 +1446,19 @@
         // reads its own location and asks nothing of the document.
         context html.elem("div", attrs: (class: "vit-page"), {
           let start = here()
-          html.frame(block(width: width, height: height, inset: margin, {
-            body
-            // The two corners of a box this knows the size of: what says
-            // whether the compiler resolves a position inside a frame at all
-            // (see the check below). Every frame asks; the check reads the
-            // first pair.
-            place(top + left, [#metadata(none)<vit-probe>])
-            place(bottom + right, [#metadata(none)<vit-probe>])
+          html.frame(block(width: width, height: height, {
+            if background != none {
+              place(top + left, background)
+            }
+            block(width: 100%, height: 100%, inset: margin, {
+              body
+              // The two corners of a box this knows the size of: what says
+              // whether the compiler resolves a position inside a frame at all
+              // (see the check below). Every frame asks; the check reads the
+              // first pair.
+              place(top + left, [#metadata(none)<vit-probe>])
+              place(bottom + right, [#metadata(none)<vit-probe>])
+            })
           }))
           _hosts(geometry, start)
         })
@@ -1512,6 +1577,10 @@
   /// identical on both, and independent of the chrome theme.
   /// -> color
   fill: rgb("#111318"),
+  /// Content behind the page. Forwarded to `page(background:)` on the PDF
+  /// side, and placed behind each `html.frame` on the HTML side.
+  /// -> none | content
+  background: none,
   /// Font stack, glyph-by-glyph fallback in order. The default carries a CJK
   /// family for a reason: with a Latin family alone, CJK text falls back glyph
   /// by glyph to whatever system family has the glyph, and weights differ
@@ -1531,8 +1600,8 @@
   context {
     // The page is the paged target's alone: an HTML export has none, ignores the
     // rule and says so, and the player is told the same numbers either way.
-    set page(width: width, height: height, margin: margin, fill: fill) if target() != "html"
-    player(width: width, height: height, margin: margin, fill: fill, ..rest.named(), body)
+    set page(width: width, height: height, margin: margin, fill: fill, background: background) if target() != "html"
+    player(width: width, height: height, margin: margin, fill: fill, background: background, ..rest.named(), body)
   }
 }
 
@@ -1567,6 +1636,91 @@
   if step >= from { value } else if type(value) == content { veil(value) } else { none }
 }))
 
+/// Whether a layer is a drawing library's objects rather than content that is
+/// laid out as it is: not content at all (a CeTZ body is code), or content
+/// that starts with metadata, which is what fletcher's `node` and `edge` are.
+/// A library reads its objects out of its body, so nothing can be put among
+/// them (fletcher refuses what is not a node or an edge), and the layer is
+/// anchored by what the library lays out for it instead.
+/// -> bool
+#let _library(
+  /// -> any
+  layer,
+) = {
+  if type(layer) != content { return true }
+  let first = layer
+  while true {
+    let kind = repr(first.func())
+    if kind == "sequence" {
+      let children = first.children.filter(child => repr(child.func()) not in ("space", "linebreak", "parbreak"))
+      if children.len() == 0 { return false }
+      first = children.first()
+    } else if kind == "styled" {
+      first = first.child
+    } else {
+      break
+    }
+  }
+  first.func() == metadata
+}
+
+/// A layer that is content, with the corner of every box and block in it
+/// recorded from inside it, as this layer's own. A point placed in a box is in
+/// the box's own frame, wherever the line puts the box; a point put down in
+/// the line itself is not: at the start of a paragraph Typst takes it out of
+/// the line to the top, and anywhere else it is on the baseline, so the same
+/// point would land in two places on two frames. The box is rebuilt with the
+/// fields it was given and a placed record in front of its body, which takes
+/// no room; a box with a label (a mark's, or one rebuilt already) is left as
+/// it is. Measured not to move a glyph or a path.
+/// -> content
+#let _cornered(
+  /// The stack's key.
+  /// -> str
+  key,
+  /// The layer's place in the stack.
+  /// -> int
+  index,
+  /// -> content
+  body,
+) = {
+  let rebuild(element, it) = {
+    let fields = it.fields()
+    if "label" in fields { return it }
+    let inside = fields.remove("body", default: none)
+    let corner = place(top + left, [#metadata((stack: key, layer: index))<vit-box>])
+    [#element(..fields, { corner; inside })<vit-cornered>]
+  }
+  show box: it => rebuild(box, it)
+  show block: it => rebuild(block, it)
+  body
+}
+
+/// Where what a drawing library lays out for a layer lands: a record at every
+/// shape, image and equation in `body`. A library places each thing it draws
+/// on its own (CeTZ puts each in a `place` of its own), so a record in front
+/// of one is where that thing is, on every frame. Text is left alone: a record
+/// between two runs of text splits them, and they are set differently. What is
+/// recorded here was measured not to move a glyph or a path, and it is
+/// recorded on paper as in the browser, so both lay out the same thing.
+/// -> content
+#let _drawn(
+  /// -> content
+  body,
+) = {
+  let record(kind, it) = [#metadata((kind: kind))<vit-drawn>#it]
+  show curve: it => record("curve", it)
+  show line: it => record("line", it)
+  show rect: it => record("rect", it)
+  show square: it => record("square", it)
+  show circle: it => record("circle", it)
+  show ellipse: it => record("ellipse", it)
+  show polygon: it => record("polygon", it)
+  show image: it => record("image", it)
+  show math.equation: it => record("equation", it)
+  body
+}
+
 /// Layers of one drawing. Each layer is a part of it (the nodes and edges of
 /// a diagram that arrive together, say), `none` until it arrives, and `draw`
 /// makes the drawing out of all of them. What the page shows is the drawing as
@@ -1588,10 +1742,15 @@
 /// stacked at one origin. Every copy is the same layout, so each part is drawn
 /// once, where the drawing puts it, and nothing is moved or read back.
 ///
-/// A layer that has seen a later one arrive has a different box than it had,
-/// since the drawing around it grew, and the deck holds it at a named point it
-/// has on both frames while it glides: a `mark` or an `anchor` in it. One with
-/// neither, or copies not laid out alike, stop the compile.
+/// A layer on two frames has a different box on each when the drawing around
+/// it grew or shrank, and the deck holds it by an anchor while it glides. The
+/// deck finds one itself: the corner of the first box, block or mark in a layer
+/// that is content, and the first thing a drawing library lays out for a layer
+/// of its objects. Each layer has its own, so layers may arrive and leave in
+/// any order. `anchor` chooses it instead: where the layer's own layout
+/// changes and only the point it is held by can stay put, and for a layer
+/// that is running text, which has no corner to be held by and says so at
+/// compile time. Copies not laid out alike stop the compile too.
 /// -> content
 #let layers(
   /// Names the stack; each layer's mark key is this and its place in it.
@@ -1614,14 +1773,23 @@
   hide: veil,
 ) = {
   let given = parts.pos()
+  let library = given.map(layer => layer != none and _library(layer))
+  let prepared = given.enumerate().map(((index, layer)) => {
+    if layer == none or library.at(index) { layer } else { _cornered(key, index, layer) }
+  })
   // where, in the order given, the layers that have arrived are
   let arrived = given.enumerate().filter(((_, layer)) => layer != none).map(((index, _)) => index)
   if arrived.len() == 0 { return }
   let name(index) = key + "-" + str(index + 1)
-  // one layer's copy: the whole drawing, every other layer hidden
-  let copy(index) = draw(given.enumerate().map(((other, layer)) => {
-    if layer == none or other == index { layer } else { hide(layer) }
-  }))
+  // One layer's copy: the whole drawing, every other layer hidden, and first
+  // what the layer is, for the deck to know how to anchor it.
+  let copy(index) = {
+    [#metadata((stack: key, layer: index, library: library.at(index)))<vit-layer>]
+    let drawing = draw(prepared.enumerate().map(((other, layer)) => {
+      if layer == none or other == index { layer } else { hide(layer) }
+    }))
+    if library.at(index) { _drawn(drawing) } else { drawing }
+  }
   context {
     let start = here()
     box({
@@ -1634,7 +1802,9 @@
     // own that holds none of the records it reads (see `_marks`).
     if arrived.len() > 1 {
       context {
-        let records = query(selector.or(<vit-mark>, <vit-mark-end>, <vit-anchor>).after(start).before(here()))
+        let records = query(selector.or(
+          <vit-mark>, <vit-mark-end>, <vit-layer>, <vit-anchor>, <vit-box>, <vit-drawn>,
+        ).after(start).before(here()))
         let errors = _stacks(records.map(record => (
           label: record.label,
           value: record.value,

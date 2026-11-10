@@ -78,17 +78,17 @@
 // 9 · layers of one drawing: a green box, then an amber one arriving on its
 //     left. Each layer is the whole drawing with the other hidden, so on the
 //     second frame the two are one layout stacked at one origin, and the green
-//     layer, whose box grew to the left around it, glides held by the point
-//     named in it rather than stretched.
+//     layer, whose box grew to the left around it, glides held by the anchor
+//     `layers` put at its start rather than stretched. Nothing is named.
 #let pair(parts) = box({
   let second = parts.at(1, default: none)
   if second != none { second; h(10pt) }
   parts.at(0)
 })
 #slide(title: "Layers")[
-  #place(center + horizon, layers("pic", draw: pair, anchor("pin", tile(green, width: 40pt))))
+  #place(center + horizon, layers("pic", draw: pair, tile(green, width: 40pt)))
 ][
-  #place(center + horizon, layers("pic", draw: pair, anchor("pin", tile(green, width: 40pt)), tile(amber, width: 40pt)))
+  #place(center + horizon, layers("pic", draw: pair, tile(green, width: 40pt), tile(amber, width: 40pt)))
 ]
 
 // 10 · several states of one drawing inside a mark, which is what the mark
@@ -173,4 +173,16 @@
 //      form the docs give, and the one branch of the rules nothing else writes
 #slide(title: "Sides", transition: (enter: (effect: "slide", duration: 200), leave: "fade"))[
   #place(center + horizon, mark("sided", transition: (enter: "rise", leave: (effect: "zoom", zoom: 3)), tile(green)))
+]
+
+// 19 · a layer that arrives behind the one already there: the blue box is the
+//      first layer and arrives on the second frame, so the green one, the last
+//      layer on both frames, is the one whose box grows around it. It glides
+//      held by its own anchor all the same: which layer is last says nothing
+//      about which one stays.
+#let row(parts) = box(parts.filter(part => part != none).join(h(10pt)))
+#slide(title: "Layers behind")[
+  #place(center + horizon, layers("behind", draw: row, none, tile(green, width: 40pt)))
+][
+  #place(center + horizon, layers("behind", draw: row, tile(blue, width: 40pt), tile(green, width: 40pt)))
 ]

@@ -32,6 +32,22 @@
     _row("Speed", { _range("speed", 0.25, 4, 0.05); _output("speed") })
     _row("Tracer", { _range("trail", 0, 1000, 50); _output("trail") })
 
+    html.elem("div", attrs: (class: "vit-row"), {
+      html.span("Trail mode")
+      html.elem(
+        "div",
+        attrs: (class: "vit-seg", "data-set": "trail-mode"),
+        ("fade", "keep")
+          .map(mode => html.elem(
+            "button",
+            attrs: (type: "button", "data-value": mode),
+            (fade: "Fading", keep: "Persistent").at(mode),
+          ))
+          .join(),
+      )
+    })
+    html.elem("button", attrs: (type: "button", "data-act": "clear-strokes"), "Clear page strokes")
+
     _row("Laser", {
       html.elem("input", attrs: (type: "color", "data-set": "ink"))
       _output("ink")

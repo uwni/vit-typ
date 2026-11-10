@@ -197,6 +197,9 @@ html {
 :root[data-mode="desk"] .vit-rail {
   display: flex;
   grid-area: 1 / 1 / -1 / 2;
+  /* Its scrollport already clips the thumbnails. Keep their backdrop filters
+     and paint work inside this column while the stage transitions beside it. */
+  contain: layout paint;
 }
 :root[data-mode="desk"] .vit-pane {
   display: block;
@@ -417,7 +420,7 @@ html {
   }
   :root[data-mode="desk"] body {
     grid-template-columns: 5.5rem var(--vit-gap) minmax(0, 1fr);
-    grid-template-rows: auto var(--vit-gap) minmax(0, 1fr);
+    grid-template-rows: minmax(0, 2fr) var(--vit-gap) minmax(0, 1fr);
   }
   /* nothing to move: the rail is down to its numbers and the deck takes what
      it is given */
@@ -639,6 +642,45 @@ body.vit-lasing.vit-nomouse .vit-deck {
   stroke: var(--vit-laser-ink);
   stroke-linecap: round;
 }
+/* Kept ink belongs to the page, in normalized coordinates. Its box follows
+   the stage; the paths themselves need no resize pass or idle animation. */
+.vit-strokes {
+  display: none;
+  position: fixed;
+  pointer-events: none;
+  overflow: hidden;
+  z-index: 28;
+  opacity: 0.72;
+}
+:root[data-mode="present"] .vit-strokes.has-ink,
+:root[data-mode="present"] .vit-keeping .vit-strokes,
+.vit-speaker .vit-strokes.has-ink {
+  display: block;
+  view-transition-name: vit-strokes;
+}
+.vit-strokes polyline {
+  fill: none;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+body.vit-keeping.vit-lasing .vit-deck {
+  touch-action: none;
+  user-select: none;
+}
+html[data-mode="present"]:active-view-transition:has(body.vit-keeping.vit-lasing) {
+  touch-action: none;
+}
+.vit-ink-hit {
+  display: none;
+  position: fixed;
+  z-index: 18;
+  touch-action: none;
+  user-select: none;
+  cursor: var(--vit-laser) var(--vit-laser-hot) var(--vit-laser-hot), crosshair;
+}
+.vit-speaker body.vit-keeping.vit-lasing .vit-ink-hit.is-on {
+  display: block;
+}
 /* no tracer where there is no pointing: off, or the page is a thumbnail */
 body:not(.vit-lasing) .vit-trail,
 :root:not([data-mode="present"]) .vit-trail {
@@ -697,17 +739,21 @@ body.vit-lasing .vit-trail {
 ::view-transition-group(vit-bar),
 ::view-transition-group(vit-laser),
 ::view-transition-group(vit-trail),
+::view-transition-group(vit-strokes),
 ::view-transition-old(vit-bar),
 ::view-transition-old(vit-laser),
 ::view-transition-old(vit-trail),
+::view-transition-old(vit-strokes),
 ::view-transition-new(vit-bar),
 ::view-transition-new(vit-laser),
-::view-transition-new(vit-trail) {
+::view-transition-new(vit-trail),
+::view-transition-new(vit-strokes) {
   animation: none;
 }
 ::view-transition-old(vit-bar),
 ::view-transition-old(vit-laser),
-::view-transition-old(vit-trail) {
+::view-transition-old(vit-trail),
+::view-transition-old(vit-strokes) {
   opacity: 0;
 }
 
@@ -864,6 +910,14 @@ body.vit-black > * {
   justify-self: start;
   margin-top: 4px;
   padding: 4px 14px;
+}
+.vit-settings [data-act="clear-strokes"] {
+  justify-self: start;
+  padding: 4px 14px;
+}
+.vit-settings button:disabled,
+.vit-settings input:disabled {
+  opacity: 0.45;
 }
 
 /* ── speaker view ─────────────────────────────────────────────────────

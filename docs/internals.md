@@ -140,16 +140,25 @@ rules:
    it, identically on paper and in the browser, with no offset anywhere and
    nothing read to place it. What moves is only the animation: a layer that is
    on two frames around different company changes its box, and the browser
-   holds it at a named point it has on both while it glides (`pin` in
-   `web/runtime.js`), from points `_hosts` writes on the layer's element out of
-   records it reads anyway. On paper a stack reads only its own check (below),
+   holds it at its anchor while it glides (`pin` in `web/runtime.js`), which
+   `_hosts` writes on the layer's element out of records it reads anyway. The
+   anchor is put there by `layers`, not written: in a layer of content, a
+   record placed inside every box and block (`_cornered`: a point in the
+   box's own frame, where a point put down in a line would land at the top of
+   the line at the start of a paragraph and on the baseline elsewhere); in a
+   layer of a drawing library's objects, which the library reads out of its
+   body and among which nothing can be put, a record in front of each thing
+   the library lays out (`_drawn`). Both were measured not to move a glyph or
+   a path, and both are recorded on paper too. A layer with neither, running
+   text, stops the compile with the tip to write `anchor` around a part of
+   it. On paper a stack reads only its own check (below),
    which moves nothing. What the copies cost is that a layer is in the
    document once per layer of its stack, hidden in all but one (a fletcher
    diagram does not lay a hidden node's label out at all): a counter stepped
    inside a layer steps once per copy, the same in both targets, so paper and
    browser still agree on every number after it.
 6. **What is found wrong by a query is said from a context of its own.** A key
-   given two transitions, a layer with no named point, layers not laid out
+   given two transitions, a layer the deck cannot anchor, layers not laid out
    alike: each is found from what the marks recorded, and was
    asserted inside a context that also held those marks (the deck's, or the
    stack's). Failing, it emptied what it had read, so the next pass found
@@ -281,6 +290,14 @@ paired mark's crossfade is done by the browser (`old` and `new` composited with
 `plus-lighter`, so it stays at constant brightness); only its pace comes from
 the deck.
 
+Whole-transition bundles of independent effect settings inherit from
+`::view-transition`, so activating a bundle does not invalidate those variables
+through the live page and its SVG trees. Mark and side settings still override
+them locally. A bundle containing a live-document knob, a variable reference,
+or a CSS inheritance keyword stays together on `html`, preserving its original
+scope and dependencies. The stage retains its rectangular `clip-path`: replacing
+it with `overflow: clip` did not give a consistent improvement in the A/B run.
+
 **Page-to-page vs. within a page.** The page-level pair (`deck` /
 `slide(transition:)`) is used only when turning to another page. Between frames
 of one page the layout stays put and changes incrementally, so root crossfades
@@ -328,6 +345,23 @@ thumbnail in a picture cannot be clicked. Measured on the tutorial, a desk page
 turn with root captured leaves the rail unresponsive for 793 ms of an 810 ms
 turn; without it, for 42 ms, which is just the capture itself.
 
+The rail keeps the existing `content-visibility` optimisation and its SVG
+`<use>` references. One IntersectionObserver tracks thumbnail containers in
+the viewport, including the rail's scroll clipping. Visible thumbnails and
+their immediate neighbours are prepared; off-screen thumbnails keep their
+fixed aspect-ratio slots until needed. The observer only schedules this
+auxiliary work. Showing a rail or capturing an overview target prepares the
+required pictures synchronously, even before any observer callback arrives.
+At the desk the rail also has layout and paint containment. Its existing
+scrollport already clips the thumbnails; the containment bounds their paint
+work while the stage transitions beside them, including the dots' backdrop
+filters. It does not apply in the overview, where the rail grows with the page
+and its thumbnails participate in the mode zoom.
+`point()` checks its frame and region-version cache before querying SVG nodes;
+temporary split/merge clones invalidate the affected frame on insertion and
+removal. The source SVG remains available to every thumbnail that references
+it.
+
 The chrome's names are dropped along with root's, for the opposite reason.
 `vit-bar`, `vit-laser` and `vit-trail` exist so that the toolbar and the pointer
 are held still while root animates: each is a group of its own with `animation:
@@ -336,6 +370,9 @@ a name has a cost: it is a capture, and a capture is a frame in which the
 element is not painted. Left named, the toolbar blinks once per page turn. So
 under `boxed` the page and the marks inside it are the only elements in the
 document that carry a name, and an invariant checks the rest.
+Kept ink uses its own `vit-strokes` group while presenting and is hidden at
+the desk. Its old image is hidden and its new image stays live without a group
+animation, so writing remains visible while the page underneath transitions.
 
 This costs one frame. A captured element is out of the live rendering from the
 moment the old state is taken until the new one is, and the update runs in
@@ -398,10 +435,42 @@ way.
 What the presenter chooses (the pace, the theme, what the laser looks like)
 belongs to the chrome and is stored in their browser; the document sets the
 starting values, and the deck itself only has a speed. The deck and the chrome
-meet directly in two places, both explicit: `vit.hold(on)`, which the laser
-calls so a press on the page points instead of turning it, and a capture-phase
-key listener, so that while something modal is open the deck never receives the
-keys.
+meet through `vit.hold(on)`, which the laser calls so a press on the page points
+instead of turning it, the cached hit test `vit.locate(x, y)`, and a
+capture-phase key listener, so that while something modal is open the deck
+never receives the keys. The hit test checks a cached dialog's live `open`
+flag, so closing Settings does not leave its old rectangle blocking ink.
+
+The laser starts with a fading trail. The `trail-mode` setting chooses `fade`
+or `keep` and remembers that preference as `vit-trail-mode` in `localStorage`.
+In `keep` mode, with the laser on, the left mouse button must be held while
+dragging, or a finger or pen must be in contact. Releasing ends the stroke;
+hover movements add no ink. Drawing gestures do not turn pages. The `fade` mode
+keeps its existing behavior, following pointer movement without a press.
+A drawing press owns its eventual click, consumed in document capture before
+navigation. Ending the stroke or changing tools does not discard that claim;
+a new primary press replaces it. This also protects a release after the laser
+was switched off, without delaying the next independent click.
+Persistent strokes are session content: the chrome creates their paths in the
+empty `.vit-strokes` SVG and keeps them by semantic page, one `.vit-group`,
+rather than by frame or step. Moving through that page's frames and steps keeps
+the same strokes, and returning to the page restores them. Turning the laser
+off restores normal click navigation and leaves the strokes visible while
+presenting; leaving presentation mode hides them without erasing them. The `c`
+key and `clear-strokes` button clear the current page. Refreshing the document
+discards all strokes; only the mode preference is stored in the browser.
+
+The SVG uses normalized page coordinates and short polyline chunks. Input
+appends directly to the current chunk; it never rewrites old strokes or waits
+for a scheduled redraw. An idle persistent page has no animation loop. In keep
+mode the empty layer is already present before a view transition captures it,
+so even a first stroke on an empty page can appear during that transition.
+`vit:move-begin` selects the requested page before the capture, avoiding the
+old `vit.index` during its pending update. The speaker window's parent SVG
+copies the same page's lines and receives the same point appends; no iframe
+DOM access or per-point messages are needed. A transparent parent hit surface
+over the current preview supplies touch gestures while its iframe remains
+non-interactive; it is enabled only for the active persistent ink tool.
 
 **The stylesheet a deck carries.** `<style id="vit-style">` holds the layout's
 constants, then tween's rules, then `web/deck.css`, then the effects `lib.typ`
@@ -546,7 +615,7 @@ pseudo-elements can inherit it, so it is written once per render instead of
 once per frame of a drag. The observer keeps what really depends on resizing:
 measuring the paths again.
 
-**What a transition does to the pointer.** While one runs, the document is not
+**What a transition does to the pointer.** While one runs, the captured page is not
 hit-tested _at all_. Measured: `elementFromPoint` answers `<html>` everywhere,
 including over a plain unnamed element placed above everything else, and an
 element's own listeners do not fire. The document still receives every pointer
@@ -556,7 +625,8 @@ event, with its **position intact** and its **target set to `<html>`**. So:
 | -------------------------------------------------------------------- | ---------------------- |
 | the pointer's position (the laser's dot and its tracer)              | true, and they keep up |
 | the pointer's target (the toolbar knowing it is being reached for)   | unknowable             |
-| a press landing on something (the deck's click, wheel and touch)     | not delivered          |
+| a click or wheel over the stage                                     | routed from the document by cached coordinates |
+| a touch starting on a captured element                              | not delivered to that element |
 
 Only what was captured stops responding, which is why `boxed` leaves root out:
 at the desk only the page's box is a picture, and the rail beside it responds
@@ -570,11 +640,16 @@ would be hidden for the whole transition. The browser's own hit test some 13 ms
 after the move is done corrects the state, including when the pointer really did
 leave in the meantime, since it then arrives somewhere else and reports it.
 
-A press that lands while the deck is a picture is not delivered to the deck, so
-it does not turn the page. The keys are the fast path: they are not hit-tested,
-and a press arriving mid-move counts from the target already accepted. Routing
-presses by position instead would keep them, but the deck would then be deciding
-by coordinates what the browser should decide.
+A click or wheel whose target is the document root during a transition is
+routed by the stage's cached rectangle. Normal targets keep their own handlers,
+so an event is handled once. Cached rectangles exclude links, controls, code,
+tables and floating chrome; open dialogs and the black screen keep their modal
+guard. The cache follows frame, mode and geometry changes, without measuring
+the stage on every wheel event. Mouse, wheel and keyboard navigation all count
+from the target already accepted, including while a transition is being
+captured. Wheel navigation consumes accumulated distance and keeps its
+sub-threshold remainder; a reversal discards the old direction's remainder.
+There is no timed cooldown or delayed input queue.
 
 **What the two sides agree on.** The Typst side writes markup and the runtime
 reads it; between them is one untyped protocol, so it is documented here and
@@ -592,6 +667,9 @@ checked in `tests/invariants.mjs`.
 | `.vit-bar [data-act]`                                            | runtime            | a toolbar button, by what it does                                             |
 | `.vit-bar [data-icon][data-title]`                               | runtime            | one of a button's two faces, and the words that go with it                    |
 | `.vit-settings [data-set]`, `[data-out]`, `[data-value]`         | runtime            | a control, its readout, and a segmented button's value                        |
+| `.vit-settings [data-set="trail-mode"] [data-value]`          | chrome             | `fade` or `keep`: the presenter's fading or persistent trail preference       |
+| `.vit-settings [data-act="clear-strokes"]`                   | chrome             | clear persistent strokes for the current semantic page                       |
+| `.vit-strokes`                                                | chrome, CSS        | an empty SVG for persistent stroke paths, populated during the session       |
 | `.vit-page > .vit-mark[data-vit-key][data-vit-at]`               | runtime, CSS       | one marked region: its own frame, and the corner the page put it at           |
 
 | written by the runtime                                             | read by          | what it says                                                                                              |
@@ -600,7 +678,7 @@ checked in `tests/invariants.mjs`.
 | `<html data-theme>`                                                | CSS              | the chrome's light or dark, resolved from `deck(theme:)` and the system                                   |
 | `.vit-deck[data-ready]`                                            | CSS              | the scripts have run; before that nothing is shown                                                        |
 | `style.viewTransitionName` on `.vit-mark`                          | CSS, the browser | what pairs with what; the element itself is the Typst side's                                              |
-| `.vit-stand[data-shows]`                                           | itself           | which frame the thumbnail is pointing at, and how many marks were out of it                               |
+| `.vit-stand[data-shows]`                                           | itself           | which frame the thumbnail is pointing at, and its region version                                         |
 | `is-active`, `is-here`, `is-reached`, `is-on`, `is-now`, `is-peek` | CSS              | the frame on stage, the page we are on, the toolbar being reached for, a dot passed / current / previewed |
 
 A control the document emits but nothing binds fails silently instead of
@@ -616,8 +694,11 @@ the remaining difference is anti-aliasing between the two rasterisers.
 only while its frame is the one on stage, the deck is showing that frame rather
 than a grid of thumbnails, and no transition is in flight. A snapshot is still,
 so a playing element would jump when the snapshot is removed. This is a property
-of the state, so `render()` decides it for every frame like everything else it
-draws, and the count of transitions in flight is part of the state. It used to
+of the state, and the count of transitions in flight is part of the state.
+Loading pauses off-stage frames once. Later renders update the frame leaving
+and the frame arriving; animation enumeration runs only when their play state
+changes. Starting a transition pauses the current drawing, and ending the last
+transition lets it play again. It used to
 be decided in three places: one paused the frames that were not on stage, one
 paused the current frame when the mode changed, and the transition played it
 again _if it was still the latest_. A transition overtaken by the next one then

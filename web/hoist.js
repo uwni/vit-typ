@@ -28,20 +28,29 @@
 
   const svgNamespace = "http://www.w3.org/2000/svg";
 
-  /* The transform of everything above `element`, up to the page's root: the
-     coordinates the group is drawn in are the page's, whichever element it is
-     moved into. Its own transform is its placement and travels with it. */
+  /* Keep the coordinate systems in which the ancestors clip the region. Each
+     clip is applied after that ancestor's transform, so folding a transform
+     across it would move the ink without moving the clip. Between clips the
+     transforms still collapse to one matrix; with no clips this is the same
+     single wrapper as before. Nothing drawn, or any defs, is copied. The
+     group's own transform and clip travel with the group. */
   const above = (element, root) => {
     let matrix = new DOMMatrix();
-    const chain = [];
+    const chain = [], wrappers = [];
     for (let ancestor = element.parentNode; ancestor && ancestor !== root; ancestor = ancestor.parentNode) {
       chain.unshift(ancestor);
     }
     for (const ancestor of chain) {
       const transform = ancestor.transform?.baseVal?.consolidate();
       if (transform) matrix = matrix.multiply(DOMMatrix.fromMatrix(transform.matrix));
+      const clip = ancestor.getAttribute("clip-path");
+      if (clip && clip !== "none") {
+        wrappers.push({ matrix, clip });
+        matrix = new DOMMatrix();
+      }
     }
-    return matrix;
+    wrappers.push({ matrix });
+    return wrappers;
   };
 
   const lift = page => {
@@ -71,7 +80,7 @@
         console.warn(`[vit] region "${key}" has no element to go into and stays in the page`);
         continue;
       }
-      plan.push({ group, shell, matrix: above(group, root) });
+      plan.push({ group, shell, wrappers: above(group, root) });
     }
 
     /* A region inside an animated element moves with it: its element goes
@@ -92,7 +101,7 @@
       if (rest.length) console.warn(`[vit] ${rest.length} element(s) for "${key}" found no region`);
     }
 
-    for (const { group, shell, matrix } of plan) {
+    for (const { group, shell, wrappers } of plan) {
       const [x, y, width, height] = shell.dataset.vitBox.split(" ").map(Number);
       /* The element's own <svg>, showing the page's units through the box the
          layout gave the region: the region is drawn where the page drew it,
@@ -106,11 +115,16 @@
       host.setAttribute("width", width);
       host.setAttribute("height", height);
       host.setAttribute("preserveAspectRatio", "none");
-      const wrapper = document.createElementNS(svgNamespace, "g");
-      wrapper.setAttribute("transform",
-        `matrix(${[matrix.a, matrix.b, matrix.c, matrix.d, matrix.e, matrix.f].join(" ")})`);
-      wrapper.appendChild(group);                  // detaches it from the page svg
-      host.appendChild(wrapper);
+      let parent = host;
+      for (const { matrix, clip } of wrappers) {
+        const wrapper = document.createElementNS(svgNamespace, "g");
+        wrapper.setAttribute("transform",
+          `matrix(${[matrix.a, matrix.b, matrix.c, matrix.d, matrix.e, matrix.f].join(" ")})`);
+        if (clip) wrapper.setAttribute("clip-path", clip);
+        parent.appendChild(wrapper);
+        parent = wrapper;
+      }
+      parent.appendChild(group);                   // detaches it from the page svg
       shell.appendChild(host);
     }
 

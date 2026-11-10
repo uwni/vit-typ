@@ -11,6 +11,7 @@
   ("Esc / Enter", "Desk ⇄ presenting"),
   ("f", "Full screen"),
   ("l", "Laser pointer"),
+  ("c", "Clear page strokes"),
   ("s", "Speaker view"),
   ("b / .", "Black screen"),
   ("- / = / 0", "Slower / faster / normal speed"),

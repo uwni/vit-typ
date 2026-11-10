@@ -61,7 +61,7 @@ out.html`, then count the `html document` spans in `timings.json` (without
   and a marked region lands a pixel or two from where it did.
 - **A mark is hidden with `veil`, not `hide`.** Whether a region has arrived yet
   is something the deck has to be told, because Typst cannot be asked whether
-  content is hidden. `reveal` and `anchor` say it; a bare `hide` does not, and
+  content is hidden. `reveal` and `layers` say it; a bare `hide` does not, and
   leaves the page empty while the deck names an empty element that still
   morphs. That is the one way the PDF and the HTML can disagree, and it cannot
   be detected, only documented.
