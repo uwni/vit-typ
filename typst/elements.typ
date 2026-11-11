@@ -78,19 +78,35 @@
 /// the bundle's documents, where each frame is filed, and once in the HTML,
 /// where each frame is loaded. Two counters, because the deck is laid out
 /// twice (see `player`) and each counts its own pages; they count the same
-/// pages in the same order. Among the documents the frames before the page are
-/// counted too: the number of its first frame is its first page in the PDF.
+/// pages in the same order.
 ///
 /// What they say is read, by Typst: a frame's file is its document, which a
 /// link to an element on the frame resolves to and whose pages a page number
 /// counts, and a document counts its own pages, so each frame's page counter
-/// starts at the number of its page in the PDF. On the document's first pass
-/// every count is empty (every page named the first, every page counter
-/// starting at 1), so a deck that links to an element on another page, or
-/// shows a page number, settles a pass after one that does neither.
+/// is set to its page's number (see `frame-number`). On the document's first pass every
+/// count is empty (every page named the first, every page counter starting
+/// at 1), so a deck that links to an element on another page, or shows a page
+/// number, settles a pass after one that does neither.
 #let _filed = counter("vit-filed-pages")
-#let _filed-frames = counter("vit-filed-frames")
 #let _loaded = counter("vit-loaded-pages")
+
+/// A frame's place on its page, counted beside the page counter (which Typst
+/// keeps to one level): m for the m-th of a page's frames, 0 on a page that
+/// has one. Set before each frame is drawn, on paper as in the browser.
+#let _placed = counter("vit-frame")
+
+/// The number of the frame being laid out: `(n,)` on a page of one frame,
+/// `(n, m)` for the m-th frame of the n-th page. A frame is not a page:
+/// `counter(page)` counts pages, on paper as in the browser, and the frame's
+/// place on its page is counted beside it, so the PDF and the deck give a
+/// frame the same number. `numbering("1.1", ..frame-number())` writes it.
+/// Needs context.
+/// -> array
+#let frame-number() = {
+  let n = counter(page).get().first()
+  let m = _placed.get().first()
+  if m > 0 { (n, m) } else { (n,) }
+}
 
 /// One page. In the browser each frame is a page of its own, exported as an
 /// SVG document of the bundle (hence pixel-identical to the PDF); on the PDF
@@ -100,7 +116,8 @@
 /// one, the overview merges them into one thumbnail with dots for the
 /// positions. Frames still transition with View Transitions, so "the second
 /// frame has one more line" is an element-level interpolation, not a page
-/// jump.
+/// jump. Nor is a frame a page to count: the m-th frame of the n-th page is
+/// numbered n.m, on paper as in the browser (see `frame-number`).
 ///
 /// ```typ
 /// #slide(title: "Two frames")[first][first + something added]
@@ -163,18 +180,19 @@
     if target() == "bundle" {
       // Each frame is a document of the bundle: a page of its own, exported as
       // an SVG. The page is the frame's one layout; the HTML loads the file.
-      // A document counts its own pages, so each frame's page counter starts
-      // at its page in the PDF, before anything on it is drawn.
+      // A document counts its own pages, so each frame's page counter is set
+      // to its page's number, and its place on the page beside it, before
+      // anything on it is drawn (see `frame-number`).
       let number = _filed.get().first() + 1
-      let first = _filed-frames.get().first() + 1
+      let count = it.frames.len()
       for (index, body) in it.frames.enumerate() {
         document(_file(number, index + 1), {
-          counter(page).update(first + index)
+          counter(page).update(number)
+          _placed.update(if count > 1 { index + 1 } else { 0 })
           _stage(body)
         })
       }
       _filed.step()
-      _filed-frames.update(count => count + it.frames.len())
     } else if target() == "html" {
       let page = _loaded.get().first() + 1
       let section = (class: "vit-slide")
@@ -209,7 +227,15 @@
       )
       _loaded.step()
     } else {
-      for body in it.frames { _stage(body) }
+      // On paper every frame is a sheet, and the page counter steps at every
+      // sheet. A frame after the first is still its page's, so its step is
+      // taken back, and its place on the page is counted beside it.
+      let count = it.frames.len()
+      for (index, body) in it.frames.enumerate() {
+        if index > 0 { counter(page).update(n => n - 1) }
+        _placed.update(if count > 1 { index + 1 } else { 0 })
+        _stage(body)
+      }
     }
   },
 )

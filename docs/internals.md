@@ -166,10 +166,12 @@ rules:
    which is the stack's records and nothing else. No frame walks another's
    records: every frame walking the document from its start made the compile
    grow with the square of the deck's length (400 pages took 60 s; now 6 s, and
-   800 take 10). The numbers anywhere are a page's place in the deck and its
-   first frame's, counted once among the bundle's documents and once in the
-   HTML: they name a frame's file and start its page counter (a document of
-   the bundle counts its own pages, and the deck makes each count the PDF's).
+   800 take 10). The number anywhere is a page's place in the deck, counted
+   once among the bundle's documents and once in the HTML: it names a frame's
+   file and sets its page counter (a document of the bundle counts its own
+   pages, and the deck makes each count pages as the PDF does, not frames; a
+   frame's place on its page is a constant, counted beside it, see
+   `frame-number`).
    They are answers, and Typst reads them on a page's behalf: a link to an
    element on another page resolves to the document that element is in (on a
    frame, its alt text is that page's number unless the element is numbered;

@@ -9,10 +9,10 @@
 
 #let tile(fill) = box(width: 80pt, height: 80pt, fill: fill, radius: 6pt)
 
-// Every frame says its page number, and draws nothing: in the browser each
-// frame is a document of its own, which counts its own pages, and the deck
-// makes it count the PDF's.
-#set page(footer: context [#metadata(counter(page).get().first()) <links-page>])
+// Every frame says its number, and draws nothing: in the browser each frame is
+// a document of its own, which counts its own pages, and the deck numbers it
+// as the PDF does, the m-th frame of the n-th page n.m.
+#set page(footer: context [#metadata(frame-number()) <links-page>])
 #show: deck.with(title: "vit links", width: 640pt, height: 360pt, duration: 120)
 
 #slide(title: "Start")[

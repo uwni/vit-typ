@@ -8,7 +8,8 @@
    relative to the file it is written in (`3.1.svg#label` in a drawing,
    `frames/3.1.svg#label` in the notes), and the deck turns to that frame. Every
    frame is a document of the bundle, which counts its own pages, and the deck
-   starts each at its page in the PDF. Which document a frame is, is an answer
+   sets each to its number, n.m for the m-th frame of the n-th page as on
+   paper. Which document a frame is, is an answer
    Typst gives from its second pass, and it reads that answer on a page's behalf
    for both, so a deck that links from page to page or shows a page number
    settles in three passes in the browser: never more.
@@ -54,15 +55,16 @@ check("a deck that links from page to page and shows page numbers settles in at 
     && !/did not converge/.test((browserRun.stderr ?? "") + (paperRun.stderr ?? "")),
   `browser ${browserPasses}, paper ${paperPasses ?? (paperRun.stderr ?? "").split("\n")[0]}`);
 
-/* every frame's page number, read where the footer reads it, on both targets */
+/* every frame's number, read where the footer reads it, on both targets: the
+   fixture's pages have one, one and two frames */
 const pageNumbers = target => {
   const query = spawnSync("typst", ["eval", "--root", ROOT, "--features", "bundle,html", "--target", target,
     "--format", "json", "--in", SOURCE, "query(<links-page>).map(it => it.value)"], { encoding: "utf8" });
   return query.status === 0 ? JSON.parse(query.stdout) : "error: " + (query.stderr ?? "").split("\n")[0];
 };
 const [onPaper, inBrowser] = [pageNumbers("paged"), pageNumbers("bundle")];
-check("every frame's page number is its page's in the PDF: 1, 2, 3, …",
-  Array.isArray(onPaper) && onPaper.length > 1 && onPaper.every((number, index) => number === index + 1)
+check("a frame is not a page: the m-th frame of the n-th page is n.m, the same on paper and in the browser",
+  JSON.stringify(onPaper) === JSON.stringify([[1], [2], [3, 1], [3, 2]])
     && JSON.stringify(inBrowser) === JSON.stringify(onPaper),
   `paper ${JSON.stringify(onPaper)}, browser ${JSON.stringify(inBrowser)}`);
 

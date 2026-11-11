@@ -190,6 +190,7 @@ or one object is moving**:
 | `turning(transition)[…]` | How the pages under it turn, for a run of them rather than the whole deck: `#turning("slide")[ …slides… ]`, or `#show: turning("slide")` for the rest of a scope. Takes what `deck(transition:)` takes; a page's own `transition:` still wins. A set rule on `slide`'s `turn` field. Until Typst has custom elements of its own, an elembic set rule is a show rule, and `#show: turning(…)` written before page after page nests them (Typst stops at 64 deep, about twenty of them); the scoped form and `transition:` nest nothing. |
 | `veil(body)` | `hide`, for content with marks in it. The deck gives every marked region an element of its own, and Typst cannot be asked whether something is hidden, so this says so as it hides. `reveal` and `layers` use it; a bare `hide` around a mark leaves the page empty and the region drawn anyway. |
 | `medium(browser:, paper:)` | What differs between the browser and paper: `browser` in the browser deck (every frame, and the notes and captions around them), `paper` in the PDF. Inside a frame `target()` says paged on both, since a frame is a page wherever it goes; the deck knows which, and says so as a field of the frame, set for all of them at once. Read as a style, so asking costs no layout pass. |
+| `frame-number()` | The number of the frame being laid out, in context: `(n,)` on a page of one frame, `(n, m)` for the m-th frame of the n-th page, the same on paper and in the browser, so `numbering("1.1", ..frame-number())` writes `n` or `n.m`. A frame is not a page: `counter(page)` counts pages, and the frame's place on its page is counted beside it. Read it on the page or in its footer; a header is laid out before the page's content and reads the frame before. |
 | `build(first, second, third)` | Frames that accumulate: `first`, then `first` and `second`, then all three. For content that flows, like a list or a stack of blocks, where later parts are meant to push the layout. |
 
 `window.vit` is the deck's API for anything that displays or controls it. The
@@ -289,7 +290,10 @@ animation step are the same thing (press once, advance one step), so a page's
 **positions** are its frames and steps flattened into one sequence. `#9.3` in
 the address bar is page 9, third position; the counter, the overview dots, the
 progress bar and the speaker view all count that way. In the PDF each frame is
-a page, as in a handout.
+a sheet of its own, as in a handout. A frame is still not a page: the page
+counter numbers the m-th frame of the n-th page n.m, and a page with one frame
+n, on paper as in the browser, so `counter(page).display("1.1")` shows the same
+number on both.
 
 **Keep the picture whole.** `reveal(count, (step, at) => …)` renders the body once
 per frame and each part says when it arrives, so the layout is identical on
@@ -556,11 +560,11 @@ mid-presentation.
   the path's first point.
 - **The page total is the frame's own in the browser**: each frame is a
   document of its own, and a document counts its own pages. The deck sets
-  every frame's page counter to its page in the PDF, so `counter(page).get()`
-  and `display()` agree, but `counter(page).final()` (as in "3 / 20") is the
-  frame's own number there. To say how many pages the deck has, read the
-  counter at a label on its last page, `counter(page).at(<last>)`, which both
-  agree on.
+  every frame's page counter to the frame's number (n, or n.m on a page of
+  several frames), so `counter(page).get()` and `display()` agree with the
+  PDF, but `counter(page).final()` (as in "3 / 20") is the frame's own number
+  there. To say how many pages the deck has, read the counter at a label on
+  its last page, `counter(page).at(<last>).first()`, which both agree on.
 - **A page is not a link target itself**: `#slide(…)[…] <label>` labels the
   page call, and the browser's compile lays a deck out twice (the frames, then
   the player around them), so Typst finds the label twice and refuses a link
