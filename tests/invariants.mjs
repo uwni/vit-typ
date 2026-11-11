@@ -4,18 +4,22 @@
    nobody was looking.
 
      node tests/invariants.mjs                 build tests/fixture.typ and check it
-     node tests/invariants.mjs path/to.html    check a deck that is already built
+     node tests/invariants.mjs path/to/deck    check a deck that is already built:
+                                               the bundle's directory, index.html and frames/
 
    The fixture run needs `typst` on PATH; if its packages live outside the
    default package directory, set TYPST_PACKAGE_PATH as for a manual build.
-   Checking an existing HTML file never builds or compiles a document. */
+   Checking an existing deck never builds or compiles a document. A deck is
+   opened over HTTP, from a server started here: its page reads its frames'
+   files, which a browser allows only over HTTP(S). */
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join, resolve } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { open } from "./cdp.mjs";
 import { rapidInput } from "./input.mjs";
+import { serve } from "./serve.mjs";
 
 const ROOT = dirname(dirname(fileURLToPath(import.meta.url)));
 
@@ -30,11 +34,14 @@ const same = (name, got, want) =>
 
 /* Where dist/ puts the package (the version the build reads from
    typst.toml), and the version of tween that package imports (from the import
-   lib.typ writes, which tween's own manifest need not agree with). Asked only
+   the package's modules write, which tween's own manifest need not agree with). Asked only
    when something is compiled here: checking a deck that is already built
    needs neither. */
 const VERSION = async () => (await import("../build.mjs")).version();
-const TWEEN = () => /@local\/tween:([0-9.]+)/.exec(readFileSync(join(ROOT, "typst", "lib.typ"), "utf8"))?.[1];
+/* the package's Typst source, every module of it */
+const sources = () => readdirSync(join(ROOT, "typst")).filter(name => name.endsWith(".typ"))
+  .map(name => readFileSync(join(ROOT, "typst", name), "utf8")).join("\n");
+const TWEEN = () => /@local\/tween:([0-9.]+)/.exec(sources())?.[1];
 const PATHMODE = !!process.argv[2];
 /* Existing decks need not contain the fixture's examples. In fixture mode a
    missing example is a failure, so only path mode may skip a prerequisite. */
@@ -46,14 +53,20 @@ const applicable = (available, names, detail) => {
 };
 
 /* What the compiler's own trace (`--timings`) says: how many times it laid
-   the document out, and how many function calls it evaluated, which is the
-   work, counted rather than timed. */
+   the document out (each pass is a span of its own, `iter (n)`, whatever the
+   target), and how many function calls it evaluated, which is the work,
+   counted rather than timed. */
 const traced = file => {
   const all = JSON.parse(readFileSync(file, "utf8"));
   const events = (all.traceEvents ?? all).filter(event => event.ph === "X" || event.ph === "B");
   const count = name => events.filter(event => event.name === name).length;
-  return { passes: count("html document") || count("layout document"), calls: count("func call") };
+  return { passes: new Set(events.filter(event => /^iter \(\d+\)$/.test(event.name)).map(event => event.name)).size,
+           calls: count("func call") };
 };
+
+/* A deck for the browser: one compile, a bundle, in a directory. */
+const bundle = (source, out, ...flags) => spawnSync("typst",
+  ["compile", ...flags, "--features", "bundle,html", "--format", "bundle", source, out], { encoding: "utf8" });
 
 /* ── the deck under test ────────────────────────────────────────────── */
 const build = async () => {
@@ -61,9 +74,8 @@ const build = async () => {
      whatever that was the last time someone ran the build */
   await (await import("../build.mjs")).build();
   const scratch = mkdtempSync(join(tmpdir(), "vit-fixture-"));
-  const out = join(scratch, "fixture.html"), trace = join(scratch, "trace.json");
-  const run = spawnSync("typst", ["compile", "--root", ROOT, "--features", "html", "--timings", trace,
-    join(ROOT, "tests/fixture.typ"), out], { encoding: "utf8" });
+  const out = join(scratch, "fixture"), trace = join(scratch, "trace.json");
+  const run = bundle(join(ROOT, "tests/fixture.typ"), out, "--root", ROOT, "--timings", trace);
   const said = run.stderr ?? "";
   if (run.status !== 0) {
     process.stderr.write(said || String(run.error?.message ?? ""));
@@ -88,23 +100,30 @@ const build = async () => {
   const web = traced(trace).passes, print = printed.status === 0 ? traced(paperTrace).passes : null;
   check("the fixture settles in two layout passes, in the browser and on paper",
     web === 2 && print === 2 && !/did not converge/.test(printed.stderr ?? ""),
-    `html ${web}, pdf ${print ?? (printed.stderr ?? "").split("\n")[0]}`);
+    `bundle ${web}, pdf ${print ?? (printed.stderr ?? "").split("\n")[0]}`);
   /* A region is laid out once, so a counter stepped inside a mark counts once:
      paper and browser have to answer the same on the page after. A second
      layout of the region would be in the document a second time, and the
-     browser would say one more. */
+     browser would say one more. The bundle lays the deck out twice, once for
+     the frames and once for the HTML, and only the first holds the frames. */
   const count = target => {
-    const query = spawnSync("typst", ["query", "--root", ROOT, "--features", "html", "--target", target,
-      join(ROOT, "tests/fixture.typ"), "<vit-fixture-count>", "--field", "value", "--one"], { encoding: "utf8" });
+    const query = spawnSync("typst", ["eval", "--root", ROOT, "--features", "bundle,html", "--target", target,
+      "--format", "json", "--in", join(ROOT, "tests/fixture.typ"), "query(<vit-fixture-count>).map(it => it.value)"],
+      { encoding: "utf8" });
     return query.status === 0 ? query.stdout.trim() : "error: " + (query.stderr ?? "").split("\n")[0];
   };
-  const [paper, browser] = [count("paged"), count("html")];
+  const [paper, browser] = [count("paged"), count("bundle")];
   check("a counter stepped inside a mark counts once, on paper and in the browser",
-    paper === "1" && browser === "1", `paper ${paper}, browser ${browser}`);
+    paper === "[1]" && browser === "[1]", `paper ${paper}, browser ${browser}`);
   return out;
 };
-const file = process.argv[2] ? resolve(process.argv[2]) : await build();
-const html = readFileSync(file, "utf8");
+/* The deck: its directory, its page, and the drawings of its frames (read for
+   what only they carry, the labels the SVG export writes). */
+const file = process.argv[2] ? resolve(process.argv[2]).replace(/\/index\.html$/, "") : await build();
+const html = readFileSync(join(file, "index.html"), "utf8");
+const drawings = readdirSync(join(file, "frames")).map(name => readFileSync(join(file, "frames", name), "utf8")).join("\n");
+const served = await serve(file);
+const address = served.url("index.html");
 
 /* ── what the two sides agree on, read from the source ───────────────
    These need no browser: they are the Typst side and the JS side being asked
@@ -131,7 +150,7 @@ const topKeys = (source, declaration) => {
 
 /* the deck and the chrome, since it is the chrome that binds the controls */
 const player = ["web/runtime.js", "web/chrome.js"].map(path => readFileSync(join(ROOT, path), "utf8")).join("\n");
-const librarySource = readFileSync(join(ROOT, "typst/lib.typ"), "utf8");
+const librarySource = sources();
 /* the deck carries its own scripts and stylesheet inline, and those mention the
    very attribute names being looked for, so the markup is read on its own */
 const markup = html.replace(/<script[\s\S]*?<\/script>/g, "").replace(/<style[\s\S]*?<\/style>/g, "");
@@ -147,12 +166,15 @@ const attributes = name => [...new Set([...markup.matchAll(new RegExp(`data-${na
 }
 
 {
+  /* The deck's own constants. What the page is, its size and its fill, is the
+     drawings' to say and is not repeated here (the browser reads the size off
+     them, checked below). */
   const tokens = /:root\{([^}]*)\}/.exec(html)?.[1] ?? "";
   const names = [...tokens.matchAll(/--vit-([\w-]+)\s*:/g)].map(match => match[1]);
-  const need = ["page", "width", "height", "duration", "easing"];
-  check("the layout's constants reach the stylesheet",
-    need.every(token => names.includes(token)),
-    `:root has ${names.length} tokens, missing ${need.filter(token => !names.includes(token)).join(" ") || "none"}`);
+  const need = ["duration", "easing"], repeated = ["page", "width", "height"].filter(token => names.includes(token));
+  check("the deck's constants reach the stylesheet, and the page's are left to the drawings",
+    need.every(token => names.includes(token)) && repeated.length === 0,
+    `:root has ${names.length} tokens, missing ${need.filter(token => !names.includes(token)).join(" ") || "none"}, repeated ${repeated.join(" ") || "none"}`);
 }
 {
   const bound = topKeys(player, "const acts = {");
@@ -223,11 +245,24 @@ const attributes = name => [...new Set([...markup.matchAll(new RegExp(`data-${na
     `${names.length} effects, missing ${missing.join(" ") || "none"}`);
 }
 
+/* A speaker view's two previews are this deck in two frames of the
+   presenter's window, in its process, and put their drawings in while it is
+   idle. A check that times something in that window is about the window, not
+   about how long that takes, so it lets them finish first (with `speaker` the
+   speaker view's window). */
+const PREVIEWS_IN = `
+  for (const preview of speaker.document.querySelectorAll('iframe')) {
+    const start = performance.now();
+    while (performance.now() - start < 20000 && !(preview.contentWindow?.vit
+      && preview.contentWindow.vitFrames.arrived(preview.contentWindow.vit.total - 1)))
+      await new Promise(resolve => setTimeout(resolve, 100));
+  }`;
+
 /* ── and what only the browser can answer ───────────────────────────── */
 let model = [], labels = [];
 const page = await open({ width: 1280, height: 800, port: 9351, args: ["--disable-popup-blocking"] });
 try {
-  await page.goto("file://" + file, ".vit-deck[data-ready]");
+  await page.goto(address, ".vit-deck[data-ready]");
   /* focus events are not delivered to a document the window is not showing */
   await page.send("Page.bringToFront");
 
@@ -289,6 +324,20 @@ try {
                  .map((_, position) => positions > 1 ? \`\${index + 1}.\${position + 1}\` : String(index + 1)) };
     });
     return 1;`);
+
+  /* How big a page is, the drawings say: the stage takes the first one's
+     viewBox, written in front of the stylesheet, so the copy of it the speaker
+     view makes has it too. */
+  {
+    const size = await page.evaluate(`
+      const box = document.querySelector('.vit-page > svg').getAttribute('viewBox').trim().split(/\\s+/);
+      const style = getComputedStyle(document.documentElement);
+      return { box: [box[2], box[3]],
+        computed: [style.getPropertyValue('--vit-width').trim(), style.getPropertyValue('--vit-height').trim()],
+        sheet: document.getElementById('vit-style').textContent.startsWith(':root{--vit-width:' + box[2] + ';--vit-height:' + box[3] + ';}') };`);
+    check("the stage takes the page's size from the drawings",
+      JSON.stringify(size.computed) === JSON.stringify(size.box) && size.sheet, JSON.stringify(size));
+  }
 
   /* Read while presenting: at the desk one frame is not in the deck at all
      (see "every frame is in the deck", below). */
@@ -407,7 +456,7 @@ try {
           observe() { window.__io.observed++; }
           unobserve() {} disconnect() {} takeRecords() { return []; }
         };` });
-      await fresh.goto("file://" + file, ".vit-deck[data-ready]");
+      await fresh.goto(address, ".vit-deck[data-ready]");
       result = await fresh.evaluate(`
         const frames = [...vit.deck.querySelectorAll('.vit-slide')];
         const thumbs = [...document.querySelectorAll('.vit-thumb')];
@@ -465,7 +514,7 @@ try {
     const fresh = await open({ width: 1280, height: 800, port: 9469 });
     let result;
     try {
-      await fresh.goto("file://" + file, ".vit-deck[data-ready]");
+      await fresh.goto(address, ".vit-deck[data-ready]");
       const setup = await fresh.evaluate(`
         const idle = async () => {
           const start = performance.now();
@@ -579,6 +628,60 @@ try {
         && result.captures.filter(capture => capture.types.includes("overview"))
           .every(capture => capture.complete && capture.frame === result.expectedFrame),
       JSON.stringify(result));
+    await page.send("Page.bringToFront");
+  }
+
+  /* The deck is up as soon as the frame it opens on is in, and the others come
+     in behind it. Held back at the network, they are not in when it lands; a
+     move to one of them waits for its drawing, then lands where it was asked to,
+     with that frame's marks named and its thumbnail drawn. */
+  {
+    const fresh = await open({ width: 1280, height: 800, port: 9470 });
+    let result;
+    try {
+      const held = [];
+      fresh.on(message => {
+        if (message.method !== "Fetch.requestPaused") return;
+        const { requestId, request } = message.params;
+        if (/\/frames\/1\.1\.svg$/.test(request.url)) fresh.send("Fetch.continueRequest", { requestId });
+        else held.push(requestId);
+      });
+      await fresh.send("Fetch.enable", { patterns: [{ urlPattern: "*/frames/*" }] });
+      await fresh.goto(address, ".vit-deck[data-ready]");
+      /* the frame after the first with the most marks, as the table lists them */
+      const landed = await fresh.evaluate(`
+        const arrived = () => Array.from({ length: vit.total }, (_, frame) => frame).filter(vitFrames.arrived).length;
+        const marks = new Map();
+        for (const id of Object.keys(vitRegions)) {
+          const [frame, label] = id.split(' ');
+          if (+frame > 0 && label.startsWith('vit:')) marks.set(+frame, (marks.get(+frame) ?? 0) + 1);
+        }
+        const [target, count] = [...marks].sort((first, second) => second[1] - first[1])[0] ?? [-1, 0];
+        if (count < 2) return { applicable: false, arrived: arrived(), index: vit.index };
+        window.__held = { target, done: new Promise(resolve => {
+          vit.deck.addEventListener('vit:move-done', resolve, { once: true });
+          setTimeout(resolve, 20000);
+        }) };
+        vit.go(target);
+        return { applicable: true, arrived: arrived(), index: vit.index, target };`);
+      for (const requestId of held.splice(0)) await fresh.send("Fetch.continueRequest", { requestId });
+      const moved = !landed.applicable ? null : await fresh.evaluate(`
+        await window.__held.done;
+        const slide = [...vit.deck.querySelectorAll('.vit-slide')][window.__held.target];
+        const marks = [...slide.querySelectorAll('.vit-mark[data-vit-key]')];
+        vit.mode = 'desk';
+        while (vit.moving) await new Promise(resolve => requestAnimationFrame(resolve));
+        await new Promise(resolve => setTimeout(resolve, 100));
+        const thumbnail = document.querySelectorAll('.vit-thumb')[[...vit.deck.querySelectorAll('.vit-group')].indexOf(slide.closest('.vit-group'))];
+        return { index: vit.index, marks: marks.length, named: marks.every(mark => mark.style.viewTransitionName.startsWith('m-')),
+          drawn: !!thumbnail?.querySelector('.vit-stand > use') };`);
+      result = { landed, moved, errors: fresh.errors };
+    } finally { fresh.close(); }
+    check("the deck lands on its first frame before the others are in",
+      result.landed.arrived === 1 && result.landed.index === 0, JSON.stringify(result));
+    check("and a move to a frame not yet in waits for it, then lands there whole",
+      !result.landed.applicable ? unavailable() : result.moved.index === result.landed.target && result.moved.marks > 1
+        && result.moved.named && result.moved.drawn && result.errors.length === 0, JSON.stringify(result));
     await page.send("Page.bringToFront");
   }
 
@@ -839,7 +942,7 @@ try {
         return { frame, hosts: document.querySelectorAll('.vit-mark[data-vit-key=node]').length };`);
       const steps = (/data-steps="([^"]*)"/.exec(/<div class="vit-deck"[^>]*>/.exec(html)?.[0] ?? "")?.[1] ?? "").split(" ");
       check("a mark inside a drawing's states is a node of it",
-        result.frame >= 0 && result.hosts === 0 && !/data-typst-label="vit:node"/.test(html) && steps[result.frame] === "2",
+        result.frame >= 0 && result.hosts === 0 && !/data-typst-label="vit:node"/.test(drawings) && steps[result.frame] === "2",
         `frame ${result.frame}: ${result.hosts} host(s), steps ${steps[result.frame]}`);
     }
 
@@ -1417,6 +1520,7 @@ try {
       const speaker = window.open('', 'vit-speaker');
       if (!speaker || speaker.closed || !speaker.document.querySelector('.vit-bar')) return null;
       const speakerDocument = speaker.document;
+      ${PREVIEWS_IN}
       const out = { shownBefore, shownAfter: window.__barOut(),
                     ownDialogs: !!speakerDocument.querySelector('.vit-settings') && !!speakerDocument.querySelector('.vit-help'),
                     /* it drives the deck, it does not decide what the audience is shown */
@@ -1508,13 +1612,16 @@ try {
     const freshPage = await open({ width: 1000, height: 700, port: 9354, args: ["--disable-popup-blocking"] });
     let result = null;
     try {
-      await freshPage.goto("file://" + file, ".vit-deck[data-ready]");
+      await freshPage.goto(address, ".vit-deck[data-ready]");
       const clock = () => freshPage.evaluate(`const speaker = window.open('', 'vit-speaker');
         return speaker && !speaker.closed ? speaker.document.querySelector('time').textContent : null;`);
       const hold = milliseconds => freshPage.evaluate(`await new Promise(resolve => setTimeout(resolve, ${milliseconds})); return 1;`);
       await freshPage.evaluate(`localStorage.clear();
         document.dispatchEvent(new KeyboardEvent('keydown', { key: 's', cancelable: true }));
-        await new Promise(resolve => setTimeout(resolve, 2000)); return 1;`);
+        await new Promise(resolve => setTimeout(resolve, 2000));
+        const speaker = window.open('', 'vit-speaker');
+        if (speaker && !speaker.closed) { ${PREVIEWS_IN} }
+        return 1;`);
       result = { mode: await freshPage.evaluate("return window.vit.mode;") };
       await hold(1400);
       result.waiting = await clock();
@@ -1533,9 +1640,8 @@ try {
   }
 
   /* A preview inside the speaker view is this same document in a window that
-     says so in its name. Over file:// it is another origin, so it cannot be
-     reached into from here. It is checked in a window of its own instead,
-     named the way the template names it.
+     says so in its name. It is checked in a window of its own, named the way
+     the template names it.
 
      The two are not the same kind of thing. The mirror shows what the
      audience is looking at, so it plays the page change out and its drawings
@@ -1548,7 +1654,7 @@ try {
       try {
         await preview.goto("about:blank");
         await preview.evaluate(`window.name = ${JSON.stringify(name)}; return 1;`);
-        await preview.goto("file://" + file, ".vit-deck[data-ready]");
+        await preview.goto(address, ".vit-deck[data-ready]");
         return await preview.evaluate(`
           await new Promise(resolve => setTimeout(resolve, 500));
           const deck = document.querySelector('.vit-deck');
@@ -1563,7 +1669,9 @@ try {
           const out = { started, from, to: window.vit.index, mode: window.vit.mode,
                         rail: !!document.querySelector('.vit-rail'),
                         bar: !!document.querySelector('.vit-bar') };
-          /* a frame that plays itself: states of its own, no steps */
+          /* a frame that plays itself: states of its own, no steps, looked for
+             once every frame's drawing is in (they come in behind the first) */
+          await vitFrames.need(window.vit.total - 1);
           const slides = [...deck.querySelectorAll('.vit-slide')];
           const steps = (deck.dataset.steps || '').split(' ').filter(Boolean).map(Number);
           const frame = slides.findIndex((slide, index) => !(steps[index] || 0) && slide.querySelector('[data-tween-at]'));
@@ -1578,8 +1686,7 @@ try {
              there is no such window (this one was opened by the suite, not by
              a deck), so what can be checked is the half that must hold anyway:
              a message from anyone else is ignored. That it is taken from its
-             maker is a thing of three windows and two origins, and over
-             file:// a preview cannot be seen into from here at all. */
+             maker is a thing of three windows. */
           const before = window.vit.speed;
           postMessage({ vit: 'speed', speed: 4 }, '*');
           await new Promise(resolve => setTimeout(resolve, 150));
@@ -1860,19 +1967,22 @@ if (PATHMODE) {
   const scratch = mkdtempSync(join(tmpdir(), "vit-docs-"));
   const libraryPath = join(ROOT, "dist", await VERSION(), "lib.typ");
   const tweenVersion = TWEEN();
-  const compile = (name, source, ...targets) => {
+  /* `target` is "bundle" (a deck in the browser), "pdf", or "html" (a
+     document of tween's own, which is one HTML file) */
+  const compile = (name, source, target) => {
     const sourceFile = join(scratch, name);
     writeFileSync(sourceFile, source);
-    const out = sourceFile.replace(/\.typ$/, targets.includes("html") ? ".html" : ".pdf");
-    const run = spawnSync("typst", ["compile", "--root", "/", "--features", "html", ...(targets.includes("html") ? [] : ["--format", "pdf"]), sourceFile, out], { encoding: "utf8" });
+    const out = sourceFile.replace(/\.typ$/, target === "bundle" ? "" : "." + target);
+    const run = target === "bundle" ? bundle(sourceFile, out, "--root", "/")
+      : spawnSync("typst", ["compile", "--root", "/", "--features", "html", "--format", target, sourceFile, out], { encoding: "utf8" });
     return { ok: run.status === 0, error: (run.stderr ?? "").split("\n").find(line => line.startsWith("error")) ?? "", out };
   };
   const deck = body => `#import "${libraryPath}": *\n#import "@local/tween:${tweenVersion}": tween, waapi\n#show: deck.with(title: "t", width: 640pt, height: 360pt)\n${body}\n`;
 
-  const inStates = compile("instates.typ", deck(`#slide[#tween(waapi.animate(keyframes: ((opacity: 0), (opacity: 1)))[#box(width: 40pt, height: 30pt)], box(width: 50pt, height: 30pt))]`), "html");
+  const inStates = compile("instates.typ", deck(`#slide[#tween(waapi.animate(keyframes: ((opacity: 0), (opacity: 1)))[#box(width: 40pt, height: 30pt)], box(width: 50pt, height: 30pt))]`), "bundle");
   check("waapi.animate inside a tween's states is refused, and says why",
     !inStates.ok && /cannot be inside the states of a tween/.test(inStates.error), inStates.error || "compiled");
-  const stage = compile("stage.typ", deck(`#stage[x]`), "html");
+  const stage = compile("stage.typ", deck(`#stage[x]`), "bundle");
   /* `_stage` is private by the package's convention only: Typst exports every
      binding, and an underscore says "not yours". The public name is gone. */
   check("a frame on its own is not something a deck can write",
@@ -1883,17 +1993,17 @@ if (PATHMODE) {
      wraps it, the error would empty what it read, pass only every other time,
      and Typst would write an empty deck with no error at all. */
   const refusals = [
-    ["a key given two different transitions stops the compile", "html",
+    ["a key given two different transitions stops the compile", "bundle",
       `#slide[#mark("a", transition: "zoom")[x]]\n#slide[#mark("a", transition: "rise")[x]]`, /two different transitions/],
     /* a hide that drops what it hides lays each copy out as a different
        drawing, which is not the drawing */
     ["layers not laid out alike stop the compile, on paper", "pdf",
       `#slide[#layers("s", hide: part => none, box(width: 20pt, height: 20pt), box(width: 40pt, height: 20pt))]`, /is laid out as/],
-    ["and in the browser", "html",
+    ["and in the browser", "bundle",
       `#slide[#layers("s", hide: part => none, box(width: 20pt, height: 20pt), box(width: 40pt, height: 20pt))]`, /is laid out as/],
     /* running text on a line two layers share: a point in it moves with what
        is in front of it, so the deck has nothing to hold it by */
-    ["a layer the deck cannot anchor stops the compile, with the tip, in the browser", "html",
+    ["a layer the deck cannot anchor stops the compile, with the tip, in the browser", "bundle",
       `#slide[#layers("s", draw: parts => parts.join(" "), [the words that stay], [new ones])]`, /Tip: wrap a part of it in anchor/],
     ["and on paper", "pdf",
       `#slide[#layers("s", draw: parts => parts.join(" "), [the words that stay], [new ones])]`, /Tip: wrap a part of it in anchor/],
@@ -1903,9 +2013,9 @@ if (PATHMODE) {
     check(name, !result.ok && message.test(result.error), result.error || "compiled");
   }
   /* The same settings written in another order are the same transition. */
-  const same = compile("same-settings.typ", deck(`#slide[#mark("a", transition: (effect: "zoom", duration: 300, zoom: 2))[x]]\n#slide[#mark("a", transition: (effect: "zoom", zoom: 2, duration: 300))[x]]`), "html");
+  const same = compile("same-settings.typ", deck(`#slide[#mark("a", transition: (effect: "zoom", duration: 300, zoom: 2))[x]]\n#slide[#mark("a", transition: (effect: "zoom", zoom: 2, duration: 300))[x]]`), "bundle");
   check("the same settings in another order are the same transition", same.ok, same.error);
-  const answered = ["html", "pdf"].map(target => compile("anchored-" + target + ".typ",
+  const answered = ["bundle", "pdf"].map(target => compile("anchored-" + target + ".typ",
     deck(`#slide[#layers("s", draw: parts => parts.join(" "), [#anchor[the] words that stay], [#anchor[new] ones])]`), target));
   check("and anchor around a part of it is the answer", answered.every(result => result.ok),
     answered.map(result => result.error).filter(Boolean).join("; "));
@@ -1914,15 +2024,15 @@ if (PATHMODE) {
      carries the mark's label, by the mark's own record in that corner. Both
      targets have to agree about that, or the same deck compiles in one and
      not in the other. */
-  const marked = ["html", "pdf"].map(target => compile("marked-" + target + ".typ",
+  const marked = ["bundle", "pdf"].map(target => compile("marked-" + target + ".typ",
     deck(`#slide[#layers("s", draw: parts => parts.join(" "), [#mark("first")[the] words that stay], [#mark("second")[new] ones])]`), target));
   check("a mark in a layer anchors it, in the browser as on paper", marked.every(result => result.ok),
-    marked.map((result, index) => result.ok ? "" : ["html", "pdf"][index] + ": " + result.error).filter(Boolean).join("; "));
+    marked.map((result, index) => result.ok ? "" : ["bundle", "pdf"][index] + ": " + result.error).filter(Boolean).join("; "));
   /* Nothing is moved, so nothing forbids a stack inside a layer. */
   const nested = `#slide[#layers("outer", draw: parts => box(parts.join(h(4pt))),
   layers("inner", draw: parts => box(parts.join(h(2pt))), box(width: 5pt, height: 5pt), box(width: 6pt, height: 5pt)),
   box(width: 40pt, height: 20pt))]`;
-  const nestings = ["html", "pdf"].map(target => compile("nested-" + target + ".typ", deck(nested), target));
+  const nestings = ["bundle", "pdf"].map(target => compile("nested-" + target + ".typ", deck(nested), target));
   check("stacks nest", nestings.every(result => result.ok),
     nestings.map(result => result.error).filter(Boolean).join("; "));
   /* A stack whose sizes are not round numbers settles on paper in two passes,
@@ -2044,14 +2154,17 @@ if (PATHMODE) {
 /* The chrome is written against the deck and the deck knows nothing of it, so
    a document without it is a deck with no toolbar rather than a broken one. */
 {
+  /* the page without its chrome, served beside the same frames */
   const bare = html.replace(/<script id="vit-chrome">[\s\S]*?<\/script>/, "");
   const cut = bare.length < html.length;
-  const out = join(mkdtempSync(join(tmpdir(), "vit-bare-")), "bare.html");
-  writeFileSync(out, bare);
+  const directory = mkdtempSync(join(tmpdir(), "vit-bare-"));
+  writeFileSync(join(directory, "index.html"), bare);
+  symlinkSync(join(file, "frames"), join(directory, "frames"));
+  const bareDeck = await serve(directory);
   const barePage = await open({ width: 1280, height: 800, port: 9352 });
   let walked = null;
   try {
-    await barePage.goto("file://" + out, ".vit-deck[data-ready]");
+    await barePage.goto(bareDeck.url(), ".vit-deck[data-ready]");
     walked = await barePage.evaluate(`
       await new Promise(resolve => setTimeout(resolve, 400));
       const deck = document.querySelector('.vit-deck');
@@ -2066,7 +2179,7 @@ if (PATHMODE) {
       window.vit.mode = 'present'; await new Promise(resolve => setTimeout(resolve, 500));
       const bar = document.querySelector('.vit-bar');
       return { from, to: location.hash, over, bar: +getComputedStyle(bar).opacity === 1 };`);
-  } finally { barePage.close(); }
+  } finally { barePage.close(); await bareDeck.close(); }
   check("a deck without the chrome still walks and still zooms",
     cut && walked?.to === "#" + labels[Math.min(2, labels.length - 1)] && walked.over === "overview" && !walked.bar && barePage.errors.length === 0,
     JSON.stringify({ cut, ...walked, errors: barePage.errors.slice(0, 2) }));
@@ -2090,9 +2203,8 @@ if (applicable(!PATHMODE, [
   "a two-hundred-page deck logs no error"
 ], "requires compiling tests/scale.typ")) {
   const scratch = mkdtempSync(join(tmpdir(), "vit-scale-"));
-  const out = join(scratch, "scale.html"), trace = join(scratch, "trace.json");
-  const run = spawnSync("typst", ["compile", "--root", ROOT, "--features", "html", "--timings", trace,
-    join(ROOT, "tests/scale.typ"), out], { encoding: "utf8" });
+  const out = join(scratch, "scale"), trace = join(scratch, "trace.json");
+  const run = bundle(join(ROOT, "tests/scale.typ"), out, "--root", ROOT, "--timings", trace);
   check("a two-hundred-page deck compiles", run.status === 0, (run.stderr ?? "").split("\n").find(line => line.startsWith("error")) ?? "");
   if (run.status === 0) {
     const atTwoHundred = traced(trace);
@@ -2103,7 +2215,7 @@ if (applicable(!PATHMODE, [
     const half = join(scratch, "half.typ"), halfTrace = join(scratch, "half.json");
     writeFileSync(half, readFileSync(join(ROOT, "tests/scale.typ"), "utf8")
       .replace("range(200)", "range(100)").replace("../dist/", join(ROOT, "dist") + "/"));
-    const halfRun = spawnSync("typst", ["compile", "--root", "/", "--features", "html", "--timings", halfTrace, half, join(scratch, "half.html")], { encoding: "utf8" });
+    const halfRun = bundle(half, join(scratch, "half"), "--root", "/", "--timings", halfTrace);
     const atOneHundred = halfRun.status === 0 ? traced(halfTrace) : null;
     const ratio = atOneHundred ? atTwoHundred.calls / atOneHundred.calls : NaN;
     check("twice the pages is twice the work, not four times", ratio < 2.4,
@@ -2112,12 +2224,17 @@ if (applicable(!PATHMODE, [
     const paperRun = spawnSync("typst", ["compile", "--root", ROOT, "--timings", paperTrace, join(ROOT, "tests/scale.typ"), join(scratch, "scale.pdf")], { encoding: "utf8" });
     const pdf = paperRun.status === 0 ? traced(paperTrace).passes : null;
     check("and on paper it settles in at most two", pdf !== null && pdf <= 2, `${pdf} passes`);
-    const big = readFileSync(out, "utf8");
-    const shells = (big.match(/class="vit-mark"/g) ?? []).length;
+    /* one row per region in the table the browser makes the elements from */
+    const big = readFileSync(join(out, "index.html"), "utf8");
+    const rows = Object.keys(JSON.parse(/const vitRegions = (\{.*?\});<\/script>/s.exec(big)?.[1] ?? "{}"));
+    const shells = rows.length;
     check("a two-hundred-page deck has an element per region", shells === 1000, `${shells} regions`);
+    const scaleDeck = await serve(out);
     const scalePage = await open({ width: 1280, height: 720, port: 9355 });
-    await scalePage.goto("file://" + out, ".vit-deck[data-ready]");
-    const moved = await scalePage.evaluate(`return {
+    await scalePage.goto(scaleDeck.url(), ".vit-deck[data-ready]");
+    /* The deck is up as soon as its first frame is in, and the rest come in
+       behind it; what is counted here is the deck once all of them are. */
+    const moved = await scalePage.evaluate(`await vitFrames.need(vit.total - 1); return {
       filled: document.querySelectorAll('.vit-mark > svg').length,
       left: document.querySelectorAll('.vit-page > svg [data-typst-label^="vit:"]').length,
     };`);
@@ -2148,6 +2265,7 @@ if (applicable(!PATHMODE, [
       JSON.stringify(enumerated));
     check("a two-hundred-page deck logs no error", scalePage.errors.length === 0, scalePage.errors.slice(0, 3).join(" | "));
     scalePage.close();
+    await scaleDeck.close();
   }
 }
 

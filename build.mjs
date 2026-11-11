@@ -43,7 +43,7 @@ const copy = directory => {
 
 const options = directory => ({
   absWorkingDir: ROOT,
-  entryPoints: ["web/hoist.js", "web/runtime.js", "web/chrome.js", "web/deck.css"],
+  entryPoints: ["web/frames.js", "web/hoist.js", "web/runtime.js", "web/chrome.js", "web/deck.css"],
   outbase: ".",
   outdir: directory,
   outExtension: { ".js": ".min.js" },

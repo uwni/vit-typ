@@ -3,7 +3,7 @@
 // across pages (so the rail holds it many times over), a split, and a page
 // with a transition of its own.
 //
-//   typst compile --root . --features html tests/fixture.typ out.html
+//   typst compile --root . --features bundle,html -f bundle tests/fixture.typ out
 // The package as built (`npm run build`), not typst/: only the build has the
 // scripts and the stylesheet beside lib.typ.
 #import "../dist/0.1.0/lib.typ": *

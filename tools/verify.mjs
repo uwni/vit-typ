@@ -1,5 +1,7 @@
 /* PDF ↔ HTML pixel comparison + frozen mid-transition frames + region decomposition.
-   Needs examples/tutorial.{html,pdf} compiled, plus poppler (pdftoppm) and ImageMagick (compare).
+   Needs examples/tutorial/ compiled (the bundle, with its PDF beside its page
+   as index.pdf), plus poppler (pdftoppm) and ImageMagick (compare). The bundle
+   is served here over HTTP: its page reads its frames.
    The browser is driven by tests/cdp.mjs, so there is no package to install,
    and it finds the same Chrome the invariants run against.
    Usage: node tools/verify.mjs            (screenshots land in tools/shots/)      */
@@ -8,14 +10,16 @@ import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
 import { open } from '../tests/cdp.mjs';
+import { serve } from '../tests/serve.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
-const OUT = join(HERE, '..', 'examples');
+const OUT = join(HERE, '..', 'examples', 'tutorial');
 const SHOT = join(HERE, 'shots');
 rmSync(SHOT, { recursive: true, force: true });
 mkdirSync(SHOT, { recursive: true });
 
-const url = 'file://' + join(OUT, 'tutorial.html');
+const deck = await serve(OUT);
+const url = deck.url();
 const page = await open({ width: 1280, height: 720, port: 9411 });
 /* --window-size is the window; the PDF is rasterised to the viewport, so say
    what the viewport is and let the window be whatever it likes. */
@@ -72,7 +76,7 @@ const total = await (async () => {
 })();
 
 execFileSync('pdftoppm', ['-png', '-r', '96', '-scale-to-x', '1280', '-scale-to-y', '720',
-  join(OUT, 'tutorial.pdf'), join(SHOT, 'pdf')]);
+  join(OUT, 'index.pdf'), join(SHOT, 'pdf')]);
 
 /* The only valid criterion is "the difference is nothing but hollow glyph
    outlines". A shift or a missing glyph produces solid blobs. The mean is just
@@ -140,4 +144,5 @@ for (const [tag, time] of [['morph', 0], ['morph', 130], ['morph', 260], ['morph
   await shot(`${tag}-${time}.png`);
 }
 page.close();
+await deck.close();
 console.log('screenshots: tools/shots/');

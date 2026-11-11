@@ -164,9 +164,11 @@
   /* A download link with no address wants the .pdf beside this page: this
      page's own address is the one thing about the link only the browser knows.
      The name ends where a query or a fragment starts, and a deck opened at
-     #12.3 is the ordinary case. */
+     #12.3 is the ordinary case. A deck is a directory with its page in
+     index.html, which a server also gives at the directory's own address. */
   const pdfLink = () => {
-    const match = /^([^?#]*)\.x?html?(?=[?#]|$)/i.exec(location.href);
+    const page = /^[^?#]*/.exec(location.href)[0].replace(/\/$/, "/index.html");
+    const match = /^(.*)\.x?html?$/i.exec(page);
     return match ? `${match[1]}.pdf` : "";
   };
 

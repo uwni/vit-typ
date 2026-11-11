@@ -10,7 +10,10 @@
    pointer, the settings panel, the speaker view) is chrome.js, which is
    written against `window.vit` and the events below and could be replaced
    whole. Nothing here knows it exists.
-   No dependencies; opens straight from file://.                            */
+   The frames' drawings are files of the bundle, which frames.js puts into the
+   document one at a time (`window.vitFrames`, and `vit:frame` as each comes
+   in). The deck lands as soon as the frame it opens on is in, and takes each
+   of the others as it arrives.                                            */
 
 (() => {
   "use strict";
@@ -67,6 +70,10 @@
   const ahead = window.name === "vit-mirror-ahead";
 
   const clamp = frame => (frame < 0 ? 0 : frame > frameCount - 1 ? frameCount - 1 : frame);
+
+  /* Whether a frame's drawing is in the document yet. Until it is, the frame
+     has nothing to step, to name or to draw into a thumbnail. */
+  const arrived = frame => vitFrames.arrived(frame);
 
   /* A frame's own state, by frame: which step it is on, what its drawings are
      (worked out once, when it is first stepped), and what a cross-fade in
@@ -301,8 +308,13 @@
 
   /* ── names ──────────────────────────────────────────────────────────
      m-<key>-<n>, n the occurrence of the key on its frame (the Typst side
-     writes data-vit-key, and asserts what the key may contain).
-     Given once, at load; spread() renames for one transition and restores. */
+     writes the key, and asserts what it may contain). A mark is a box of its
+     own from the moment its frame's drawing is in, so naming is all a frame
+     needs, given once, as the drawing arrives (arrive); spread() renames for
+     one transition and restores. A name is what the browser pairs on, and only
+     one writer may have it while a transition runs: soloize() writes "none"
+     over the unpaired ones for the length of one, and a second writer would
+     undo that. */
   const nameOf = (key, occurrence) => `m-${key}-${occurrence + 1}`;
   /* A name each, and whatever its object declared: the pair of effects and the
      names of its settings, as the Typst side wrote them into vitMarks. A mark
@@ -318,13 +330,6 @@
       });
     }
   };
-
-  /* A mark is a box of its own from the moment the document is parsed, so
-     naming is all a frame needs and it happens once, at load. A name is what
-     the browser pairs on, and only one writer may have it while a transition
-     runs: soloize() writes "none" over the unpaired ones for the length of one,
-     and a second writer would undo that. */
-  const nameAll = () => { for (const slide of slides) nameMarks(slide); };
 
   /* Spread `elements` over `count` names: the name for an occurrence takes
      source floor(occurrence * sourceCount / count); a source taken a second
@@ -501,6 +506,8 @@
   };
 
   const stepTo = (frame, step, instant) => {
+    /* nothing to step yet: the frame is put at rest when it arrives (arrive) */
+    if (!arrived(frame)) return;
     const slide = slides[frame], plan = stepsOf(frame), from = at(frame);
     step = Math.max(0, Math.min(plan.count, step));
     if (step === from) return;
@@ -655,9 +662,22 @@
        animate themselves and the layout does not move.
 
      A preview a hovered dot left behind is put back before anything else: it
-     stepped that frame, and only a click says which step was meant. */
+     stepped that frame, and only a click says which step was meant.
+
+     A frame whose drawing is not in yet can be neither shown nor morphed to.
+     Its file has usually arrived by then, and frames.js puts it in at once;
+     if not, the move waits for it, and a move asked for meanwhile takes its
+     place. */
+  let awaited = null;
   const move = (where, done) => {
-    const to = clamp(where.frame ?? want), toMode = where.mode ?? mode, was = mode;
+    const target = clamp(where.frame ?? want);
+    if (!vitFrames.through(target)) {
+      awaited = where;
+      vitFrames.need(target).then(() => { if (awaited === where) { awaited = null; move(where, done); } });
+      return;
+    }
+    awaited = null;
+    const to = target, toMode = where.mode ?? mode, was = mode;
     const turning = to !== want, changing = toMode !== was;
     /* A click on the current preview commits the picture already shown. It
        must neither restore the old step on leave nor replay its animation. */
@@ -1029,6 +1049,9 @@
   };
   const point = (stand, frame) => {
     if (!stand || !slides[frame]) return;
+    /* the picture is the frame's drawing: put in now if its file has come,
+       drawn when it arrives (arrive) if not */
+    if (!vitFrames.through(frame)) return;
     const shows = `${frame}:${pointVersions[frame] ?? 0}`;
     if (stand.dataset.shows === shows) return;
     let drawing = pointFrames.get(frame);
@@ -1063,16 +1086,36 @@
 
   /* ── initialization ───────────────────────────────────────────────── */
 
+  /* A frame's drawing that comes in: tween's labels read, the marks named,
+     and, once the deck is live, the frame put at rest like every frame off
+     stage (at its last step), its own animations held or let run by the same
+     rule as the rest, and the thumbnails that show it drawn again. */
+  let landed = false, resync = false;
+  const arrive = frame => {
+    tween.tag(slides[frame]);
+    nameMarks(slides[frame]);
+    if (!landed) return;
+    if (frame !== current) settle(frame);
+    liveOfFrame[frame] = undefined;
+    runAnimations(frame);
+    invalidatePoint(frame);
+    /* once, after whatever put drawings in, which may be the rail itself */
+    if (resync) return;
+    resync = true;
+    queueMicrotask(() => { resync = false; syncRail(); });
+  };
+
   /* the frame the address bar names goes on stage; from here on the deck is live */
-  const land = () => {
-    nameAll();
+  const land = landing => {
+    landed = true;
     deck.setAttribute("data-ready", "");
     root.style.setProperty("--vit-speed", speed);
-    const landing = fromHash();
     stepTo(landing.frame, landing.at, true);
     // Off-stage drawings are stopped once at load. Later renders touch only
-    // the frame leaving and the frame arriving, including their play state.
+    // the frame leaving and the frame arriving, including their play state;
+    // a frame that arrives later is put at rest as it comes in.
     for (let frame = 0; frame < frameCount; frame++) {
+      if (!arrived(frame)) continue;
       if (frame !== landing.frame) settle(frame);
       runAnimations(frame);
     }
@@ -1148,7 +1191,12 @@
     readDots();
     initializeThumbnails();
     initializeInput();
-    land();
+    /* every drawing already in, then each as it comes; the deck lands when the
+       one it opens on is in */
+    slides.forEach((_, frame) => { if (arrived(frame)) arrive(frame); });
+    document.addEventListener("vit:frame", event => arrive(event.detail.frame));
+    const landing = fromHash();
+    vitFrames.need(landing.frame).then(() => land(landing));
   };
 
   /* land() measures the deck (`render` reads `clientWidth`, `waapi.refit`

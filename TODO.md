@@ -1,21 +1,19 @@
 # TODO
 
-## A typst that no release carries yet
+## Bundle export is experimental
 
-Since [typst#8832](https://github.com/typst/typst/pull/8832) (merged into typst
-main on 2026-09-23, commit 7e9a95d) a position resolves inside an `html.frame`,
-so vit knows where every marked region is without measuring anything in the
-browser: the page records the region's two corners, the deck places an element
-there, and `web/hoist.js` only moves the region's group into it. The measuring
-pass, the `getScreenCTM` conventions and the idle sweep went with the
-measuring.
+A deck for the browser is a bundle: one compile with `--features bundle,html
+-f bundle` writes `index.html` and one SVG per frame, each frame a page laid
+out by Typst itself. Typst 0.15.1 ships bundle export behind its feature flag
+and says its behaviour may change. **When it is stable, drop the flags** from
+the commands in the README, the tutorial and the tests (`tests/invariants.mjs`
+compiles with them), and check that a frame's document is still one page and
+that a position inside it still resolves through the bundle's introspector.
 
-The newest release is 0.15.1, where positions inside a frame are all zero, and
-`typst.toml` still declares `compiler = "0.15.0"`. A version number cannot tell
-the two apart (the main build also calls itself 0.15.1), so `deck` asks instead:
-every page places a point in each of its two corners, and a compiler that
-answers zero to the distance between them is refused by name. **Raise the
-manifest the day a release carries the fix**, and drop the probe with it.
+The frames' file names (`frames/<page>.<frame>.svg`) come from two counters,
+one in each of the bundle's two layouts of the deck (see `_filed` and
+`_loaded`). If Typst grows a way to name a document by where it is without
+counting, they can go.
 
 ## What a deck costs Typst
 
@@ -47,10 +45,11 @@ to lay content out without it being in the document; `measure` is the one
 sandbox and it returns a size. So the region is laid out once, by the page, and
 the browser moves the ink.
 
-To measure a deck: `typst compile --features html --timings timings.json deck.typ
-out.html`, then count the `html document` spans in `timings.json` (without
-`--features html` and to a PDF, the `layout document` spans); to see why,
-`tools/typst-convergence-debug.patch`.
+To measure a deck: `typst compile --features bundle,html -f bundle --timings
+timings.json deck.typ out`, then count the distinct `iter (n)` spans in
+`timings.json`, one per pass (the same for a PDF, compiled without the flags);
+a deck's trace can be gigabytes on one line, so read it as a stream. To see
+why, `tools/typst-convergence-debug.patch`.
 
 ## What the layout's box is
 
@@ -86,7 +85,7 @@ declaration, `elembic.set_` → `set`, `elembic.show_` → `show`, `elembic.get`
   geometry only, now or with the switch.
 
 What stays is what custom elements do not carry: the corners, the frame
-markers, the labels in the SVG, the compiler probe.
+markers, the labels in the SVG.
 
 ## Waiting on browsers: the empty frame during a capture
 

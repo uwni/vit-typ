@@ -1,9 +1,10 @@
 /* Actual browser input, including the <html> hit target during a View
    Transition. Run against an existing deck; no Typst compiler is needed:
-     node tests/input.mjs examples/tutorial.html */
+     node tests/input.mjs examples/tutorial */
 import { resolve } from "node:path";
-import { fileURLToPath, pathToFileURL } from "node:url";
+import { fileURLToPath } from "node:url";
 import { open } from "./cdp.mjs";
+import { serve } from "./serve.mjs";
 
 export const rapidInput = async page => {
   const count = await page.evaluate(`
@@ -75,10 +76,11 @@ export const rapidInput = async page => {
 };
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
-  const file = resolve(process.argv[2] ?? "examples/tutorial.html");
+  /* a bundle's directory, served here: its page reads its frames over HTTP */
+  const deck = await serve(resolve(process.argv[2] ?? "examples/tutorial").replace(/\/index\.html$/, ""));
   const page = await open({ width: 1280, height: 800, port: 9468 });
   try {
-    await page.goto(pathToFileURL(file).href, ".vit-deck[data-ready]");
+    await page.goto(deck.url(), ".vit-deck[data-ready]");
     const results = await rapidInput(page);
     if (!results) throw new Error("rapid input needs at least three positions");
     for (const result of results) {
@@ -88,5 +90,5 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
       if (!ok) process.exitCode = 1;
     }
     if (page.errors.length) { console.error(page.errors); process.exitCode = 1; }
-  } finally { page.close(); }
+  } finally { page.close(); await deck.close(); }
 }

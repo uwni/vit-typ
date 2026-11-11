@@ -1,6 +1,8 @@
 /* SVG clipping survives lifting a region out of the page. This checks the
    browser's pixels against the untouched SVG, independently of the Typst
-   compiler and its packages: node tests/hoist.mjs. */
+   compiler and its packages: node tests/hoist.mjs. Each case is one frame:
+   its regions are rows of the table hoist.js reads (`vitRegions`), and its
+   drawing is announced the way frames.js announces one (`vit:frame`). */
 import assert from "node:assert/strict";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -87,13 +89,19 @@ const svg = (test, prefix) => {
     + contents.replace(/id="([^"]+)"/g, (_, id) => `id="${prefix}-${id}"`)
       .replace(/url\(#([^)]+)\)/g, (_, id) => `url(#${prefix}-${id})`) + "</svg>";
 };
-const shell = (key, box = [0, 0, 100, 100]) => {
-  const tag = key === "waapi-anim" ? key : "div";
-  const [x, y, width, height] = box;
-  return `<${tag} class="vit-mark" ${key === "waapi-anim" ? "" : `data-vit-key="${key}"`}`
-    + ` data-vit-at="${x} ${y}" data-vit-box="${box.join(" ")}"`
-    + ` style="left:${x}%;top:${y}%;width:${width}%;height:${height}%"></${tag}>`;
+/* the table's rows for one case: `frame label n`, as the Typst side writes them */
+const rows = (test, frame) => {
+  const counted = new Map();
+  return test.regions.map((key, region) => {
+    const label = key === "waapi-anim" ? key : "vit:" + key;
+    const occurrence = counted.get(label) ?? 0;
+    counted.set(label, occurrence + 1);
+    const box = test.boxes?.[region] ?? [0, 0, 100, 100];
+    return [`${frame} ${label} ${occurrence}`,
+      { at: box.slice(0, 2).join(" "), box: box.join(" "), ...(key === "waapi-anim" ? { spec: "{}" } : {}) }];
+  });
 };
+const table = Object.fromEntries(cases.flatMap(rows));
 const html = `<!doctype html><html><head><style>
   body { margin: 0; background: white; }
   .sample { position: absolute; width: 100px; height: 100px; }
@@ -103,9 +111,12 @@ const html = `<!doctype html><html><head><style>
   </style></head><body>` + cases.map((test, index) =>
   `<div class="sample" style="left:0;top:${index * 110}px">${svg(test, `base-${index}`)}</div>`
   + `<div class="sample vit-page" style="left:120px;top:${index * 110}px">`
-  + svg(test, `lift-${index}`) + test.regions.map((key, region) => shell(key, test.boxes?.[region])).join("") + "</div>").join("")
+  + svg(test, `lift-${index}`) + "</div>").join("")
   + `<script>window.originalRegions = [...document.querySelectorAll('.vit-page [data-typst-label]')];</script>`
-  + `<script>${hoist}</script></body></html>`;
+  + `<script>const vitRegions = ${JSON.stringify(table)};</script>`
+  + `<script>${hoist}</script>`
+  + `<script>document.querySelectorAll('.vit-page').forEach((page, frame) =>
+      document.dispatchEvent(new CustomEvent('vit:frame', { detail: { frame } })));</script></body></html>`;
 
 const scratch = mkdtempSync(join(tmpdir(), "vit-hoist-"));
 let page;

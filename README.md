@@ -1,11 +1,12 @@
 # vit
 
-Typst slides that morph in the browser. One `.typ` compiles to a PDF and an HTML
-deck that are pixel-identical. In the HTML, anything wrapped in
-`#mark("key")[…]` moves from where it sits on one page to where it sits on the
-next, changing position, size and colour.
+Typst slides that morph in the browser. One `.typ` compiles to a PDF and to a
+deck for the browser (an HTML page and one SVG per frame) that are
+pixel-identical. In the browser, anything wrapped in `#mark("key")[…]` moves
+from where it sits on one page to where it sits on the next, changing
+position, size and colour.
 
-**[Live tutorial](https://uwni.github.io/vit-typ/examples/tutorial.html)**:
+**[Live tutorial](https://uwni.github.io/vit-typ/examples/tutorial/)**:
 twenty-eight pages, code on the left and the result on the right, covering every
 call in the API and when to use it.
 
@@ -17,12 +18,10 @@ navigates, tidies the DOM once at load, and hands the browser two states.
 
 ## Requirements
 
-- A Typst with [typst#8832](https://github.com/typst/typst/pull/8832), which
-  makes a position resolve inside an `html.frame`. The compiler may still
-  report 0.15.1, so the package manifest accepts that version. For HTML output,
-  vit probes frame positions at compile time and rejects a compiler without
-  the fix rather than producing a deck stacked in the top left corner.
-  PDF output does not require this HTML-specific fix.
+- Typst 0.15.1 with its `bundle` and `html` features: the deck for the browser
+  is one bundle compile (`--features bundle,html -f bundle`), whose frames are
+  SVG documents laid out as pages by Typst itself. The PDF needs neither
+  feature.
 - [`elembic`](https://typst.app/universe/package/elembic/): `mark`, `slide`,
   `anchor`, `tween`, `waapi.animate` and `waapi.track` are elembic elements, with
   fields a document sets for a run (`#show: elembic.set_(mark, transition: "rise")`)
@@ -92,12 +91,17 @@ subfiles cannot be imported:
 One compile per format, from the same file:
 
 ```sh
-typst compile --root . examples/tutorial.typ examples/tutorial.pdf
-typst compile --root . --features html examples/tutorial.typ examples/tutorial.html
+typst compile --root . examples/tutorial.typ examples/tutorial/index.pdf
+typst compile --root . --features bundle,html -f bundle examples/tutorial.typ examples/tutorial
 ```
 
-The HTML opens directly from disk; no server is needed. The PDF next to it with
-the same name is what the toolbar's download button offers.
+The second writes a directory: `index.html`, the player, and `frames/`, one SVG
+per frame (`frames/<page>.<frame>.svg`), each a whole page as Typst laid it out.
+Serve the directory over HTTP (any static server, `python3 -m http.server` will
+do): the page reads its frames from the files beside it, which a browser does
+not allow from `file://`. The deck is up as soon as the frame it opens on has
+arrived; the rest follow while the browser is idle. The PDF beside the page
+with the same name, `index.pdf`, is what the toolbar's download button offers.
 
 ## Quick start
 
@@ -125,7 +129,7 @@ the same name is what the toolbar's download button offers.
 
 When you turn the page, the title shrinks from the centre into the corner. The
 motion is not written by hand: both pages are ordinary Typst layout, and the
-geometry is measured from it at load time.
+geometry comes from that layout.
 
 `#show: deck.with(title: "My talk")` at the top with the slides below is the
 same as passing the content in.
@@ -163,17 +167,17 @@ or one object is moving**:
 | | |
 | --- | --- |
 | `deck(title:)` | Document title. |
-| `deck(width:, height:)` | Layout size, default 1280pt × 720pt. The PDF page size; each HTML frame reads `page.width` / `page.height`, and the player's aspect ratio follows. |
-| `deck(margin:)` | How far the layout is held off the edge, default 60pt. It is the page's own margin, so the PDF's margin and every frame's inset use the same value; `slide` reads it back. |
-| `player(…)` | vit's part of a deck on its own: the stylesheet, the runtime and the chrome, around pages that are already laid out. `deck` sets up the document (page, text, title) and then calls this. A package that already controls the document sets its page as usual and calls `player` with the settings above that do not belong to the document: `pdf`, `duration`, `easing`, `transition`, `theme`, `laser`. |
-| `deck(pdf:)` | Target of the toolbar's download link. `auto` = the `.pdf` next to the HTML with the same name, `none` = no button, a string is used as is. |
+| `deck(width:, height:)` | Layout size, default 1280pt × 720pt: the page's (`set page`), so every page of the PDF and every frame's drawing has this size, and the player's aspect ratio follows the drawings. |
+| `deck(margin:)` | How far the layout is held off the edge, default 60pt: the page margin of the PDF and of every frame alike. |
+| `player(…)` | vit's part of a deck on its own: the stylesheet, the runtime and the chrome, around pages that are already laid out. `deck` sets up the document (page, text, title) and then calls this. A package that already controls the document sets its page as usual and calls `player` with the settings above that do not belong to the document: `pdf`, `duration`, `easing`, `transition`, `theme`, `laser`. The player is told nothing about the page: every frame is laid out as the document's page, and its drawing says how big it is and what it is filled with. |
+| `deck(pdf:)` | Target of the toolbar's download link. `auto` = the `.pdf` beside the page with the same name (`index.pdf`), `none` = no button, a string is used as is. |
 | `deck(duration:)` | Default transition duration in milliseconds, 700. A single transition can set its own (`transition: (effect: "zoom", duration: 400)`); `-` / `=` / `0` scale every duration. |
 | `deck(transition:)` | Default **page-to-page** transition: a name, an `(enter:, leave:)` pair, or a dictionary with the effect and its settings (see [Transitions](#transitions)). Applies to unmarked content only; paired marks morph regardless, and frames of one page always crossfade. |
 | `deck(theme:)` | Light/dark theme of the player chrome (toolbar, overview, speaker view): `auto` (follows the system), `"dark"`, `"light"`. The layout's colours come from Typst. |
-| `deck(fill:)` | Layout background, default `#111318`. The PDF uses `page(fill:)`; the HTML paints the same value under the slides and thumbnails, independent of the chrome theme. |
+| `deck(fill:)` | Layout background, default `#111318`: `page(fill:)`, so every page of the PDF and every frame's drawing is filled with it, independent of the chrome theme. |
 | `deck(font:)` | Font stack with glyph-by-glyph fallback, default `("DejaVu Sans", "Noto Sans CJK SC")`. |
 | `slide(title:)` | Shown only in the thumbnail caption, never in the layout. May be content. |
-| `slide(note:)` | Speaker notes. HTML only; read by the speaker view (`s`). May be content. |
+| `slide(note:)` | Speaker notes. In the browser only; read by the speaker view (`s`). May be content. |
 | `slide(..frames)` | Several bodies = **frames of the same page**. Navigation walks them one by one; the overview merges them into one thumbnail. An element (elembic), like `mark`: `title`, `note`, `transition` and `turn` are its fields. |
 | `slide(transition:)` | Overrides `deck(transition:)` for this page: a name or an `(enter:, leave:)` pair, for how this page comes in and how the page before it goes out. Going back, the page being left decides, so it always replays in reverse. `none` uses the deck's. |
 | `mark(key)[…]` | Names a piece of content. The same key on two adjacent pages pairs them. An element (elembic): `#show: elembic.set_(mark, transition: "rise")` sets a field for every mark under it, `elembic.fields(it)` reads them back. |
@@ -227,11 +231,12 @@ of the three.
 
 The deck also dispatches `vit:drawn` whenever it redraws (after a move or a
 change of mode), with `detail: { index, step, mode }`, and `vit:ready` on
-`document` once the deck is live.
+`document` once the deck is live. Each frame's drawing is announced as it comes
+into the document, with `vit:frame` on `document` and `detail: { frame }`.
 
 The full reference is `docs/api.pdf`, generated by
-[tidy](https://typst.app/universe/package/tidy) from the `///` comments in
-`typst/lib.typ`; `npm run build` rebuilds it with the package.
+[tidy](https://typst.app/universe/package/tidy) from the `///` comments in the
+`typst/` modules; `npm run build` rebuilds it with the package.
 
 ### Transitions
 
@@ -345,8 +350,8 @@ drawing played this way adds no steps.
 
 The deck only manages the lifecycle: animations start once the page transition
 has finished, everything under a frame that is not on stage is paused, and
-nothing plays under `prefers-reduced-motion`. An element written inside an
-`html.frame` is dropped, so a declaration made inside a slide is attached to a
+nothing plays under `prefers-reduced-motion`. A frame is an SVG, which carries
+no element of the page's, so a declaration made inside a slide is attached to a
 label and an ordinal, and the deck writes the list into the page without
 reading it.
 
@@ -490,7 +495,7 @@ there as it does in front of the audience, and a page's own drawings start at
 the same moment in both windows. The next page is not a mirror, since what it
 shows has not happened yet, so it changes instantly and stays readable. Keys and
 clicks in that window control the main one, except for the keys that open the
-help and the settings. It works over `file://` and closes with the main window.
+help and the settings. It closes with the main window.
 
 The clock times the talk, not the window: it stays at `00:00` until the deck
 first goes on stage, however long before that you opened it. After that it
@@ -539,35 +544,46 @@ mid-presentation.
 
 ## How it works
 
-`mark` is a name. The Typst side lays the marked region out once, in the page,
-under a label, and records where the layout put it; beside the page it places an
-empty element there, and the browser moves the region's group into it
-(`web/hoist.js`, a move, not a measurement), so that it is a CSS box and can
-carry a `view-transition-name`. The browser does the pairing; every transition
-is written as CSS and the runtime only adds `fwd` or `back`. A deck settles in
-two of Typst's five layout passes, and what its content costs on top is the
-content's own. The details are in [docs/internals.md](docs/internals.md).
+Every frame is a page, laid out by Typst under the document's `set page` and
+exported as an SVG document of the bundle; the HTML is the player, from the
+same compile, and holds no frame. `mark` is a name. The Typst side lays the
+marked region out once, in its frame's page, under a label, and records where
+the layout put it; the HTML carries those records as a table (`vitRegions`, an
+id per region and its box in the page's units), and as each frame's drawing
+comes in, the browser makes an element for every region from its row and moves
+the region's group into it (`web/hoist.js`, a move, not a measurement), so that
+it is a CSS box and can carry a `view-transition-name`. The browser does the
+pairing; every transition is written as CSS and the runtime only adds `fwd` or
+`back`. A deck settles in two of Typst's five layout passes, and what its
+content costs on top is the content's own. The details are in
+[docs/internals.md](docs/internals.md).
 
-`html.frame` outputs glyph outlines, so rendering is Typst's own, and
-`tools/verify.mjs` compares the PDF and the HTML page by page.
+Typst's SVG export outputs glyph outlines, so rendering is Typst's own, and
+`tools/verify.mjs` compares the PDF and the browser page by page.
 
 ## Files
 
 ```
 typst/typst.toml    package manifest; its version names the build's directory
-typst/lib.typ       entry point: deck / slide / mark
+typst/lib.typ       entry point: re-exports the API, each part from the module responsible for it
+typst/transitions.typ  the effects, a transition as a pair with settings, and the stylesheet they become
+typst/elements.typ  what a document writes: slide (and its frames, each a page and a file of the bundle), turning, mark, veil, anchor
+typst/compose.typ   frames and drawings from parts: reveal, build, layers, and what a stack of layers recorded
+typst/player.typ    the player (the bundle's HTML: stylesheet, tables, chrome, scripts) and deck
 typst/chrome/       the player's own markup, in Typst: bar, desk (rail, pane, notes), help, icons, laser, settings, speaker
-web/hoist.js        moves every marked region's group out of the page SVG into the element the Typst side placed for it: runs first, while the document parses, and measures nothing
-web/deck.css        page SVG layout, the three modes, toolbar, laser, speaker view (the effects are written by lib.typ)
+web/frames.js       puts the frames' drawings into the page, the one the deck opens on first and the rest in document order while the browser is idle; window.vitFrames and vit:frame
+web/hoist.js        as each drawing comes in, makes every region's element from the vitRegions table and moves the region's group out of the page SVG into it: measures nothing
+web/deck.css        page SVG layout, the three modes, toolbar, laser, speaker view (the effects are written by transitions.typ)
 web/runtime.js      the deck: model, element-animation steps, continuous animation, transitions, the rail, mode zooms, and window.vit
 web/chrome.js       what floats over it: toolbar, laser pointer, settings panel, key help, black screen, speaker view
 build.mjs           builds the package (typst/, README and LICENSE copied, web/ minified with esbuild into web/ beside them) and docs/api.pdf (--watch to rebuild on save)
 dist/<version>/     the package as built, ready to import; not committed
 examples/tutorial.typ  the tutorial deck: the API, page by page, code beside result
-docs/api.typ        API reference, generated by tidy from lib.typ
+docs/api.typ        API reference, generated by tidy from the typst/ modules
 tests/fixture.typ   a six-page deck with the cases the invariants need
 tests/scale.typ     a two-hundred-page deck: nothing may grow with the page count (show-rule depth, layout passes, regions left unmoved)
 tests/cdp.mjs       a Chrome DevTools Protocol driver in one file: no package to install
+tests/serve.mjs     a directory over HTTP, for the browser to open a bundle in
 tests/invariants.mjs  properties every build must have, whatever the deck says
 tools/paths.mjs     paths.js under Node against a table of cases
 tools/check.mjs     region geometry at four window sizes, pairing chains, clone clean-up, console errors
@@ -586,10 +602,11 @@ packages/tween/compat/cetz.typ    cetz.draw with the states of a drawing on ever
 ```
 
 `node tests/invariants.mjs` builds the package, compiles the fixture and checks
-it. Give it a path to check a deck that is already built
-(`node tests/invariants.mjs examples/tutorial.html`); nothing is rebuilt then.
+it. Give it a bundle's directory to check a deck that is already built
+(`node tests/invariants.mjs examples/tutorial`); nothing is rebuilt then.
 Compiling the fixture needs `typst` on PATH and the local packages above.
-Checking an existing HTML file needs no compiler or package installation.
+Checking an existing deck needs no compiler or package installation. Every deck
+is opened over HTTP, from a server the test starts (`tests/serve.mjs`).
 Both modes find a Chrome by themselves (`CHROME=` overrides).
 Each check tests a property rather than a single case (one press is one
 position, no name is used twice, one picture per thumbnail, every capture
@@ -601,9 +618,9 @@ reported as `n/a`, not counted as passed.
 `npm run test:hoist`; they need only Node and Chrome.
 `npm run test:settings` builds the package and checks generated transition
 settings in Chrome, including page/side/mark overrides and live-document
-fallbacks. It needs Typst and the local packages, but does not use `html.frame`.
+fallbacks. It needs Typst and the local packages, but no deck.
 The invariants also run persistent-laser checks in a separate browser. Run them
-on an existing deck with `npm run test:laser -- examples/tutorial.html`.
+on an existing deck with `npm run test:laser -- examples/tutorial`.
 
 `tools/` need `playwright` (`paths.mjs` only needs Node); `verify.mjs` and
 `cetz.mjs` need `pdftoppm` (poppler) and `compare` (ImageMagick) instead, and

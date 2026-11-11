@@ -9,13 +9,16 @@
    Driven by tests/cdp.mjs, the same one-file driver the invariants and
    verify.mjs use: one browser, resized through the protocol, rather than a
    second browser package with a path written down in here.
-     node tools/check.mjs        (needs examples/tutorial.html compiled)        */
+     node tools/check.mjs        (needs examples/tutorial/ compiled, a bundle,
+                                  which is served here over HTTP)              */
 import { open } from '../tests/cdp.mjs';
+import { serve } from '../tests/serve.mjs';
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
-const url = 'file://' + join(HERE, '..', 'examples', 'tutorial.html');
+const deck = await serve(join(HERE, '..', 'examples', 'tutorial'));
+const url = deck.url();
 
 const SIZES = [{ width: 1280, height: 720 }, { width: 1920, height: 1080 },
 { width: 900, height: 600 }, { width: 1440, height: 900 }];
@@ -33,7 +36,11 @@ const present = async viewport => {
   await page.send('Emulation.setDeviceMetricsOverride',
     { width: viewport.width, height: viewport.height, deviceScaleFactor: 1, mobile: false });
   await page.goto(url, '.vit-deck[data-ready]');
+  /* The deck is up as soon as its first frame is in, and the rest come in
+     behind it; what is measured here is the deck once all of them are, or the
+     marks counted across the document would grow as frames arrive. */
   await page.evaluate(`
+    await vitFrames.need(vit.total - 1);
     window.__done = action => new Promise(resolve => {
       const deck = document.querySelector('.vit-deck');
       let done = false;
@@ -194,3 +201,4 @@ console.log('resolution independence: ' + (drift.length
 
 console.log('errors:', page.errors.length ? page.errors : 'none');
 page.close();
+await deck.close();

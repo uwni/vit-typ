@@ -5,11 +5,24 @@ the API reference, `docs/api.pdf`.
 
 ## How it works
 
+**A deck is a bundle.** One compile (`--features bundle,html -f bundle`)
+writes a directory: one SVG document per frame (`frames/<page>.<frame>.svg`),
+each a page that Typst laid out under the document's `set page` and exported
+whole, its size, fill and background included, and `index.html`, the player,
+which holds no frame. On paper the same frames are the PDF's pages. The deck is
+laid out twice in the bundle compile, and each layout makes only its own half:
+at the top of the bundle every slide makes its frames' documents and nothing
+else, and inside the HTML the same slides make their sections, captions and
+notes and no frame (`slide`'s display, by `target()`). So every region is laid
+out once, by its frame's page, and every note once, by the HTML. What a page is,
+the player is never told: the drawings say it (their `viewBox`), and anything
+an SVG carries is not written into the HTML a second time.
+
 **Identity is a name.** `mark(key)` puts the content in a labelled box and
-records what it is and where the layout put it; the deck places an empty
-element carrying `data-vit-key` there, and the browser moves the region's group
-into it (`web/hoist.js`). That element is the boundary. Nothing is inferred from
-geometry.
+records what it is and where the layout put it; the HTML carries a row for it
+in a table (`vitRegions`), the browser makes an element carrying `data-vit-key`
+from that row, and moves the region's group into it (`web/hoist.js`). That
+element is the boundary. Nothing is inferred from geometry.
 
 The box is what makes this work: what says where the region is and how big it
 is, is a point placed in each of its two corners, and only something with
@@ -27,26 +40,52 @@ to look up.
 
 **Placement.** `view-transition-name` is silently ignored on SVG children (only
 elements in the CSS box tree are captured), so a marked region has to be a box
-of its own. The Typst side lays the region out exactly once, in the page's
-frame, in a labelled box, and records two corners and what it is: the key, the
+of its own. The Typst side lays the region out exactly once, in its frame's
+page, in a labelled box, and records two corners and what it is: the key, the
 stack it is a layer of, the effects it declared, and whether it is under a veil.
 The SVG export writes `<g data-typst-label="vit:key">` around a labelled box's
-ink. Beside the page's drawing the deck emits one empty `div.vit-mark` per
-region, placed and sized in percent of the page from the corners the page
-reported, and carrying them in the page's own units too (`data-vit-at`,
-`data-vit-size`).
+ink. The HTML reads every frame's records with one query (`_regions`, a walk
+split at each frame's marker) and writes one row per region into a script,
+`const vitRegions = {…}`: its id, `frame label n` (the frame's place in the
+deck, the label, and which of that label's regions on the frame it is, from 0,
+in the order the page laid them out), and its box in the page's own units (`at`,
+the corner, and `box`, corner and size), with a layer's `anchor` or a
+declaration's `spec`.
 
-`web/hoist.js` runs first, while the document is still being parsed, before the
-drawings' own elements upgrade: it moves each group into its element, in an
-`<svg>` whose `viewBox` is the box the layout gave the region, with the
-transforms of everything that stood above the group folded into one `matrix` so
-that its coordinates stay the page's. A move, not a measurement: nothing is laid
-out and nothing is read back from the browser's layout (`transform.baseVal` is
-the attribute, parsed), so it waits for nothing and paints nothing twice. Which
-element is which region is the order the page laid them out, per key, on both
-sides; a `waapi.animate` inside a frame is the same, under its own label, and
-`tween(play:)` points at the n-th label of its kind rather than at an ordinal
-written into the frame.
+`web/hoist.js` runs as each frame's drawing comes in, before the drawing's own
+elements upgrade: for every row of the frame it makes the region's element
+(`div.vit-mark[data-vit-key]`, or the declaration's own `waapi-anim`), placed
+and sized in percent of the drawing's own `viewBox` and carrying the two boxes
+as `data-vit-at` and `data-vit-box`, and moves each labelled group into the
+element whose id it has, in an `<svg>` whose `viewBox` is the box the layout
+gave the region, with the transforms of everything that stood above the group
+folded into one `matrix` so that its coordinates stay the page's. A move, not a
+measurement: nothing is laid out and nothing is read back from the browser's
+layout (`transform.baseVal` is the attribute, parsed), so it waits for nothing
+and paints nothing twice. A `waapi.animate` inside a frame is the same, under
+its own label, and `tween(play:)` points at the n-th label of its kind rather
+than at an ordinal written into the frame.
+
+**The drawings arrive one at a time.** `web/frames.js` asks for every frame's
+file at once and puts the drawings in, as text parsed by the HTML parser (an
+inline `<svg>`, not an `<img>`: its groups are moved and named, its states
+stepped), one at a time and in document order, each said with `vit:frame` on
+the document, which hoist.js and then the runtime answer. The runtime lands as
+soon as the frame it opens on is in, so the first picture waits for nothing
+else; the rest go in while the main thread is idle (`requestIdleCallback`) and
+the deck is not moving, so a transition's own work is never held up by a
+drawing being parsed, and a move to a frame not yet in puts it in at once if
+its file has come, or waits for it. Parsing is the cheap part (the tutorial's
+49 drawings take 92 ms between them); what a drawing costs when it comes in is
+the work the page always did at load (its playing drawings started, its states
+read), now done after the first picture rather than before it. In order, because tween's pointers count playing drawings across the
+document: with every frame before it already in, a frame's count is what it
+would be with all of them there, and hoist.js gives each pointer back to the
+document as its frame comes in, renumbered to where its group is then. The
+first drawing's `viewBox` is the stage's proportions (`--vit-width`,
+`--vit-height`), written in front of the stylesheet, so the speaker view's copy
+of the stylesheet has them too. A browser lets a page read the files beside it
+only over HTTP(S), so a deck is served, not opened from `file://`.
 
 Nothing is laid out twice, and that is not a nicety. A second layout is in the
 document a second time: every counter in the region steps again (a numbered
@@ -87,30 +126,33 @@ record the paper branch wrote.
 A deck takes **two** passes, the floor, in the browser and on paper, by six
 rules:
 
-1. **The deck builds the page, from its own arguments.** A frame's size decides
-   every position inside it, and positions are what the deck queries. So
-   `player` installs `elembic.show_(_stage, …)` with its own width, height and
-   margin, and `slide` only constructs a `_stage` per frame. Whether the
-   document is HTML at all arrives the same way, as a field the deck sets for
-   its whole body (`html` on `mark`, and on `tween` and `animate` through
-   tween's `hosting`): `target()` cannot be asked inside a frame, and a state
-   answers "paged" on the first pass — which is how `mark` used to take the
-   paper branch once and hand `_marks` a record without a `transition`.
+1. **A frame is the document's page.** A frame's size decides every position
+   inside it, and positions are what the deck queries. So the size is never
+   an answer: every frame is laid out as the page `set page` describes (`deck`
+   writes it), by Typst's own page layout, and nothing reads it back. Whether
+   the frames are bound for the browser arrives the same way, as a field the
+   deck sets for their whole layout (`html` on `mark`, and on `tween` and
+   `animate` through tween's `hosting`): inside a frame `target()` says paper,
+   and a state answers "paged" on the first pass — which is how `mark` used to
+   take the paper branch once and hand `_marks` a record without a
+   `transition`.
 2. **A record carries no answer.** What `mark` writes down is its key, its
    stack, its effects and whether it is under a veil, all arguments and fields
    (`veil` sets `mark`'s `veiled`, since Typst cannot be asked whether
    something is hidden). No ordinal either: `tween` used to number its playing
    drawings with a counter, and two of them on one page cost a pass.
-3. **Which frame a record belongs to is where it falls.** `_hosts` asks only
-   for its own frame's records: those after where the frame starts (the
-   location of a context the deck opens just before it, `here()`, which asks
-   the document nothing) and before `_hosts` itself, which runs right after
-   it. A stack's own check, in `layers`, asks for what was recorded between
-   the context it opens and the end of the stack, which is the stack's records
-   and nothing else. No frame is numbered by a counter anywhere, and no frame walks
-   another's records: every frame walking the document from its start made the
-   compile grow with the square of the deck's length (400 pages took 60 s; now
-   6 s, and 800 take 10).
+3. **Which frame a record belongs to is where it falls.** `_regions` asks once
+   for every record the frames put down (the frames are the bundle's documents
+   before the HTML's, so `before` where the HTML starts) and walks them,
+   splitting at each frame's marker. A stack's own check, in `layers`, asks for
+   what was recorded between the context it opens and the end of the stack,
+   which is the stack's records and nothing else. No frame walks another's
+   records: every frame walking the document from its start made the compile
+   grow with the square of the deck's length (400 pages took 60 s; now 6 s, and
+   800 take 10). The one number anywhere is a frame's file name, the page's
+   place in the deck, counted once among the bundle's documents and once in the
+   HTML: no page reads it, so its first-pass answer (every page named the
+   first) costs nothing.
 4. **The region is laid out once.** The page's frame is the only layout of a
    mark; the browser moves the ink. This package first drew every region a
    second time, in an `html.frame` of its own, and that copy could only be
@@ -141,7 +183,7 @@ rules:
    nothing read to place it. What moves is only the animation: a layer that is
    on two frames around different company changes its box, and the browser
    holds it at its anchor while it glides (`pin` in `web/runtime.js`), which
-   `_hosts` writes on the layer's element out of records it reads anyway. The
+   `_regions` writes into the layer's row out of records it reads anyway. The
    anchor is put there by `layers`, not written: in a layer of content, a
    record placed inside every box and block (`_cornered`: a point in the
    box's own frame, where a point put down in a line would land at the top of
@@ -183,14 +225,17 @@ equation inside a mark, fletcher with equations inside a mark, two
 `waapi.animate` on one page, two `tween(play:)` on one page, a stack of layers
 of any size on paper, all two. The invariants check both targets, and that the
 work (the function calls the compiler's trace counts) doubles, not quadruples,
-from 100 pages to 200.
+from 100 pages to 200. The bundle adds no pass: the HTML's queries read the
+frames' documents, which are laid out from the first pass on, and nothing
+reads the HTML back.
 
 To see what a deck pays and why, `tools/typst-convergence-debug.patch` against a
 typst checkout adds `TYPST_DEBUG_CONVERGENCE=1`, which prints for every pass that
 did not settle which introspections changed and which errors were swallowed,
 and `TYPST_DEBUG_STOP_AT=n`, which emits pass n's document so two passes can be
 diffed as files. For the count alone, `--timings timings.json` and count the
-`html document` spans (`layout document` for the PDF).
+distinct `iter (n)` spans, one per pass whatever the target (a deck's trace
+can be gigabytes on one line, so read it as a stream).
 
 ## Elements
 
@@ -220,8 +265,8 @@ region is, and its name in the SVG. A mark's corners are `place`d metadata
 (`vit-mark`, `vit-mark-end`) because an inline element's location is a point on
 the baseline and the corner is what a box is placed by; the frame markers
 (`vit-frame`) are where a segment begins; the labels (`vit:key`, `waapi-anim`,
-`tween@n`, `tween-play`) are the SVG export's only channel; `vit-probe` asks
-the compiler a question. The rules for transition settings are written once,
+`tween@n`, `tween-play`) are the SVG export's only channel. The rules for
+transition settings are written once,
 by the player, from what every page and mark resolved to: the pages' through
 `elembic.query(slide)`, whose fields are the resolved ones (set rules applied), and
 the marks' from their records, which carry the same values. However a page's
@@ -275,7 +320,7 @@ the others), and a mark's own pair goes into the `vitMarks` table. The runtime
 adds one word, `fwd` or `back`, and hands the types to `startViewTransition`; it
 decides nothing. The stylesheet keys on them:
 `html:active-view-transition-type(fwd):active-view-transition-type(enter-slide)`.
-Those rules are generated by `lib.typ` next to the list of effect names, so the
+Those rules are generated by `transitions.typ` next to the list of effect names, so the
 names are defined once and cannot get out of sync; `web/deck.css` holds only
 what is written by hand.
 
@@ -351,7 +396,10 @@ the viewport, including the rail's scroll clipping. Visible thumbnails and
 their immediate neighbours are prepared; off-screen thumbnails keep their
 fixed aspect-ratio slots until needed. The observer only schedules this
 auxiliary work. Showing a rail or capturing an overview target prepares the
-required pictures synchronously, even before any observer callback arrives.
+required pictures synchronously, even before any observer callback arrives,
+and a picture whose frame's drawing is not in yet puts it in there and then
+if its file has come (`vitFrames.through`); one whose file has not is drawn
+when it arrives.
 At the desk the rail also has layout and paint containment. Its existing
 scrollport already clips the thumbnails; the containment bounds their paint
 work while the stage transitions beside them, including the dots' backdrop
@@ -424,13 +472,12 @@ screen, the speaker view. The dependency is one-way. The chrome reads
 does not care whether it is there.
 
 There is one exception: the deck reads its own `window.name` and behaves
-differently when it is `vit-mirror`, a preview inside the speaker view. There
-is no other way to do this. Over `file://` the window that made a preview is
-another origin and cannot reach into it, so a preview that must present, drop
-the rail and (if it runs ahead) not play a page change out has to learn all
-three from something it can see by itself. That is one fact
-about the window it is in, read once at start; everything else still flows one
-way.
+differently when it is `vit-mirror`, a preview inside the speaker view. A
+preview that must present, drop the rail and (if it runs ahead) not play a page
+change out learns all three from something it can see by itself, before
+anything of it has run, rather than being reached into by the window that made
+it. That is one fact about the window it is in, read once at start; everything
+else still flows one way.
 
 What the presenter chooses (the pace, the theme, what the laser looks like)
 belongs to the chrome and is stored in their browser; the document sets the
@@ -472,9 +519,11 @@ DOM access or per-point messages are needed. A transparent parent hit surface
 over the current preview supplies touch gestures while its iframe remains
 non-interactive; it is enabled only for the active persistent ink tool.
 
-**The stylesheet a deck carries.** `<style id="vit-style">` holds the layout's
-constants, then tween's rules, then `web/deck.css`, then the effects `lib.typ`
-writes, then whatever settings this document's transitions and marks asked for.
+**The stylesheet a deck carries.** `<style id="vit-style">` holds the page's
+size, which frames.js writes in front of the rest from the first drawing, then
+the deck's constants, then tween's rules, then `web/deck.css`, then the effects
+`transitions.typ` writes, then whatever settings this document's transitions
+and marks asked for.
 The comments in those files are for people reading the source, so they are
 stripped on the way out, saving about 16 kB per deck.
 
@@ -660,8 +709,9 @@ checked in `tests/invariants.mjs`.
 | `.vit-deck[data-duration,-easing,-theme,-version]`               | runtime            | the deck's pace, its chrome theme, the version in the help                    |
 | `.vit-group`                                                     | runtime, CSS       | one page. Its box is what the mode zooms carry                                |
 | `.vit-slide[data-transition]`                                    | runtime, CSS       | one frame: the types of the transition into it                                |
+| `.vit-page[data-src]`                                            | frames.js          | the frame's drawing, a file of the bundle (`frames/<page>.<frame>.svg`)        |
 | `.vit-deck[data-steps]`                                          | runtime            | how many presses every frame takes, in document order, one list for the deck  |
-| `.vit-page > svg`                                                | the rail           | the page's drawing; a thumbnail is a `<use>` of it                            |
+| `.vit-page > svg`                                                | the rail           | the page's drawing (frames.js puts it in); a thumbnail is a `<use>` of it      |
 | `.vit-note`                                                      | runtime            | the page's speaker notes, never in the layout                                 |
 | `.vit-rail > .vit-thumb > .vit-cap`, `.vit-stand`, `.vit-dots i` | runtime, CSS       | one thumbnail: caption, the picture's slot, one dot per position              |
 | `.vit-bar [data-act]`                                            | runtime            | a toolbar button, by what it does                                             |
@@ -670,13 +720,17 @@ checked in `tests/invariants.mjs`.
 | `.vit-settings [data-set="trail-mode"] [data-value]`          | chrome             | `fade` or `keep`: the presenter's fading or persistent trail preference       |
 | `.vit-settings [data-act="clear-strokes"]`                   | chrome             | clear persistent strokes for the current semantic page                       |
 | `.vit-strokes`                                                | chrome, CSS        | an empty SVG for persistent stroke paths, populated during the session       |
-| `.vit-page > .vit-mark[data-vit-key][data-vit-at]`               | runtime, CSS       | one marked region: its own frame, and the corner the page put it at           |
+| `const vitRegions`                                               | hoist.js           | one row per marked region, by id (`frame label n`): its boxes in the page's units |
+| `const vitMarks`                                                 | runtime            | what each key declared: the types of its own transition                       |
 
 | written by the runtime                                             | read by          | what it says                                                                                              |
 | ------------------------------------------------------------------ | ---------------- | --------------------------------------------------------------------------------------------------------- |
 | `<html data-mode>`                                                 | CSS              | `present`, `desk` or `overview`; the only record of the mode                                              |
 | `<html data-theme>`                                                | CSS              | the chrome's light or dark, resolved from `deck(theme:)` and the system                                   |
 | `.vit-deck[data-ready]`                                            | CSS              | the scripts have run; before that nothing is shown                                                        |
+| `:root{--vit-width,--vit-height}` in `#vit-style` (frames.js)      | CSS              | the stage's proportions, the first drawing's `viewBox`                                                    |
+| `vit:frame` on `document` (frames.js)                              | hoist.js, runtime | a frame's drawing is in: `detail.frame` is its place in the deck                                          |
+| `.vit-page > .vit-mark[data-vit-key][data-vit-at][data-vit-box]` (hoist.js) | runtime, CSS | one marked region: its own element, and the boxes the page drew it in                               |
 | `style.viewTransitionName` on `.vit-mark`                          | CSS, the browser | what pairs with what; the element itself is the Typst side's                                              |
 | `.vit-stand[data-shows]`                                           | itself           | which frame the thumbnail is pointing at, and its region version                                         |
 | `is-active`, `is-here`, `is-reached`, `is-on`, `is-now`, `is-peek` | CSS              | the frame on stage, the page we are on, the toolbar being reached for, a dot passed / current / previewed |
@@ -685,9 +739,10 @@ A control the document emits but nothing binds fails silently instead of
 throwing, which is why `data-act`, `data-set` and `data-out` are checked against
 the runtime's own tables.
 
-**Fidelity.** `html.frame` outputs glyph outlines (`<path>`, no `<text>`), so
-rendering is Typst's own and independent of installed fonts. The PDF and the
-HTML compiled from one source are compared pixel by pixel by `tools/verify.mjs`;
+**Fidelity.** Typst's SVG export outputs glyph outlines (`<path>`, no
+`<text>`), so rendering is Typst's own and independent of installed fonts, and
+a frame is the same page on paper and in the browser. The PDF and the browser,
+compiled from one source, are compared pixel by pixel by `tools/verify.mjs`;
 the remaining difference is anti-aliasing between the two rasterisers.
 
 **When a drawing may move.** One rule, decided in one place: a drawing moves

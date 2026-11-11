@@ -1,14 +1,16 @@
 /* Persistent laser strokes through the public settings and pointer events.
-   No compiler is needed: node tests/laser.mjs path/to/compiled.html
+   No compiler is needed: node tests/laser.mjs path/to/deck, a bundle's
+   directory, which is served here over HTTP (its page reads its frames).
    This owns a fresh browser on 9473 so real pointer state cannot leak into the
    invariant suite's synthetic toolbar-hover checks. */
 import { resolve } from "node:path";
-import { pathToFileURL } from "node:url";
 import { open } from "./cdp.mjs";
 import { laserTransitionPixels } from "./laser-transition.mjs";
+import { serve } from "./serve.mjs";
 
-if (!process.argv[2]) throw new Error("usage: node tests/laser.mjs path/to/compiled.html");
-const url = pathToFileURL(resolve(process.argv[2])).href;
+if (!process.argv[2]) throw new Error("usage: node tests/laser.mjs path/to/deck");
+const deck = await serve(resolve(process.argv[2]).replace(/\/index\.html$/, ""));
+const url = deck.url();
 const page = await open({ width: 1280, height: 800, port: 9473, args: ["--disable-popup-blocking"] });
 let checks = 0, failed = 0, skipped = 0;
 const check = (name, ok, detail = "") => {
@@ -414,4 +416,4 @@ try {
   check("the browser reported no errors", page.errors.length === 0, page.errors);
   console.log(`${checks - failed - skipped}/${checks - skipped} laser checks hold${skipped ? `, ${skipped} not applicable` : ""}`);
   if (failed) process.exitCode = 1;
-} finally { page.close(); }
+} finally { page.close(); await deck.close(); }

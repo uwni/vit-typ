@@ -31,15 +31,17 @@ html[data-theme="light"] {
   --vit-accent: #2f62d8;
   --vit-on-accent: #ffffff;
 }
-/* The layout's constants come first in this stylesheet, written by the Typst
-   side as a :root block from deck(): --vit-page, its background (content, not
-   chrome, so it does not follow the theme), --vit-width and --vit-height, its size in pt,
-   --vit-duration and --vit-easing, its pace. A transition can set its own
-   duration, easing and effect knobs; the runtime writes only --vit-speed, the
-   presenter's multiplier, which every duration here is divided by, so a
-   duration written anywhere still answers to the speed keys. The stage is the
-   layout's box on screen, as wide as the window allows, as tall as the window
-   allows, whichever binds. */
+/* The layout's constants come first in this stylesheet: --vit-width and
+   --vit-height, the page's size in pt, which the frames' own drawings say
+   (their viewBox) and frames.js writes in front of everything else; then, from
+   the Typst side, --vit-duration and --vit-easing, its pace. What the page
+   looks like, its fill and background included, is the drawing's: every frame
+   is a whole page. A transition can set its own duration, easing and effect
+   knobs; the runtime writes only --vit-speed, the presenter's multiplier,
+   which every duration here is divided by, so a duration written anywhere
+   still answers to the speed keys. The stage is the layout's box on screen,
+   as wide as the window allows, as tall as the window allows, whichever
+   binds. */
 html {
   --vit-speed: 1;
   --vit-stage: min(100vw, calc(100svh * var(--vit-width) / var(--vit-height)));
@@ -65,7 +67,6 @@ body {
   aspect-ratio: var(--vit-width) / var(--vit-height);
   width: var(--vit-stage);
   margin: auto;
-  background: var(--vit-page);
   overflow: hidden;
 }
 /* Before the runtime has marked the deck ready nothing is shown: at that moment every state of an element animation is still stacked, and the address bar may name a frame other than the first, which nobody should see on the way past. */
@@ -232,7 +233,6 @@ html {
   margin-inline: auto;
   width: var(--vit-fit);
   aspect-ratio: var(--vit-width) / var(--vit-height);
-  background: var(--vit-page);
   border-radius: 0.5rem;
   overflow: hidden;
   pointer-events: none;
@@ -338,7 +338,6 @@ html {
   border: 1px solid var(--vit-line);
   border-radius: 0.5rem;
   overflow: hidden;
-  background: var(--vit-page);
 }
 .vit-thumb:hover .vit-stand,
 .vit-thumb.is-here .vit-stand {
@@ -442,7 +441,6 @@ html {
   width: 100%;
   aspect-ratio: var(--vit-width) / var(--vit-height);
   border-radius: 6px;
-  background: var(--vit-page);
   pointer-events: none;
 }
 .vit-notes {

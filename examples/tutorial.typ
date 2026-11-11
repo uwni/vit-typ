@@ -2,10 +2,13 @@
 // left column is what you write, the right column is what it does, and the
 // line under it says when to reach for it and when not to.
 //
-// One compile per format with (TYPST_PACKAGE_PATH=..) for the tween.
+// One compile per format with (TYPST_PACKAGE_PATH=..) for the tween: the PDF,
+// and the deck for the browser, a bundle (index.html and one SVG per frame),
+// served over HTTP. The PDF goes beside the page, where its download button
+// looks for it.
 //
-//   typst compile --root . examples/tutorial.typ examples/tutorial.pdf
-//   typst compile --root . --features html -f html examples/tutorial.typ
+//   typst compile --root . examples/tutorial.typ examples/tutorial/index.pdf
+//   typst compile --root . --features bundle,html -f bundle examples/tutorial.typ examples/tutorial
 //
 // Once published, replace the next line with #import "@preview/vit:0.1.0": *
 // Until then it is the package as built (`npm run build`), not typst/.
@@ -18,9 +21,8 @@
 #let tweened-cetz = compat.cetz.tweened(cetz)
 // Third party packages, unchanged: theorion writes the theorem environments,
 // fletcher draws the commutative diagrams. Both have an HTML branch of their own,
-// and neither of them takes it here: a slide is an html.frame, and inside a frame
-// the target is the paged one, so what they draw is a picture, which is what
-// vit can move. `import cosmos.simple: *` brings theorion's environments;
+// and neither of them takes it here: every frame is a page, laid out by Typst's
+// paged layout, so what they draw is a picture, which is what vit can move. `import cosmos.simple: *` brings theorion's environments;
 // fletcher is imported by name so its own `marks` never shadows vit' `mark`.
 #import "@preview/theorion:0.6.0": *
 #import cosmos.simple: *
@@ -151,12 +153,13 @@
           spacing: 14pt,
           deck-code,
           source(```sh
-          typst compile --root . talk.typ talk.pdf
-          typst compile --root . --features html talk.typ talk.html
+          typst compile --root . talk.typ talk/index.pdf
+          typst compile --root . --features bundle,html \
+            -f bundle talk.typ talk
           ```),
         ),
         hello(frame),
-        when: [One source, two compiles: the PDF is the handout, the HTML is the deck, pixel for pixel.],
+        when: [One source, two compiles: the PDF is the handout, the bundle (a page and one SVG per frame, served over HTTP) is the deck, pixel for pixel.],
       )
     }),
   )
@@ -1403,7 +1406,7 @@
   )[
     #lesson(
       "Third party packages",
-      [A slide is an `html.frame`, and inside a frame Typst's target is the *paged* one, so theorion and fletcher take their PDF branch and hand us a picture, which is what a mark can move.],
+      [Every frame is a page, laid out by Typst's *paged* target, so theorion and fletcher take their PDF branch and hand us a picture, which is what a mark can move.],
       source(```typ
       #import "@preview/theorion:0.6.0": *
       #import cosmos.simple: *

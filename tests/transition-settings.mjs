@@ -1,5 +1,5 @@
-/* Generated settings rules in a native View Transition, without deck() or
-   html.frame. Builds the current package before checking it:
+/* Generated settings rules in a native View Transition, without deck(): the
+   transitions module on its own. Builds the current package before checking it:
      node tests/transition-settings.mjs
    Requires typst and Chrome; the browser uses port 9472. */
 import { execFileSync } from "node:child_process";
@@ -14,7 +14,7 @@ const scratch = mkdtempSync(join(tmpdir(), "vit-transition-settings-"));
 let page;
 try {
   await build();
-  const library = join(output(), "lib.typ"), source = join(scratch, "rules.typ");
+  const library = join(output(), "transitions.typ"), source = join(scratch, "rules.typ");
   writeFileSync(source, `#import ${JSON.stringify(library)} as vit
 #let cases = (
   ("default", "fade"),
@@ -23,10 +23,10 @@ try {
   ("sides", (enter: (effect: "slide", duration: 200, push: -100%),
     leave: (effect: "fade", duration: 500), duration: 900, easing: (0.4, 0, 0.2, 1))),
   ("mark", (effect: "rise", duration: 400, easing: "linear")),
-  ("live", (effect: "fade", page: "rgb(10, 20, 30)", width: 720)),
+  ("live", (effect: "fade", background: "rgb(10, 20, 30)", width: 720)),
   ("dependent", (enter: (effect: "fade", duration: 800),
     leave: (effect: "fade", duration: 800), duration: "inherit", easing: "var(--custom-easing)")),
-  ("mixed", (effect: "zoom", zoom: 4, page: "rgb(calc(var(--vit-zoom) * 40) 0 0)")),
+  ("mixed", (effect: "zoom", zoom: 4, background: "rgb(calc(var(--vit-zoom) * 40) 0 0)")),
 )
 #metadata((effects: vit._effects, cases: cases.map(((name, input)) => {
   let pair = vit._checked(vit._pair(input))
@@ -40,14 +40,14 @@ try {
   const html = join(scratch, "settings.html");
   writeFileSync(html, `<!doctype html><meta charset="utf-8"><style>
 :root { --vit-duration: 700ms; --vit-easing: cubic-bezier(.32,.72,0,1); --vit-speed: 1;
-  --vit-page: rgb(17,19,24); --vit-width: 640; --vit-height: 360; --vit-zoom: 1;
+  --vit-background: rgb(17,19,24); --vit-width: 640; --vit-height: 360; --vit-zoom: 1;
   --vit-box: 640px; --custom-easing: cubic-bezier(.1,.2,.3,1); }
 ${readFileSync(join(output(), "web", "deck.css"), "utf8")}
 ${generated.effects}
 ${generated.cases.map(entry => entry.css).join("\n")}
 body { display: block; padding: 20px; }
 #stage { width: 640px; height: 360px; background: #223; }
-#live { width: calc(var(--vit-width) * 1px); height: 40px; background: var(--vit-page);
+#live { width: calc(var(--vit-width) * 1px); height: 40px; background: var(--vit-background);
   transform: scale(var(--vit-zoom)); transform-origin: top left;
   transition-property: none; transition-duration: var(--vit-duration);
   transition-timing-function: var(--vit-easing); }

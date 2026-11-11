@@ -3,25 +3,29 @@
    keyframes are CSS, so a region that has to morph or move has to be a CSS box
    of its own: an <svg> beside the page, not a <g> inside it.
 
-   The Typst side laid every region out once, in the page, and wrote down
-   where. The page's SVG carries <g data-typst-label="vit:key"> around the
-   region's ink (the SVG export writes one for a labelled box), and beside the
-   page sits one empty element per region, `.vit-mark`, already placed and
-   sized in percent, with the box the page drew the region in, in the page's
-   own units, on it (data-vit-box). This moves each group into its element.
-   The element sits where the page drew the region, a layer of a stack too
-   (its copies are laid out at one origin), and the viewBox is the box the
-   page drew, so the ink lands in the element where it was.
+   The Typst side laid every region out once, in its frame's page, and wrote
+   down where. The page's SVG carries <g data-typst-label="vit:key"> around the
+   region's ink (the SVG export writes one for a labelled box), and the deck's
+   table `vitRegions` has one row per region: the box the page drew it in, in
+   the page's own units (`box`, and its corner `at`). This makes each region's
+   element, `.vit-mark`, beside the page, placed and sized in percent of the
+   page's own viewBox, and moves the group into it. The element sits where
+   the page drew the region, a layer of a stack too (its copies are laid out
+   at one origin), and the viewBox is the box the page drew, so the ink lands
+   in the element where it was.
 
    A move, not a measurement: nothing is laid out and nothing is read back from
    the browser's layout (transform.baseVal is the attribute, parsed), so it
-   runs while the document is still being parsed, before anything is painted,
-   and before the drawings' own elements upgrade and look for their box. The
-   region is drawn exactly once, by the page, wherever it ends up.
+   runs the moment a frame's drawing is put in (frames.js says `vit:frame`),
+   before anything is painted, and before the drawing's own elements upgrade
+   and look for their box. The region is drawn exactly once, by the page,
+   wherever it ends up.
 
-   Which element is which region: both sides list them in the order the page
-   laid them out, per key, so the n-th group of a key goes into the n-th
-   element of that key. */
+   Which row is which region: its id is `frame label n`, the frame's place in
+   the deck, the group's label, and which of that label's groups on the frame
+   it is, all from 0. Both sides count them in the order the page laid them
+   out, so the n-th group of a label is the row with that n. The elements are
+   made in the table's order, which is the order the page listed them in. */
 
 (() => {
   "use strict";
@@ -53,33 +57,70 @@
     return wrappers;
   };
 
-  const lift = page => {
+  /* A region's element, made from its row: a `.vit-mark` carrying the key, or
+     the declaration's own element carrying its spec, with the two boxes in the
+     page's units, placed and sized in percent of the page, whose size is the
+     drawing's own viewBox. */
+  const percent = (part, whole) => `${part / whole * 100}%`;
+  const make = (label, row, width, height) => {
+    const mark = label.startsWith("vit:");
+    const shell = document.createElement(mark ? "div" : label);
+    const [x, y, regionWidth, regionHeight] = row.box.split(" ").map(Number);
+    shell.className = "vit-mark";
+    if (mark) shell.dataset.vitKey = label.slice(4);
+    else shell.dataset.spec = row.spec;
+    shell.dataset.vitAt = row.at;
+    shell.dataset.vitBox = row.box;
+    shell.setAttribute("style", [
+      `left:${percent(x, width)}`, `top:${percent(y, height)}`,
+      `width:${percent(regionWidth, width)}`, `height:${percent(regionHeight, height)}`,
+    ].join(";"));
+    if (row.anchor != null) shell.dataset.vitAnchor = row.anchor;
+    return shell;
+  };
+
+  /* the table's rows, by frame, in the table's order */
+  const rowsOf = new Map();
+  for (const [id, row] of Object.entries(vitRegions)) {
+    const [frame, label] = id.split(" ");
+    if (!rowsOf.has(+frame)) rowsOf.set(+frame, []);
+    rowsOf.get(+frame).push({ id, label, row });
+  }
+
+  const lift = (page, frame) => {
     const root = page.querySelector(":scope > svg");
     if (!root) return;
+    const [, , width, height] = root.getAttribute("viewBox").trim().split(/\s+/).map(Number);
 
-    /* the elements, per key, in the order the page wrote them */
+    /* the elements, made in the order the page listed the regions, beside the
+       drawing; by id, for the groups to find */
     const shells = new Map();
-    for (const shell of page.querySelectorAll(":scope > [data-vit-at]")) {
-      const key = shell.dataset.vitKey ?? shell.tagName.toLowerCase();
-      shells.set(key, [...(shells.get(key) ?? []), shell]);
+    for (const { id, label, row } of rowsOf.get(frame) ?? []) {
+      const shell = make(label, row, width, height);
+      page.appendChild(shell);
+      shells.set(id, shell);
     }
 
     /* Every placement is read before anything is moved: once an outer mark is
        in its own element, a mark nested in it would be read against that
        element and not against the page. */
     const plan = [];
+    const counted = new Map();
     for (const group of root.querySelectorAll("[data-typst-label]")) {
       const label = group.getAttribute("data-typst-label");
-      const key = label.startsWith("vit:") ? label.slice(4) : label === "waapi-anim" ? label : null;
-      if (key == null) continue;
-      /* The Typst side labels exactly the regions it wrote an element for: a
-         veiled one, or a mark inside the states of a tween (a node of that
-         drawing, which stays with it), carries no label. */
-      const shell = shells.get(key)?.shift();
+      if (!label.startsWith("vit:") && label !== "waapi-anim") continue;
+      /* The Typst side labels exactly the regions it wrote a row for: a veiled
+         one, or a mark inside the states of a tween (a node of that drawing,
+         which stays with it), carries no label. */
+      const occurrence = counted.get(label) ?? 0;
+      counted.set(label, occurrence + 1);
+      const id = `${frame} ${label} ${occurrence}`;
+      const shell = shells.get(id);
       if (!shell) {
-        console.warn(`[vit] region "${key}" has no element to go into and stays in the page`);
+        console.warn(`[vit] region "${id}" has no row and stays in the page`);
         continue;
       }
+      shells.delete(id);
       plan.push({ group, shell, wrappers: above(group, root) });
     }
 
@@ -97,9 +138,7 @@
         if (ancestorShell?.localName === "waapi-anim") { placement.into = ancestorShell; break; }
       }
     }
-    for (const [key, rest] of shells) {
-      if (rest.length) console.warn(`[vit] ${rest.length} element(s) for "${key}" found no region`);
-    }
+    for (const id of shells.keys()) console.warn(`[vit] the row "${id}" found no region`);
 
     for (const { group, shell, wrappers } of plan) {
       const [x, y, width, height] = shell.dataset.vitBox.split(" ").map(Number);
@@ -151,19 +190,32 @@
   /* tween's playing drawings are found by position: the n-th <tween-play>
      pointer the deck wrote (`.waapi-decls`) is for the n-th group labelled
      `tween-play` in the document, which is the order the frames laid them out
-     in. Moving a group changes that order (a marked one now comes after the
-     page's unmarked ones), so the pointers are renumbered to where their
-     groups went. This runs before tween's runtime reads them. */
-  const plays = selector => [...document.querySelectorAll(selector)];
-  const before = plays('[data-typst-label="tween-play"]');
+     in, and tween's runtime looks its group up the moment the pointer is in
+     the document. So the pointers are held out of it here, before that
+     runtime is defined, and each goes back in when its frame's drawing does,
+     renumbered to where its group is then: moving a group changes the order (a
+     marked one now comes after the page's unmarked ones). The frames come in
+     in document order, so the pointers of the frames before are already in. */
+  const pointers = new Map([...document.querySelectorAll(".waapi-decls > tween-play[data-at]")]
+    .map(pointer => [+pointer.dataset.at, pointer]));
+  const shelf = document.querySelector(".waapi-decls");
+  for (const pointer of pointers.values()) pointer.remove();
+  /* the next playing drawing's place among all of them, as the pointers count */
+  let ordinal = 0;
 
-  for (const page of document.querySelectorAll(".vit-page")) lift(page);
-
-  if (before.length) {
-    const after = plays('[data-typst-label="tween-play"]');
-    for (const pointer of plays(".waapi-decls > tween-play[data-at]")) {
-      const group = before[+pointer.dataset.at];
-      if (group) pointer.dataset.at = String(after.indexOf(group));
+  /* a page's frame is its place among the deck's pages, as the table counts */
+  const pages = document.querySelectorAll(".vit-page");
+  document.addEventListener("vit:frame", ({ detail: { frame } }) => {
+    const page = pages[frame];
+    const playing = [...page.querySelectorAll('[data-typst-label="tween-play"]')];
+    lift(page, frame);
+    if (!playing.length) return;
+    const all = [...document.querySelectorAll('[data-typst-label="tween-play"]')];
+    for (const group of playing) {
+      const pointer = pointers.get(ordinal++);
+      if (!pointer) continue;
+      pointer.dataset.at = String(all.indexOf(group));
+      shelf.appendChild(pointer);
     }
-  }
+  });
 })();
