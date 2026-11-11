@@ -106,15 +106,23 @@ const build = async () => {
      layout of the region would be in the document a second time, and the
      browser would say one more. The bundle lays the deck out twice, once for
      the frames and once for the HTML, and only the first holds the frames. */
-  const count = target => {
+  /* what the fixture recorded under a label, as one target lays it out */
+  const recorded = (target, label) => {
     const query = spawnSync("typst", ["eval", "--root", ROOT, "--features", "bundle,html", "--target", target,
-      "--format", "json", "--in", join(ROOT, "tests/fixture.typ"), "query(<vit-fixture-count>).map(it => it.value)"],
+      "--format", "json", "--in", join(ROOT, "tests/fixture.typ"), `query(<${label}>).map(it => it.value)`],
       { encoding: "utf8" });
-    return query.status === 0 ? query.stdout.trim() : "error: " + (query.stderr ?? "").split("\n")[0];
+    return query.status === 0 ? JSON.stringify(JSON.parse(query.stdout)) : "error: " + (query.stderr ?? "").split("\n")[0];
   };
-  const [paper, browser] = [count("paged"), count("bundle")];
+  const [paper, browser] = [recorded("paged", "vit-fixture-count"), recorded("bundle", "vit-fixture-count")];
   check("a counter stepped inside a mark counts once, on paper and in the browser",
     paper === "[1]" && browser === "[1]", `paper ${paper}, browser ${browser}`);
+  /* What differs between the browser and paper (`medium`) is a field the deck
+     sets for every frame of a bundle at once: there the frame and its notes
+     take the browser's side, and the PDF, which draws no notes, the paper's,
+     in the passes counted above. */
+  const [paperSide, browserSide] = [recorded("paged", "vit-fixture-medium"), recorded("bundle", "vit-fixture-medium")];
+  check("the browser deck takes the browser's side of `medium`, in a frame and in the notes, and the PDF the paper's",
+    paperSide === '["paper"]' && browserSide === '["browser","browser"]', `paper ${paperSide}, browser ${browserSide}`);
   return out;
 };
 /* The deck: its directory, its page, and the drawings of its frames (read for

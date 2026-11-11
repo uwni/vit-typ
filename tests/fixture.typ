@@ -186,3 +186,10 @@
 ][
   #place(center + horizon, layers("behind", draw: row, tile(blue, width: 40pt), tile(green, width: 40pt)))
 ]
+
+// 20 · what differs between the browser and paper (`medium`): every frame of
+//      the bundle, and the notes around it, take the browser's side, the PDF
+//      the paper's. A field the deck sets for every frame at once, read as a
+//      style: it costs no pass, and nothing here is drawn
+#let side = medium(browser: [#metadata("browser") <vit-fixture-medium>], paper: [#metadata("paper") <vit-fixture-medium>])
+#slide(title: "Medium", note: [Read here as well: #side])[#side]

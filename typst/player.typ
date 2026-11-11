@@ -7,7 +7,7 @@
 // Once tween is published, replace the next line with #import "@preview/tween:0.1.0" as _tween
 #import "@local/tween:0.1.0" as _tween
 #import "transitions.typ": _bezier, _bundles, _checked, _effects, _pair, _rule
-#import "elements.typ": mark, slide, turning
+#import "elements.typ": _stage, mark, slide, turning
 #import "compose.typ": _anchor, _layer, _noted
 // The player's own markup: everything the reader sees that is not the deck.
 #import "chrome/bar.typ": bar as _bar, reach as _reach
@@ -366,12 +366,13 @@
     if target() == "bundle" {
       // The frames, each a document of the bundle (see `slide`): a whole page,
       // its size, fill and background included, so the drawing says what the
-      // page is and the player is told none of it. The marks and the drawings
-      // in them are bound for an HTML document, and the deck gives a
-      // declaration that needs a CSS box an element of its own: one field
-      // each, set here for the whole deck (two rules, consecutive, so elembic
-      // makes them one).
+      // page is and the player is told none of it. The frames are drawn for
+      // the browser (`medium`), the marks and the drawings in them are bound
+      // for an HTML document, and the deck gives a declaration that needs a
+      // CSS box an element of its own: one field each, set here for the whole
+      // deck (three rules, consecutive, so elembic makes them one).
       {
+        show: _elembic.set_(_stage, browser: true)
         show: _elembic.set_(mark, html: true)
         show: _tween.hosting(places: true)
         body

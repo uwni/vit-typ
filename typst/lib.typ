@@ -20,6 +20,6 @@
 // The package's entry point, and nothing else: each part of the API is a
 // module of its own, by what it is responsible for, and is re-exported here.
 #import "transitions.typ": transitions
-#import "elements.typ": anchor, mark, slide, turning, veil
+#import "elements.typ": anchor, mark, medium, slide, turning, veil
 #import "compose.typ": build, layers, reveal
 #import "player.typ": deck, player, version

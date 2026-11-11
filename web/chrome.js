@@ -760,6 +760,8 @@
        change, so it gets the DOM dot; coordinates map preview box → main deck
        box proportionally. */
     speakerDocument.addEventListener("click", event => {
+      /* a link in the notes to an element of the deck takes the deck there */
+      if (vit.follow(event.target.closest("a[href]"))) { event.preventDefault(); return; }
       if (!mayPoint(speakerDocument) || event.target.closest("a, button")) return;
       if (lasing && event.pointerType !== "mouse") return;
       const fraction = fractionOf(event, speakerParts.now);

@@ -87,6 +87,23 @@ first drawing's `viewBox` is the stage's proportions (`--vit-width`,
 of the stylesheet has them too. A browser lets a page read the files beside it
 only over HTTP(S), so a deck is served, not opened from `file://`.
 
+**Links are Typst's.** A `link` or a reference to a label is resolved by
+Typst's own export, across the bundle: in a drawing it is written as the file
+of the frame the label is drawn on, relative to the drawing's own file, and an
+anchor in it (`24.1.svg#figure`, or `#figure` within one frame); in the notes,
+relative to the HTML (`frames/24.1.svg#figure`). The player rewrites nothing
+and Typst is asked nothing more. A press on a link resolves its `href` against
+the file it was written in (its drawing's `data-src`, or the document the notes
+are in) and, if that names a frame of the deck, turns the deck there
+(`vit.follow`, from a click listener on the document and from the speaker
+view's own); anything else is the browser's to follow. Where on the frame the
+anchor is does not matter: a frame is on stage whole. The frame on stage lies
+under the empty boxes of every page after it, so a group takes no pointer
+events and only the frame on stage does. A label has to be in the document
+once: one on a page is laid out by the frames' layout alone, but one written
+after `#slide(…)` is on the page call, which both layouts make, and Typst
+refuses a link to it.
+
 Nothing is laid out twice, and that is not a nicety. A second layout is in the
 document a second time: every counter in the region steps again (a numbered
 heading inside a mark made the next heading 2 in the browser and 1 on paper),
@@ -149,10 +166,21 @@ rules:
    which is the stack's records and nothing else. No frame walks another's
    records: every frame walking the document from its start made the compile
    grow with the square of the deck's length (400 pages took 60 s; now 6 s, and
-   800 take 10). The one number anywhere is a frame's file name, the page's
-   place in the deck, counted once among the bundle's documents and once in the
-   HTML: no page reads it, so its first-pass answer (every page named the
-   first) costs nothing.
+   800 take 10). The numbers anywhere are a page's place in the deck and its
+   first frame's, counted once among the bundle's documents and once in the
+   HTML: they name a frame's file and start its page counter (a document of
+   the bundle counts its own pages, and the deck makes each count the PDF's).
+   They are answers, and Typst reads them on a page's behalf: a link to an
+   element on another page resolves to the document that element is in (on a
+   frame, its alt text is that page's number unless the element is numbered;
+   in the HTML, the export writes the document's path as it lays the link
+   out), and a page number counts within its document. On the first pass every
+   page is named the first and every page counter starts at 1, so a deck that
+   links to an element on another page, or shows a page number, settles a pass
+   later than one that does neither: three. A frame's place cannot be known
+   sooner: the deck's structure is only an answer, and reading it off the
+   content as written instead would depend on how the content happens to be
+   built.
 4. **The region is laid out once.** The page's frame is the only layout of a
    mark; the browser moves the ink. This package first drew every region a
    second time, in an `html.frame` of its own, and that copy could only be
@@ -211,7 +239,9 @@ rules:
 What the host protocol carries travels as fields of the elements, set for a
 scope ([`elembic`](https://typst.app/universe/package/elembic/) set rules): that
 the document is HTML, that the deck places boxes, that a region is veiled, that
-a drawing is inside another's states.
+a drawing is inside another's states, that a frame is drawn for the browser
+(`_stage`'s `browser`, which `medium` reads: inside a frame `target()` says
+paged on both, since a frame is a page wherever it goes).
 
 What still costs a pass is the content's own, and vit adds nothing to it.
 `examples/tutorial.typ` takes three: theorion's proof ends in a QED symbol that
@@ -227,7 +257,14 @@ of any size on paper, all two. The invariants check both targets, and that the
 work (the function calls the compiler's trace counts) doubles, not quadruples,
 from 100 pages to 200. The bundle adds no pass: the HTML's queries read the
 frames' documents, which are laid out from the first pass on, and nothing
-reads the HTML back.
+reads the HTML back. A link to an element on another page, and a page number,
+are one (rule 3); a link within a page, or to a numbered element, is none. A
+reference in the notes is one as well: Typst's HTML export gives the element
+it names an anchor once the reference has found it, which is the pass after,
+and a reference in a plain HTML document takes three passes the same way.
+These overlap rather than add up: `tests/links.typ`, which does all of them,
+takes three in the browser and two on paper, the tutorial with all of them
+added still takes three, and `tests/links.mjs` checks that it is never more.
 
 To see what a deck pays and why, `tools/typst-convergence-debug.patch` against a
 typst checkout adds `TYPST_DEBUG_CONVERGENCE=1`, which prints for every pass that
@@ -713,6 +750,7 @@ checked in `tests/invariants.mjs`.
 | `.vit-deck[data-steps]`                                          | runtime            | how many presses every frame takes, in document order, one list for the deck  |
 | `.vit-page > svg`                                                | the rail           | the page's drawing (frames.js puts it in); a thumbnail is a `<use>` of it      |
 | `.vit-note`                                                      | runtime            | the page's speaker notes, never in the layout                                 |
+| `a[href]` in a drawing or a note                                 | runtime            | a link: to a frame of the deck if its file is one (`<page>.<frame>.svg#label`) |
 | `.vit-rail > .vit-thumb > .vit-cap`, `.vit-stand`, `.vit-dots i` | runtime, CSS       | one thumbnail: caption, the picture's slot, one dot per position              |
 | `.vit-bar [data-act]`                                            | runtime            | a toolbar button, by what it does                                             |
 | `.vit-bar [data-icon][data-title]`                               | runtime            | one of a button's two faces, and the words that go with it                    |

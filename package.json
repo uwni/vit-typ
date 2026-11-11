@@ -4,10 +4,11 @@
   "scripts": {
     "build": "node build.mjs",
     "watch": "node build.mjs --watch",
-    "test": "node tests/hoist.mjs && node tests/transition-settings.mjs && node tests/invariants.mjs",
+    "test": "node tests/hoist.mjs && node tests/transition-settings.mjs && node tests/invariants.mjs && node tests/links.mjs",
     "test:hoist": "node tests/hoist.mjs",
     "test:settings": "node tests/transition-settings.mjs",
-    "test:laser": "node tests/laser.mjs"
+    "test:laser": "node tests/laser.mjs",
+    "test:links": "node tests/links.mjs"
   },
   "devDependencies": {
     "esbuild": "0.28.2"

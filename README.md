@@ -189,6 +189,7 @@ or one object is moving**:
 | `anchor(body)` | The point a layer of `layers` is held by while it glides, chosen rather than found. The deck finds one on its own (the corner of the first box, block or mark in a layer of content, the first thing a drawing library lays out for a layer of its objects); `anchor` says which part stays put where the layer's own layout changes when another arrives, and anchors a layer of running text, which has no corner of its own and says so at compile time. The body is drawn as it is, in a box. |
 | `turning(transition)[…]` | How the pages under it turn, for a run of them rather than the whole deck: `#turning("slide")[ …slides… ]`, or `#show: turning("slide")` for the rest of a scope. Takes what `deck(transition:)` takes; a page's own `transition:` still wins. A set rule on `slide`'s `turn` field. Until Typst has custom elements of its own, an elembic set rule is a show rule, and `#show: turning(…)` written before page after page nests them (Typst stops at 64 deep, about twenty of them); the scoped form and `transition:` nest nothing. |
 | `veil(body)` | `hide`, for content with marks in it. The deck gives every marked region an element of its own, and Typst cannot be asked whether something is hidden, so this says so as it hides. `reveal` and `layers` use it; a bare `hide` around a mark leaves the page empty and the region drawn anyway. |
+| `medium(browser:, paper:)` | What differs between the browser and paper: `browser` in the browser deck (every frame, and the notes and captions around them), `paper` in the PDF. Inside a frame `target()` says paged on both, since a frame is a page wherever it goes; the deck knows which, and says so as a field of the frame, set for all of them at once. Read as a style, so asking costs no layout pass. |
 | `build(first, second, third)` | Frames that accumulate: `first`, then `first` and `second`, then all three. For content that flows, like a list or a stack of blocks, where later parts are meant to push the layout. |
 
 `window.vit` is the deck's API for anything that displays or controls it. The
@@ -205,6 +206,7 @@ player's own chrome uses only this API, so it could be replaced entirely.
 | `speed` · `mode` | the pace (writable), and `"desk"` / `"present"` / `"overview"` (writable) |
 | `label(frame, step)` · `title(frame)` · `note(frame)` · `progress(frame)` | a position's name, its page's caption and notes, how far through |
 | `after(frame, step)` | the position after this one: `{ index, step, page }`, `page` true if it is on another page |
+| `follow(link)` | an `<a>` of the deck or its notes, followed in the deck: `true` if it names one of its frames, and the deck is going there; `false` for a link the browser should follow. A press on a link already goes through it |
 | `moving` | whether a transition is in flight. While one is, the document is not hit-tested, so a pointer event's position is still correct but its target is not |
 | `version` · `deck` | the package version, and the deck element the events are dispatched on |
 
@@ -315,6 +317,17 @@ out as markup, upright in the body font. Wrapped as an equation, the term is
 typeset exactly as it would be unmarked. The operators stay part of the page
 and cross-fade, which is invisible where they stay put but shows a double image
 where they move, so mark the operators too if they travel.
+
+**Links and references go where they go on paper.** `link(<label>)` and
+`@label` to something on another page turn the deck to the frame it is drawn
+on, from a page or from the notes (at the desk and in the speaker view); to
+something on the frame on stage, nothing moves. A link to anything else is
+the browser's to follow. The label goes on what a page draws: a heading, a
+figure, an equation, `#box[…] <label>`, or a bare point,
+`#metadata(none) <label>`. See Limitations for a label written after
+`#slide(…)`. A link to an element on another page costs the browser's compile
+a layout pass, as a page number does: each frame is a document of its own,
+and which one a page is, is known from the second pass.
 
 **States are one drawing under different parameters.** `tween(state-1, state-2, …)`
 compares the states node by node and passes every property that differs to
@@ -459,7 +472,7 @@ object handles motion inside itself.
 | `,` | Settings: speed, laser colour and size, tracer length and mode, theme. Preferences are stored per presenter in `localStorage`, never in the file |
 | `?` | The key table |
 | Wheel | Next / previous page: one notch per page with a mouse, one gesture (inertia included) per page on a trackpad; in the overview it scrolls the grid |
-| Click / swipe | Left third goes back, the rest goes forward; swipe left / right on touch. While a transition runs the page is a static image and ignores clicks |
+| Click / swipe | Left third goes back, the rest goes forward; swipe left / right on touch. A press on a link follows it instead (to the frame of the deck it names, or out of the deck). While a transition runs the page is a static image and ignores clicks |
 
 The deck opens on the **desk**: pages down the left as thumbnails, the selected
 one next to them, its notes underneath. Clicking a thumbnail or a dot in its
@@ -541,6 +554,19 @@ mid-presentation.
   path), and both agree. That leading zero-length dash needs **butt caps**: a
   zero-length dash with a round or square cap is painted, and leaves a dot on
   the path's first point.
+- **The page total is the frame's own in the browser**: each frame is a
+  document of its own, and a document counts its own pages. The deck sets
+  every frame's page counter to its page in the PDF, so `counter(page).get()`
+  and `display()` agree, but `counter(page).final()` (as in "3 / 20") is the
+  frame's own number there. To say how many pages the deck has, read the
+  counter at a label on its last page, `counter(page).at(<last>)`, which both
+  agree on.
+- **A page is not a link target itself**: `#slide(…)[…] <label>` labels the
+  page call, and the browser's compile lays a deck out twice (the frames, then
+  the player around them), so Typst finds the label twice and refuses a link
+  to it, where the PDF would accept it. Label something the page draws
+  instead, its heading or a bare point (`#metadata(none) <label>` in the
+  frame), which both accept.
 
 ## How it works
 
@@ -554,8 +580,11 @@ comes in, the browser makes an element for every region from its row and moves
 the region's group into it (`web/hoist.js`, a move, not a measurement), so that
 it is a CSS box and can carry a `view-transition-name`. The browser does the
 pairing; every transition is written as CSS and the runtime only adds `fwd` or
-`back`. A deck settles in two of Typst's five layout passes, and what its
-content costs on top is the content's own. The details are in
+`back`. A frame's document counts its own pages, so the deck starts each
+frame's page counter at its page in the PDF, and a page number is the same in
+both. A deck settles in two of Typst's five layout passes, three if it links
+to an element on another page or shows a page number, and what its content
+costs on top is the content's own. The details are in
 [docs/internals.md](docs/internals.md).
 
 Typst's SVG export outputs glyph outlines, so rendering is Typst's own, and
@@ -574,7 +603,7 @@ typst/chrome/       the player's own markup, in Typst: bar, desk (rail, pane, no
 web/frames.js       puts the frames' drawings into the page, the one the deck opens on first and the rest in document order while the browser is idle; window.vitFrames and vit:frame
 web/hoist.js        as each drawing comes in, makes every region's element from the vitRegions table and moves the region's group out of the page SVG into it: measures nothing
 web/deck.css        page SVG layout, the three modes, toolbar, laser, speaker view (the effects are written by transitions.typ)
-web/runtime.js      the deck: model, element-animation steps, continuous animation, transitions, the rail, mode zooms, and window.vit
+web/runtime.js      the deck: model, element-animation steps, continuous animation, transitions, links, the rail, mode zooms, and window.vit
 web/chrome.js       what floats over it: toolbar, laser pointer, settings panel, key help, black screen, speaker view
 build.mjs           builds the package (typst/, README and LICENSE copied, web/ minified with esbuild into web/ beside them) and docs/api.pdf (--watch to rebuild on save)
 dist/<version>/     the package as built, ready to import; not committed
@@ -585,6 +614,8 @@ tests/scale.typ     a two-hundred-page deck: nothing may grow with the page coun
 tests/cdp.mjs       a Chrome DevTools Protocol driver in one file: no package to install
 tests/serve.mjs     a directory over HTTP, for the browser to open a bundle in
 tests/invariants.mjs  properties every build must have, whatever the deck says
+tests/links.typ     a deck that links from page to page and shows its page numbers
+tests/links.mjs     links pressed in the browser (pages, the desk's notes, the speaker view's), page numbers against the PDF's, and the passes they cost
 tools/paths.mjs     paths.js under Node against a table of cases
 tools/check.mjs     region geometry at four window sizes, pairing chains, clone clean-up, console errors
 tools/verify.mjs    PDF ↔ HTML pixel comparison, frozen mid-transition frames
@@ -613,6 +644,12 @@ position, no name is used twice, one picture per thumbnail, every capture
 succeeded, a modal keeps the deck where it is), because the bugs found so far
 have all been of that kind. A property the deck under test cannot exercise is
 reported as `n/a`, not counted as passed.
+
+`node tests/links.mjs` builds the package, compiles `tests/links.typ` to a
+bundle and to a PDF, and presses every link in it with a real pointer. A deck
+that links from page to page or shows a page number settles in three passes
+in the browser, one more than a deck that does neither, and never more: which
+document a frame is, Typst knows from its second pass.
 
 `npm test` also runs the SVG clipping regressions. Run those on their own with
 `npm run test:hoist`; they need only Node and Chrome.

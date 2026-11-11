@@ -15,6 +15,11 @@
 /// The frame's marker goes first either way: a record belongs to the frame
 /// whose marker it falls after, and nothing is counted.
 ///
+/// Where it is drawn is a field, `browser`: inside a frame `target()` says
+/// paged on both, since a frame is a page wherever it goes, so the deck says
+/// which, for every frame of a bundle at once (`player`), and `medium` reads
+/// it.
+///
 /// Private: a frame exists only as part of a `slide`, which is what the
 /// runtime and the step counts walk. One written on its own would be a frame
 /// no page owns.
@@ -25,6 +30,7 @@
   count: none,
   fields: (
     _elembic.field("body", content, required: true),
+    _elembic.field("browser", bool, default: false, doc: "Drawn for the browser: a document of the bundle, not a page of the PDF. Only `player` sets it."),
   ),
   display: it => {
     [#metadata(none)<vit-frame>]
@@ -32,6 +38,29 @@
     pagebreak(weak: true)
   },
 )
+
+/// What differs between the browser and paper: `browser` in the browser deck
+/// (every frame of the bundle, and the notes and captions around them),
+/// `paper` in the PDF.
+///
+/// ```typ
+/// #medium(browser: [Press → to go on.], paper: [Turn the page.])
+/// ```
+///
+/// Inside a frame `target()` says paged on both, since a frame is a page
+/// wherever it goes; the deck knows where the frame is drawn, and says so as a
+/// field of the frame, set for all of them at once. A field set for a scope is
+/// a style, there on the document's first pass as on its last, so asking costs
+/// no pass, where a state would answer only from the second.
+/// -> content
+#let medium(
+  /// What the browser deck shows.
+  /// -> content
+  browser: none,
+  /// What the PDF shows.
+  /// -> content
+  paper: none,
+) = _elembic.get(get => if target() == "html" or get(_stage).browser { browser } else { paper })
 
 /// Where a frame's drawing is in the bundle: `frames/<page>.<frame>.svg`, the
 /// page's place in the deck and the frame's in the page, both from 1. One
@@ -49,10 +78,18 @@
 /// the bundle's documents, where each frame is filed, and once in the HTML,
 /// where each frame is loaded. Two counters, because the deck is laid out
 /// twice (see `player`) and each counts its own pages; they count the same
-/// pages in the same order. What they say names a file and nothing else: no
-/// page reads it, so the empty answer of the document's first pass (every page
-/// named the first) costs no pass, and from the second on every name is right.
+/// pages in the same order. Among the documents the frames before the page are
+/// counted too: the number of its first frame is its first page in the PDF.
+///
+/// What they say is read, by Typst: a frame's file is its document, which a
+/// link to an element on the frame resolves to and whose pages a page number
+/// counts, and a document counts its own pages, so each frame's page counter
+/// starts at the number of its page in the PDF. On the document's first pass
+/// every count is empty (every page named the first, every page counter
+/// starting at 1), so a deck that links to an element on another page, or
+/// shows a page number, settles a pass after one that does neither.
 #let _filed = counter("vit-filed-pages")
+#let _filed-frames = counter("vit-filed-frames")
 #let _loaded = counter("vit-loaded-pages")
 
 /// One page. In the browser each frame is a page of its own, exported as an
@@ -126,9 +163,18 @@
     if target() == "bundle" {
       // Each frame is a document of the bundle: a page of its own, exported as
       // an SVG. The page is the frame's one layout; the HTML loads the file.
-      let page = _filed.get().first() + 1
-      for (index, body) in it.frames.enumerate() { document(_file(page, index + 1), _stage(body)) }
+      // A document counts its own pages, so each frame's page counter starts
+      // at its page in the PDF, before anything on it is drawn.
+      let number = _filed.get().first() + 1
+      let first = _filed-frames.get().first() + 1
+      for (index, body) in it.frames.enumerate() {
+        document(_file(number, index + 1), {
+          counter(page).update(first + index)
+          _stage(body)
+        })
+      }
       _filed.step()
+      _filed-frames.update(count => count + it.frames.len())
     } else if target() == "html" {
       let page = _loaded.get().first() + 1
       let section = (class: "vit-slide")

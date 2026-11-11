@@ -852,6 +852,32 @@
     else pick(groups[groupIndex].from, 0);
   };
 
+  /* ── links ──────────────────────────────────────────────────────────
+     A link or a reference to an element of the deck is written by Typst's
+     export as the file of the frame that holds the element, and an anchor in
+     it: `3.1.svg#goal` in another frame's drawing (relative to that drawing's
+     own file), `#goal` within one frame, `frames/3.1.svg#goal` in the notes.
+     In the deck that is a place: the frame whose file it names, landed on as
+     any page turn is, and on the frame already on stage nothing moves. A link
+     to anything else (a page elsewhere, the PDF) is the browser's to follow. */
+  let frameOfFile = new Map();
+  const follow = link => {
+    const href = link?.getAttribute("href");
+    if (!href) return false;
+    const page = link.closest(".vit-page");
+    let target;
+    /* a link the layout wrote by hand may not be a URL at all: the browser's */
+    try { target = new URL(href, page ? new URL(page.dataset.src, document.baseURI) : link.ownerDocument.baseURI); }
+    catch { return false; }
+    target.hash = "";
+    const frame = frameOfFile.get(target.href);
+    if (frame == null) return false;
+    go(frame);
+    return true;
+  };
+  const onLinkClick = event => {
+    if (!event.defaultPrevented && follow(event.target.closest?.("a[href]"))) event.preventDefault();
+  };
 
   let touchStartX = 0, touchStartY = 0, swiping = false;
   const onTouchStart = event => {
@@ -909,6 +935,7 @@
        snapshot target gets a coordinate fallback, once, at the document. */
     deck.addEventListener("click", onDeckClick);
     document.addEventListener("click", event => { if (capturedPointer(event)) onDeckClick(event); });
+    document.addEventListener("click", onLinkClick);
     rail?.addEventListener("click", onRailClick);
     deck.addEventListener("touchstart", onTouchStart, { passive: true });
     deck.addEventListener("touchend", onTouchEnd, { passive: true });
@@ -1158,6 +1185,9 @@
           page: groupOfFrame[position.frame] !== groupOfFrame[from],
         };
       },
+      /* A link, followed in the deck: true if it names an element of it, and
+         the deck is going there; false for a link the browser should follow. */
+      follow,
       /* Driving it like a pointer, for a remote with a box of its own: `tap`
          takes where across the page the press was, 0 to 1. */
       tap: x => (x < 1 / 3 ? previous() : next()),
@@ -1187,6 +1217,8 @@
     /* a preview only presents: the rail belongs to the window driving it */
     if (mirror) document.querySelector(".vit-rail")?.remove();
     findRail();
+    frameOfFile = new Map(slides.map((slide, frame) =>
+      [new URL(slide.querySelector(".vit-page").dataset.src, document.baseURI).href, frame]));
     buildModel();
     readDots();
     initializeThumbnails();
