@@ -501,6 +501,24 @@
         // the player's own chrome, written against the deck's surface alone
         html.script(id: "vit-chrome", read("web/chrome.min.js"))
       })
+      // The pictures the frames pass through (`passthrough`), each written
+      // once, as it was given, as a file of the bundle beside the frames,
+      // `assets/<name>`, which the browser puts into every drawing that shows it.
+      // After the HTML, so nothing is laid out after them; a name given two
+      // different pictures stops the compile, from this context, which holds
+      // nothing else.
+      context {
+        let written = (:)
+        for record in query(<vit-asset-data>) {
+          let (name, data) = record.value
+          if name in written {
+            assert(written.at(name) == data, message: "passthrough: \"" + name + "\" is given two different pictures; one name is one file")
+          } else {
+            written.insert(name, data)
+            asset("assets/" + name, data)
+          }
+        }
+      }
     } else { body }
   }
 }

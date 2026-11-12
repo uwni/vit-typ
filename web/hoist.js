@@ -31,6 +31,8 @@
   "use strict";
 
   const svgNamespace = "http://www.w3.org/2000/svg";
+  /* the label of the box a picture passed through goes into */
+  const PICTURE = "vit-asset:";
 
   /* Keep the coordinate systems in which the ancestors clip the region. Each
      clip is applied after that ancestor's transform, so folding a transform
@@ -208,12 +210,53 @@
   const first = [];
   plays.forEach((_, frame) => { first[frame] = frame ? first[frame - 1] + plays[frame - 1] : 0; });
 
+  /* ── pictures passed through ──────────────────────────────────────────
+     A picture the deck passes through (`passthrough`) is a file of the bundle
+     beside the frames, `assets/<name>`, and the page left an empty box where
+     it stands: a group labelled `vit-asset:<name>`, whose origin is the box's
+     corner. Each file is asked for once, when the first drawing that shows it
+     comes in, and its text is put into every such group, as the frames' own
+     text is put into their pages: with its ids, and the references to them,
+     prefixed for the place it goes in (its frame, and which of its label's
+     boxes on the frame it is), so no two places define one name (frames.js
+     says why). The box is the picture's own size, which the picture says in
+     CSS lengths, and a drawing's unit is the point: in it, a length in points
+     is read as 4/3 of its units, so the text goes in at three quarters. What
+     is above the group places it, and scales it if the page scaled the box.
+     Into the group, not beside the page: the picture is drawn where the page
+     drew the box, under whatever the page drew over it. */
+  const pictures = new Map();
+  const picture = name => {
+    if (!pictures.has(name)) {
+      pictures.set(name, fetch(`assets/${name}`).then(response => {
+        if (!response.ok) throw new Error(`assets/${name}: ${response.status} ${response.statusText}`);
+        return response.text();
+      }));
+    }
+    return pictures.get(name);
+  };
+  const fill = (frame, groups) => {
+    const counted = new Map();
+    for (const group of groups) {
+      const label = group.getAttribute("data-typst-label");
+      const occurrence = counted.get(label) ?? 0;
+      counted.set(label, occurrence + 1);
+      const name = label.slice(PICTURE.length);
+      picture(name).then(text => group.insertAdjacentHTML("beforeend",
+        `<g transform="scale(.75)">${vitFrames.rename(text, `a${frame}-${occurrence}-`)}</g>`))
+        .catch(error => console.error(`[vit] a picture passed through was not put in (${error.message})`));
+    }
+  };
+
   /* a page's frame is its place among the deck's pages, as the table counts */
   const pages = document.querySelectorAll(".vit-page");
   document.addEventListener("vit:frame", ({ detail: { frame } }) => {
     const page = pages[frame];
     const playing = [...page.querySelectorAll('[data-typst-label="tween-play"]')];
+    /* in the order the page laid them out, before any is moved */
+    const placed = [...page.querySelectorAll(`[data-typst-label^="${PICTURE}"]`)];
     lift(page, frame);
+    if (placed.length) fill(frame, placed);
     if (playing.length !== (plays[frame] ?? 0)) {
       console.warn(`[vit] frame ${frame} draws ${playing.length} playing drawings, and the deck counted ${plays[frame] ?? 0}`);
     }

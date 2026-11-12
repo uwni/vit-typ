@@ -55,7 +55,11 @@
                      asks for the file at once if not; whether it is in
      need(frame)     a promise that the frame's drawing is in: its file asked
                      for at once, and the drawing put in as soon as it comes
-     all()           a promise that every frame's drawing is in             */
+     all()           a promise that every frame's drawing is in
+     rename(text, prefix)
+                     an SVG's text with its ids, and its references to them,
+                     prefixed: what a drawing is put in with, and a picture
+                     passed through (hoist.js)                              */
 
 (() => {
   "use strict";
@@ -104,12 +108,13 @@
     sized = true;
   };
 
-  /* a drawing's ids and its references to them, prefixed with its frame */
-  const rename = (file, frame) => file.replace(/( id="|href="#|url\(#)/g, `$1f${frame}-`);
+  /* an SVG's ids and its references to them, prefixed: a drawing's with its
+     frame, a picture's with where it goes in (hoist.js) */
+  const rename = (text, prefix) => text.replace(/( id="|href="#|url\(#)/g, (_, head) => head + prefix);
 
   const insert = frame => {
     const page = pages[frame];
-    page.insertAdjacentHTML("afterbegin", rename(files[frame], frame));
+    page.insertAdjacentHTML("afterbegin", rename(files[frame], `f${frame}-`));
     files[frame] = undefined;
     inserted[frame] = true;
     held--;
@@ -210,5 +215,6 @@
       waiting.get(frame).push(resolve);
     }),
     all: () => missing ? new Promise(resolve => everyone.push(resolve)) : Promise.resolve(),
+    rename,
   };
 })();

@@ -62,6 +62,52 @@
   paper: none,
 ) = _elembic.get(get => if target() == "html" or get(_stage).browser { browser } else { paper })
 
+/// A picture passed through to the browser as a file of its own. Its bytes go
+/// into the bundle as they are, as `assets/<name>` beside `frames/`, once
+/// however many frames show it, and the browser puts the text into each
+/// frame's drawing where the picture stands. The frame holds only an empty box
+/// of the picture's size: an `image` in a frame is written into the frame's
+/// file as base64, once for every frame it is on.
+///
+/// ```typ
+/// #passthrough("field.svg", read("field.svg", encoding: none), paper: image("field.pdf"))
+/// ```
+///
+/// The picture is its own size, as an `image` of it is (`scale` it to have it
+/// smaller): the browser puts the text in at the box's corner, and what is
+/// above the box in the drawing places and scales it there. It goes in as SVG
+/// of the drawing's own, so what it animates runs, and its elements can be
+/// inspected and styled; so it is an SVG, which says its size (`width` and
+/// `height`). The deck reads the file and passes its bytes: a package cannot
+/// read a document's files. On paper, and in the notes, it is `paper`, by
+/// default the same picture as an `image`.
+/// -> content
+#let passthrough(
+  /// The file's name under `assets/`, ending in `.svg`: one name, one file.
+  /// -> str
+  name,
+  /// The SVG, as `read(…, encoding: none)` gives it.
+  /// -> bytes
+  data,
+  /// What the PDF shows; `auto` is the picture itself as an `image`.
+  /// -> auto | content
+  paper: auto,
+) = {
+  assert(
+    type(name) == str and name.match(regex("^[A-Za-z0-9_][A-Za-z0-9_.-]*\.svg$")) != none,
+    message: "passthrough: the name is a file name ending in .svg, of letters, digits, _, . and -: " + repr(name),
+  )
+  assert(type(data) == bytes, message: "passthrough: the picture is its bytes, as read(…, encoding: none) gives them")
+  let picture = image(data, format: "svg")
+  let still = if paper == auto { picture } else { paper }
+  _elembic.get(get => if target() != "html" and get(_stage).browser {
+    // Nothing is drawn: the box is the picture's own, hidden, and its label
+    // names the file the browser puts into it. The bytes ride on a record,
+    // which only the player reads, to write each file once (`player`).
+    [#metadata((name: name, data: data))<vit-asset-data>#box(hide(picture))#label("vit-asset:" + name)]
+  } else { still })
+}
+
 /// Where a frame's drawing is in the bundle: `frames/<page>.<frame>.svg`, the
 /// page's place in the deck and the frame's in the page, both from 1. One
 /// function, for the document that writes the file and for the section that
