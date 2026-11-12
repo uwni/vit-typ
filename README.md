@@ -99,8 +99,9 @@ The second writes a directory: `index.html`, the player, and `frames/`, one SVG
 per frame (`frames/<page>.<frame>.svg`), each a whole page as Typst laid it out.
 Serve the directory over HTTP (any static server, `python3 -m http.server` will
 do): the page reads its frames from the files beside it, which a browser does
-not allow from `file://`. The deck is up as soon as the frame it opens on has
-arrived; the rest follow while the browser is idle. The PDF beside the page
+not allow from `file://`. The frame the deck opens on is asked for first, and
+the deck is up as soon as it has arrived, whichever page the address names;
+the rest follow, the nearest first, while the browser is idle. The PDF beside the page
 with the same name, `index.pdf`, is what the toolbar's download button offers.
 
 ## Quick start
@@ -604,7 +605,7 @@ typst/elements.typ  what a document writes: slide (and its frames, each a page a
 typst/compose.typ   frames and drawings from parts: reveal, build, layers, and what a stack of layers recorded
 typst/player.typ    the player (the bundle's HTML: stylesheet, tables, chrome, scripts) and deck
 typst/chrome/       the player's own markup, in Typst: bar, desk (rail, pane, notes), help, icons, laser, settings, speaker
-web/frames.js       puts the frames' drawings into the page, the one the deck opens on first and the rest in document order while the browser is idle; window.vitFrames and vit:frame
+web/frames.js       puts the frames' drawings into the page: the one the deck opens on first, a needed one at once, the rest nearest the stage first while the browser is idle, each with its ids prefixed by its frame; window.vitFrames and vit:frame
 web/hoist.js        as each drawing comes in, makes every region's element from the vitRegions table and moves the region's group out of the page SVG into it: measures nothing
 web/deck.css        page SVG layout, the three modes, toolbar, laser, speaker view (the effects are written by transitions.typ)
 web/runtime.js      the deck: model, element-animation steps, continuous animation, transitions, links, the rail, mode zooms, and window.vit

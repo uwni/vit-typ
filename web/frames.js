@@ -12,97 +12,203 @@
    lets a page read another file only over HTTP(S); from file:// it refuses,
    and the deck says so in the console.
 
-   Every file is asked for at once, and the drawings are put in one at a time,
-   in document order, so that the first picture is up as soon as its own
-   drawing is: the deck asks for the frame it opens on and lands, and the rest
-   follow while the main thread is idle. In order, because whatever counts
-   drawings across the document (tween's pointers name the n-th of their
-   kind) then counts each frame's as if all were there. Each drawing put in is
-   said with `vit:frame` (detail: the frame's place in the deck) on the
-   document, which hoist.js and then the runtime answer.
+   What is shown first is asked for first. The page the address names (`#3`
+   and `#3.4` both name the third, as the runtime reads them) is asked for on
+   its own, so its file has the connection to itself, and the deck lands on
+   it as soon as it is in. The rest are asked for a few at a time, nearest the
+   frame on stage first, so a page the deck turns to is not queued behind the
+   whole deck; a frame that is needed (a move to it, a thumbnail of it) is
+   asked for at once, ahead of them, and while it is on its way no other is
+   asked for. A needed drawing goes in the moment its file has come; one
+   nobody is waiting for goes in while the main thread is idle, nearest the
+   stage first, as many at a time as the idle time allows, and not while the
+   deck is moving: putting a drawing in holds the main thread for as long as
+   that takes, and a transition or a key press must not wait behind it.
 
-   How big a page is, the drawings say themselves: the first one's viewBox is
-   written in front of the stylesheet (`--vit-width`, `--vit-height`), so the
+   In any order: nothing counts drawings across the document (the deck says
+   how many of tween's pointers each frame takes, and hoist.js finds a
+   frame's own by that). Each drawing put in is said with `vit:frame` (detail:
+   the frame's place in the deck) on the document, which hoist.js and then the
+   runtime answer.
+
+   Each drawing keeps its own names. Typst names what a drawing defines (a
+   glyph, a clip, a pattern) after its content, so the same glyph has the same
+   id in every drawing. Put into one document, each drawing would define again
+   what the ones before it had, and the browser answers a name defined again
+   by rebuilding every <use> of it on screen: the page on stage and every
+   thumbnail were restyled for each drawing put in (34 ms a drawing, 9 s over
+   a deck of 389 frames). So a drawing's ids, and its references to them
+   (`href="#…"`, `url(#…)`), take its frame's prefix (`f12-`) as it goes in,
+   and each drawing refers only to what it defines, as in its own file. A link
+   to another frame names that frame's file (`2.1.svg#…`) and is left as it
+   is: the deck follows a link by its file, never by the anchor.
+
+   How big a page is, the drawings say themselves: the first one in writes its
+   viewBox in front of the stylesheet (`--vit-width`, `--vit-height`), so the
    stage takes the page's proportions before anything is shown, and so does
-   every copy of the stylesheet (the speaker view copies its text).
+   every copy of the stylesheet (the speaker view copies its text). Every
+   frame is the same page.
 
    window.vitFrames:
      arrived(frame)  whether the frame's drawing is in the document
-     through(frame)  puts in, now, every drawing up to the frame whose file has
-                     come; whether the frame's drawing is in
-     need(frame)     a promise that the frame's drawing is in; it is put in as
-                     soon as its file has come                               */
+     put(frame)      puts the frame's drawing in now if its file has come, and
+                     asks for the file at once if not; whether it is in
+     need(frame)     a promise that the frame's drawing is in: its file asked
+                     for at once, and the drawing put in as soon as it comes
+     all()           a promise that every frame's drawing is in             */
 
 (() => {
   "use strict";
 
   const pages = [...document.querySelectorAll(".vit-page[data-src]")];
-  /* each frame's file, as it comes, until its drawing is put in */
-  const files = [];
-  /* the first frame whose drawing is not in yet */
-  let next = 0;
-  /* need(), waiting: [frame, resolve] */
-  const waiting = [];
+  /* each frame's file, from when it comes until its drawing is put in; which
+     files have been asked for, and which drawings are in */
+  const files = [], asked = [], inserted = [];
+  /* drawings not in yet, and files come that wait to be put in */
+  let missing = pages.length, held = 0;
+  /* need() and all(), waiting: resolvers by frame, and for every frame */
+  const waiting = new Map(), everyone = [];
 
-  const size = () => {
-    const box = pages[0].querySelector(":scope > svg")?.getAttribute("viewBox");
+  /* The page the address names, read as the runtime reads it (`fromHash`) but
+     only as far as the page: its first frame is where the deck opens, and a
+     later step of it, if named, is needed as soon as the deck starts. */
+  const opening = (() => {
+    const named = /^#(\d+)(?:\.\d+)?$/.exec(location.hash);
+    const groups = document.querySelectorAll(".vit-group");
+    if (!named || !groups.length) return 0;
+    const group = groups[Math.min(Math.max(named[1] - 1, 0), groups.length - 1)];
+    return Math.max(0, pages.indexOf(group.querySelector(".vit-page[data-src]")));
+  })();
+
+  /* Of the frames that pass `test`, the one nearest the stage: the frame on
+     it once the deck is live, until then the one it opens on. A presenter
+     mostly goes on, so a frame ahead is as near as one behind at half the
+     distance. */
+  const nearest = test => {
+    const stage = window.vit?.index >= 0 ? window.vit.index : opening;
+    let found = -1, closest = Infinity;
+    for (let frame = 0; frame < pages.length; frame++) {
+      if (!test(frame)) continue;
+      const distance = frame >= stage ? frame - stage : 2 * (stage - frame);
+      if (distance < closest) { found = frame; closest = distance; }
+    }
+    return found;
+  };
+
+  let sized = false;
+  const size = page => {
+    const box = page.querySelector(":scope > svg")?.getAttribute("viewBox");
     if (!box) return;
     const [, , width, height] = box.trim().split(/\s+/);
     document.getElementById("vit-style")?.prepend(`:root{--vit-width:${width};--vit-height:${height};}\n`);
+    sized = true;
   };
 
-  const through = frame => {
-    while (next <= frame && next < pages.length && files[next] != null) {
-      const page = pages[next];
-      page.insertAdjacentHTML("afterbegin", files[next]);
-      files[next] = undefined;
-      if (next === 0) size();
-      document.dispatchEvent(new CustomEvent("vit:frame", { detail: { frame: next++ } }));
-    }
-    for (let index = waiting.length - 1; index >= 0; index--) {
-      if (waiting[index][0] < next) waiting.splice(index, 1)[0][1]();
-    }
-    return frame < next;
+  /* a drawing's ids and its references to them, prefixed with its frame */
+  const rename = (file, frame) => file.replace(/( id="|href="#|url\(#)/g, `$1f${frame}-`);
+
+  const insert = frame => {
+    const page = pages[frame];
+    page.insertAdjacentHTML("afterbegin", rename(files[frame], frame));
+    files[frame] = undefined;
+    inserted[frame] = true;
+    held--;
+    missing--;
+    if (!sized) size(page);
+    document.dispatchEvent(new CustomEvent("vit:frame", { detail: { frame } }));
+    for (const resolve of waiting.get(frame) ?? []) resolve();
+    waiting.delete(frame);
+    if (!missing) for (const resolve of everyone.splice(0)) resolve();
   };
 
   /* What nobody is waiting for goes in while nothing else needs the main
-     thread, one drawing at a time, and not while the deck is moving: a drawing
-     put in then would hold up the transition's own work. */
-  const idle = window.requestIdleCallback ?? (callback => setTimeout(callback, 1));
+     thread, the nearest first, as many as the idle time the browser gives
+     allows (at least one, so a deck kept busy still fills), and none while
+     the deck is moving: a drawing put in then would hold up the transition's
+     own work. A drawing off stage is not displayed, so putting it in is its
+     parse and little else. Without requestIdleCallback, a short period of its
+     own. */
+  const idle = window.requestIdleCallback ?? (callback => setTimeout(() => {
+    const start = performance.now();
+    callback({ timeRemaining: () => Math.max(0, 8 - (performance.now() - start)) });
+  }, 1));
   let scheduled = false;
   const later = () => {
-    if (scheduled || next >= pages.length || files[next] == null) return;
+    if (scheduled || !held) return;
     scheduled = true;
-    idle(() => {
+    idle(deadline => {
       scheduled = false;
       if (window.vit?.moving) { setTimeout(later, 100); return; }
-      through(next);
+      do {
+        const frame = nearest(frame => files[frame] != null);
+        if (frame < 0) break;
+        insert(frame);
+      } while (held && deadline.timeRemaining() > 4);
       later();
     });
   };
 
-  const come = (frame, file) => {
-    files[frame] = file;
-    if (waiting.length) through(Math.max(...waiting.map(([wanted]) => wanted)));
-    later();
+  let reported = false;
+  const failed = error => {
+    if (reported) return;
+    reported = true;
+    console.error(`[vit] a frame's drawing did not load (${error.message}). `
+      + "The deck reads its frames from the files beside it, which a browser allows only over HTTP(S): serve the directory, for example with `python3 -m http.server`.");
   };
 
-  let reported = false;
-  pages.forEach((page, frame) => fetch(page.dataset.src)
-    .then(response => {
-      if (!response.ok) throw new Error(`${page.dataset.src}: ${response.status} ${response.statusText}`);
-      return response.text();
-    })
-    .then(file => come(frame, file), error => {
-      if (reported) return;
-      reported = true;
-      console.error(`[vit] a frame's drawing did not load (${error.message}). `
-        + "The deck reads its frames from the files beside it, which a browser allows only over HTTP(S): serve the directory, for example with `python3 -m http.server`.");
-    }));
+  /* The files on their way: the needed ones, and of the rest only `SOME` at a
+     time, so that a file asked for later is never queued behind all of them.
+     Enough that the browser always has the next ones queued behind its few
+     connections, so the deck fills as fast as when every file was asked for
+     at once (with six, each file waited for a turn of the main thread to be
+     asked for, and the deck took three times as long to fill). */
+  const SOME = 24;
+  let urgent = 0, rest = 0;
+  const ask = (frame, needed) => {
+    if (asked[frame]) return;
+    asked[frame] = true;
+    if (needed) urgent++; else rest++;
+    fetch(pages[frame].dataset.src, { priority: needed ? "high" : "low" })
+      .then(response => {
+        if (!response.ok) throw new Error(`${pages[frame].dataset.src}: ${response.status} ${response.statusText}`);
+        return response.text();
+      })
+      .then(file => {
+        files[frame] = file;
+        held++;
+        if (waiting.has(frame)) insert(frame);
+        else later();
+      }, failed)
+      .finally(() => {
+        if (needed) urgent--; else rest--;
+        more();
+      });
+  };
+  const more = () => {
+    while (!urgent && rest < SOME) {
+      const frame = nearest(frame => !asked[frame]);
+      if (frame < 0) return;
+      ask(frame, false);
+    }
+  };
+
+  const put = frame => {
+    if (!pages[frame]) return false;
+    if (inserted[frame]) return true;
+    if (files[frame] != null) { insert(frame); return true; }
+    ask(frame, true);
+    return false;
+  };
+
+  if (pages.length) ask(opening, true);
 
   window.vitFrames = {
-    arrived: frame => frame < next,
-    through,
-    need: frame => through(frame) ? Promise.resolve() : new Promise(resolve => waiting.push([frame, resolve])),
+    arrived: frame => !!inserted[frame],
+    put,
+    need: frame => put(frame) ? Promise.resolve() : new Promise(resolve => {
+      if (!waiting.has(frame)) waiting.set(frame, []);
+      waiting.get(frame).push(resolve);
+    }),
+    all: () => missing ? new Promise(resolve => everyone.push(resolve)) : Promise.resolve(),
   };
 })();

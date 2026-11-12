@@ -66,26 +66,63 @@ and paints nothing twice. A `waapi.animate` inside a frame is the same, under
 its own label, and `tween(play:)` points at the n-th label of its kind rather
 than at an ordinal written into the frame.
 
-**The drawings arrive one at a time.** `web/frames.js` asks for every frame's
-file at once and puts the drawings in, as text parsed by the HTML parser (an
-inline `<svg>`, not an `<img>`: its groups are moved and named, its states
-stepped), one at a time and in document order, each said with `vit:frame` on
-the document, which hoist.js and then the runtime answer. The runtime lands as
-soon as the frame it opens on is in, so the first picture waits for nothing
-else; the rest go in while the main thread is idle (`requestIdleCallback`) and
-the deck is not moving, so a transition's own work is never held up by a
-drawing being parsed, and a move to a frame not yet in puts it in at once if
-its file has come, or waits for it. Parsing is the cheap part (the tutorial's
-49 drawings take 92 ms between them); what a drawing costs when it comes in is
-the work the page always did at load (its playing drawings started, its states
-read), now done after the first picture rather than before it. In order, because tween's pointers count playing drawings across the
-document: with every frame before it already in, a frame's count is what it
-would be with all of them there, and hoist.js gives each pointer back to the
-document as its frame comes in, renumbered to where its group is then. The
-first drawing's `viewBox` is the stage's proportions (`--vit-width`,
-`--vit-height`), written in front of the stylesheet, so the speaker view's copy
-of the stylesheet has them too. A browser lets a page read the files beside it
-only over HTTP(S), so a deck is served, not opened from `file://`.
+**What is shown first is asked for first.** `web/frames.js` puts each frame's
+drawing into its page as text parsed by the HTML parser (an inline `<svg>`,
+not an `<img>`: its groups are moved and named, its states stepped), each said
+with `vit:frame` on the document, which hoist.js and then the runtime answer.
+The file of the page the address names (`#3`, `#3.4`) is asked for first and
+on its own, so it has the connection to itself, and the runtime lands as soon
+as that frame is in: the first picture waits for nothing else, not even the
+pages before it. The other files are asked for twenty-four at a time, the
+nearest the frame on stage first (a frame ahead is as near as one behind at
+half the distance), so a page the deck turns to is never queued behind the
+whole deck, and the browser still always has the next ones queued behind its
+few connections: with six, each file waited for a turn of the main thread to
+be asked for, and a deck of 389 frames took three times as long to fill.
+A frame that is needed (a move to it, a thumbnail of it) is asked for at once,
+ahead of them, nothing else is asked for while it is on its way, and its
+drawing goes in the moment its file has come. The rest go in while the main
+thread is idle (`requestIdleCallback`), the nearest first, as many at a time
+as the idle period allows, and not while the deck is moving, so a transition's
+own work is never held up by a drawing being parsed. A drawing off stage is
+not displayed, so what it costs is its parse (the tutorial's 49 drawings take
+92 ms between them) and the work the page always did at load (its playing
+drawings started, its states read), done after the first picture rather than
+before it. Its animations are held or let run only if it has something that
+runs by itself (a playing drawing or a `waapi-anim`, looked for once as it
+comes in): asking the browser for a subtree's animations brings the whole
+document's style up to date first, and asked of every drawing as it came in,
+on a deck of 389 frames that was 16 s of main thread, against under a second
+for every parse together. In any order, because
+nothing counts drawings across the document: tween's pointers name the n-th
+playing drawing of the whole deck, and the deck says how many each frame
+takes (`data-plays` on `.vit-deck`, counted in the walk that makes the regions'
+table, `_regions`), so hoist.js gives a frame's own pointers back to the
+document as its drawing comes in, renumbered to where their groups are then,
+whatever has come before it. tween is told nothing about frames. The first
+drawing in writes its `viewBox`, the stage's proportions (`--vit-width`,
+`--vit-height`), in front of the stylesheet, so the speaker view's copy of the
+stylesheet has them too. A browser lets a page read the files beside it only
+over HTTP(S), so a deck is served, not opened from `file://`.
+
+**Every drawing keeps its own names.** A drawing is a document of its own, and
+Typst names what it defines (a glyph, a clip, a pattern) after its content, so
+the same glyph has the same id in every drawing: on a deck of 389 frames,
+34,350 ids, 2,326 of them distinct. In one document, each drawing put in would
+define again names the ones before it had defined, and the browser answers a
+name defined again by rebuilding every `<use>` of it on screen, so the page on
+stage and every thumbnail were restyled for each drawing put in: 34 ms a
+drawing, 9 s while that deck filled, against 0.8 s with the names apart.
+frames.js gives a drawing's ids, and its references to them (`href="#…"`,
+`url(#…)`), its frame's prefix (`f12-`) as the text goes in, before it is
+parsed: one pass over the text, under a millisecond for the largest drawing.
+Each drawing then refers only to what it defines, as in its own file, and a
+region hoist.js moves out of the page still finds its glyphs in its frame. A
+link to another frame names that frame's file (`2.1.svg#…`) and is left as it
+is, and one within the frame keeps pointing at its target, renamed with it:
+the deck follows a link by its file, never by the anchor. The names cannot be
+apart in the files themselves: the SVG export chooses them, and the deck is one
+compile with nothing after it.
 
 **Links are Typst's.** A `link` or a reference to a label is resolved by
 Typst's own export, across the bundle: in a drawing it is written as the file
@@ -437,7 +474,8 @@ fixed aspect-ratio slots until needed. The observer only schedules this
 auxiliary work. Showing a rail or capturing an overview target prepares the
 required pictures synchronously, even before any observer callback arrives,
 and a picture whose frame's drawing is not in yet puts it in there and then
-if its file has come (`vitFrames.through`); one whose file has not is drawn
+if its file has come (`vitFrames.put`); one whose file has not is asked for
+ahead of the rest and drawn
 when it arrives.
 At the desk the rail also has layout and paint containment. Its existing
 scrollport already clips the thumbnails; the containment bounds their paint
@@ -750,6 +788,7 @@ checked in `tests/invariants.mjs`.
 | `.vit-slide[data-transition]`                                    | runtime, CSS       | one frame: the types of the transition into it                                |
 | `.vit-page[data-src]`                                            | frames.js          | the frame's drawing, a file of the bundle (`frames/<page>.<frame>.svg`)        |
 | `.vit-deck[data-steps]`                                          | runtime            | how many presses every frame takes, in document order, one list for the deck  |
+| `.vit-deck[data-plays]`                                          | hoist.js           | how many of tween's pointers every frame takes, in document order, likewise   |
 | `.vit-page > svg`                                                | the rail           | the page's drawing (frames.js puts it in); a thumbnail is a `<use>` of it      |
 | `.vit-note`                                                      | runtime            | the page's speaker notes, never in the layout                                 |
 | `a[href]` in a drawing or a note                                 | runtime            | a link: to a frame of the deck if its file is one (`<page>.<frame>.svg#label`) |

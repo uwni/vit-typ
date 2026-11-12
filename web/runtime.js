@@ -11,9 +11,10 @@
    written against `window.vit` and the events below and could be replaced
    whole. Nothing here knows it exists.
    The frames' drawings are files of the bundle, which frames.js puts into the
-   document one at a time (`window.vitFrames`, and `vit:frame` as each comes
-   in). The deck lands as soon as the frame it opens on is in, and takes each
-   of the others as it arrives.                                            */
+   document as they come, the one the deck opens on first and the rest nearest
+   the stage first (`window.vitFrames`, and `vit:frame` as each comes in). The
+   deck lands as soon as the frame it opens on is in, and takes each of the
+   others as it arrives, in whatever order.                                */
 
 (() => {
   "use strict";
@@ -574,13 +575,22 @@
 
      So it is drawn from the state like everything else, by render(), and there
      is one writer of it. Step animations are the deck's own; halt() cancels
-     those. */
+     those.
 
-  const liveOfFrame = [];
+     Only a frame with something in it that runs by itself is asked for its
+     animations: a drawing that plays its states (tween) or an element that
+     moves (waapi, its own element since the drawing came in), looked for once,
+     as the drawing comes in (arrive). Asking the browser makes it bring the
+     whole document's style up to date first, and done for every drawing as it
+     came in, that was most of what putting the deck's drawings in cost; most
+     frames have neither, and nothing to hold or let run. */
+
+  const runs = [], liveOfFrame = [];
   const runAnimations = frame => {
     const live = frame === current && !busy && mode !== "overview" && !reduced.matches;
     if (liveOfFrame[frame] === live) return;
     liveOfFrame[frame] = live;
+    if (!runs[frame]) return;
     for (const animation of waapi.of(slides[frame])) {
       if (animation.id !== STEP) live ? animation.play() : animation.pause();
     }
@@ -666,12 +676,12 @@
 
      A frame whose drawing is not in yet can be neither shown nor morphed to.
      Its file has usually arrived by then, and frames.js puts it in at once;
-     if not, the move waits for it, and a move asked for meanwhile takes its
-     place. */
+     if not, frames.js asks for it ahead of the rest, the move waits for it,
+     and a move asked for meanwhile takes its place. */
   let awaited = null;
   const move = (where, done) => {
     const target = clamp(where.frame ?? want);
-    if (!vitFrames.through(target)) {
+    if (!vitFrames.put(target)) {
       awaited = where;
       vitFrames.need(target).then(() => { if (awaited === where) { awaited = null; move(where, done); } });
       return;
@@ -1077,8 +1087,8 @@
   const point = (stand, frame) => {
     if (!stand || !slides[frame]) return;
     /* the picture is the frame's drawing: put in now if its file has come,
-       drawn when it arrives (arrive) if not */
-    if (!vitFrames.through(frame)) return;
+       asked for ahead of the rest and drawn when it arrives (arrive) if not */
+    if (!vitFrames.put(frame)) return;
     const shows = `${frame}:${pointVersions[frame] ?? 0}`;
     if (stand.dataset.shows === shows) return;
     let drawing = pointFrames.get(frame);
@@ -1121,6 +1131,7 @@
   const arrive = frame => {
     tween.tag(slides[frame]);
     nameMarks(slides[frame]);
+    runs[frame] = !!slides[frame].querySelector('[data-typst-label="tween-play"], waapi-anim');
     if (!landed) return;
     if (frame !== current) settle(frame);
     liveOfFrame[frame] = undefined;

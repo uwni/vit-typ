@@ -88,7 +88,7 @@ try {
       setTimeout(finish, 4000);
     });
     window.vit.mode = 'present'; await window.__settle(300);
-    await vitFrames.need(window.vit.total - 1);
+    await vitFrames.all();
     const slides = [...document.querySelectorAll('.vit-deck .vit-slide')];
     const fileOf = slide => new URL(slide.querySelector('.vit-page').dataset.src, document.baseURI);
     const frameOf = new Map(slides.map((slide, frame) => [fileOf(slide).href, frame]));

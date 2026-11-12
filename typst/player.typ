@@ -243,6 +243,14 @@
 /// whose marker it falls after. One query for the whole deck, not one per
 /// frame: a walk from the start of the document on every frame makes a
 /// deck's compile grow with the square of its length.
+///
+/// The same walk counts, frame by frame, the declarations that get no element
+/// (`tween(play:)`'s): tween hands their pointers over as one list for the
+/// whole deck (`declarations`), and the browser, which puts the frames'
+/// drawings in as their files come and not in order, finds a frame's own
+/// among them by how many the frames before it have (`plays`, written on
+/// `.vit-deck` beside the steps). The deck counts them in records it walks
+/// anyway, so tween is told nothing about frames.
 /// -> dictionary
 #let _regions(
   /// -> location
@@ -257,7 +265,9 @@
     if record.label == <vit-frame> { frames.push(()) } else if frames.len() > 0 { frames.at(-1).push(record) }
   }
   let table = (:)
+  let plays = ()
   for (frame, records) in frames.enumerate() {
+    plays.push(records.filter(record => record.label == <waapi-decl> and not record.value.placed).len())
     // how many regions of each label the frame has listed so far
     let listed = (:)
     for region in _placed(records) {
@@ -283,7 +293,7 @@
       table.insert(str(frame) + " " + label + " " + str(occurrence), row)
     }
   }
-  table
+  (table: table, plays: plays)
 }
 
 /// The player: the stylesheet, the runtime and the chrome (the toolbar, the
@@ -410,6 +420,10 @@
         // the deck's own queries read back, which costs the document a pass.
         // Nothing reads this attribute back.
         let all = _steps(start)
+        // Where every region is, and how many playing drawings every frame has,
+        // from one walk of what the frames recorded (see `_regions`). The count
+        // is said on the deck beside the steps, for the same reason.
+        let regions = _regions(start)
         // A key given two different transitions stops the compile, from a
         // context of its own that holds none of the marks (see `_marks`).
         context {
@@ -422,6 +436,10 @@
             class: "vit-deck",
             // empty on the first pass, before the query has anything to say
             "data-steps": if all.len() == 0 { "" } else { all.map(str).join(" ") },
+            // likewise empty on the first pass: an empty list joins to `none`,
+            // which an attribute cannot be, and the error would empty the whole
+            // document for that pass and cost the deck a pass more
+            "data-plays": if regions.plays.len() == 0 { "" } else { regions.plays.map(str).join(" ") },
             "data-duration": str(duration),
             "data-easing": easing.map(str).join(" "),
             "data-theme": if theme == auto { "auto" } else { theme },
@@ -461,7 +479,7 @@
         // Where every region is, by id (see `_regions`). A `<` is written as an
         // escape, which JSON has for it, so nothing in a string can close the
         // script.
-        html.elem("script", "const vitRegions = " + json.encode(_regions(start), pretty: false).replace("<", "\\u003c") + ";")
+        html.elem("script", "const vitRegions = " + json.encode(regions.table, pretty: false).replace("<", "\\u003c") + ";")
         // what the drawings declared about themselves, carried back out of the
         // frames they were written in: the deck emits them, and never reads them
         _tween.declarations()
@@ -469,13 +487,13 @@
         // minified beside this file in dist/<version>/, and this file compiles
         // only from there
         //
-        // The frames' drawings, asked for first and put in one at a time, each
-        // said with `vit:frame` (web/frames.js). Then what answers that, in
-        // this order: the first moves every region of a drawing into the
-        // element made for it as the drawing comes in, a move and not a
-        // measurement, before the drawing's own elements upgrade and before
-        // anything has been painted; the runtime lands on its first frame as
-        // soon as that one is in.
+        // The frames' drawings, asked for first (the one the deck opens on
+        // before the rest) and put in as they come, each said with `vit:frame`
+        // (web/frames.js). Then what answers that, in this order: the first
+        // moves every region of a drawing into the element made for it as the
+        // drawing comes in, a move and not a measurement, before the drawing's
+        // own elements upgrade and before anything has been painted; the
+        // runtime lands on the frame it opens on as soon as that one is in.
         html.script(read("web/frames.min.js"))
         html.script(read("web/hoist.min.js"))
         html.script(_tween.js)

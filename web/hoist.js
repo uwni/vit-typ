@@ -189,19 +189,24 @@
 
   /* tween's playing drawings are found by position: the n-th <tween-play>
      pointer the deck wrote (`.waapi-decls`) is for the n-th group labelled
-     `tween-play` in the document, which is the order the frames laid them out
-     in, and tween's runtime looks its group up the moment the pointer is in
-     the document. So the pointers are held out of it here, before that
-     runtime is defined, and each goes back in when its frame's drawing does,
-     renumbered to where its group is then: moving a group changes the order (a
-     marked one now comes after the page's unmarked ones). The frames come in
-     in document order, so the pointers of the frames before are already in. */
+     `tween-play` in the order the frames laid them out, and tween's runtime
+     looks its group up in the document the moment the pointer is in it. So
+     the pointers are held out of it here, before that runtime is defined, and
+     each goes back in when its frame's drawing does, renumbered to where its
+     group is then: the drawings come in as their files do, not in order, and
+     moving a group changes the order too (a marked one now comes after the
+     page's unmarked ones). Which pointers are a frame's, the deck says: how
+     many each frame takes (`data-plays`, in document order), so a frame's
+     start where those of the frames before it end, in the order its page
+     laid them out. */
   const pointers = new Map([...document.querySelectorAll(".waapi-decls > tween-play[data-at]")]
     .map(pointer => [+pointer.dataset.at, pointer]));
   const shelf = document.querySelector(".waapi-decls");
   for (const pointer of pointers.values()) pointer.remove();
-  /* the next playing drawing's place among all of them, as the pointers count */
-  let ordinal = 0;
+  /* how many each frame takes, and where its own start among all of them */
+  const plays = (document.querySelector(".vit-deck")?.dataset.plays ?? "").split(" ").filter(Boolean).map(Number);
+  const first = [];
+  plays.forEach((_, frame) => { first[frame] = frame ? first[frame - 1] + plays[frame - 1] : 0; });
 
   /* a page's frame is its place among the deck's pages, as the table counts */
   const pages = document.querySelectorAll(".vit-page");
@@ -209,13 +214,16 @@
     const page = pages[frame];
     const playing = [...page.querySelectorAll('[data-typst-label="tween-play"]')];
     lift(page, frame);
+    if (playing.length !== (plays[frame] ?? 0)) {
+      console.warn(`[vit] frame ${frame} draws ${playing.length} playing drawings, and the deck counted ${plays[frame] ?? 0}`);
+    }
     if (!playing.length) return;
     const all = [...document.querySelectorAll('[data-typst-label="tween-play"]')];
-    for (const group of playing) {
-      const pointer = pointers.get(ordinal++);
-      if (!pointer) continue;
+    playing.forEach((group, index) => {
+      const pointer = pointers.get((first[frame] ?? 0) + index);
+      if (!pointer) return;
       pointer.dataset.at = String(all.indexOf(group));
       shelf.appendChild(pointer);
-    }
+    });
   });
 })();

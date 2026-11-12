@@ -262,7 +262,7 @@ const PREVIEWS_IN = `
   for (const preview of speaker.document.querySelectorAll('iframe')) {
     const start = performance.now();
     while (performance.now() - start < 20000 && !(preview.contentWindow?.vit
-      && preview.contentWindow.vitFrames.arrived(preview.contentWindow.vit.total - 1)))
+      && Array.from({ length: preview.contentWindow.vit.total }, (_, frame) => frame).every(preview.contentWindow.vitFrames.arrived)))
       await new Promise(resolve => setTimeout(resolve, 100));
   }`;
 
@@ -647,11 +647,15 @@ try {
     const fresh = await open({ width: 1280, height: 800, port: 9470 });
     let result;
     try {
+      /* Only a few files are asked for at a time, and the next as one comes,
+         so once the move is asked for, every file is let through, including
+         those asked for after the held ones are. */
       const held = [];
+      let releasing = false;
       fresh.on(message => {
         if (message.method !== "Fetch.requestPaused") return;
         const { requestId, request } = message.params;
-        if (/\/frames\/1\.1\.svg$/.test(request.url)) fresh.send("Fetch.continueRequest", { requestId });
+        if (releasing || /\/frames\/1\.1\.svg$/.test(request.url)) fresh.send("Fetch.continueRequest", { requestId });
         else held.push(requestId);
       });
       await fresh.send("Fetch.enable", { patterns: [{ urlPattern: "*/frames/*" }] });
@@ -672,6 +676,7 @@ try {
         }) };
         vit.go(target);
         return { applicable: true, arrived: arrived(), index: vit.index, target };`);
+      releasing = true;
       for (const requestId of held.splice(0)) await fresh.send("Fetch.continueRequest", { requestId });
       const moved = !landed.applicable ? null : await fresh.evaluate(`
         await window.__held.done;
@@ -690,6 +695,66 @@ try {
     check("and a move to a frame not yet in waits for it, then lands there whole",
       !result.landed.applicable ? unavailable() : result.moved.index === result.landed.target && result.moved.marks > 1
         && result.moved.named && result.moved.drawn && result.errors.length === 0, JSON.stringify(result));
+    await page.send("Page.bringToFront");
+  }
+
+  /* A deck opened on its last page asks for that page's file first and lands
+     as soon as it is in, without waiting for any page before it; the others
+     are asked for behind it, the nearest first (how many at once is counted
+     on the two-hundred-page deck, below). They come in
+     out of document order then, and every drawing that plays itself still
+     plays with its own options: the deck says how many of tween's pointers
+     each frame takes, so a frame finds its own whatever has come before it. */
+  {
+    const last = await page.evaluate(`return document.querySelectorAll('.vit-deck .vit-group').length;`);
+    const fresh = await open({ width: 1280, height: 800, port: 9471 });
+    let result;
+    try {
+      const held = [], warnings = [];
+      let releasing = false;
+      const opening = new RegExp(`/frames/${last}\\.1\\.svg$`);
+      fresh.on(message => {
+        if (message.method === "Runtime.consoleAPICalled" && message.params.type === "warning") {
+          warnings.push(message.params.args.map(argument => argument.value ?? "").join(" "));
+        }
+        if (message.method !== "Fetch.requestPaused") return;
+        const { requestId, request } = message.params;
+        if (releasing || opening.test(request.url)) fresh.send("Fetch.continueRequest", { requestId });
+        else held.push({ requestId, url: request.url });
+      });
+      await fresh.send("Fetch.enable", { patterns: [{ urlPattern: "*/frames/*" }] });
+      await fresh.goto(`${address}#${last}`, ".vit-deck[data-ready]");
+      /* what has been asked for behind it, while nothing else is let through */
+      await new Promise(resolve => setTimeout(resolve, 300));
+      const landed = await fresh.evaluate(`
+        const files = [...document.querySelectorAll('.vit-page')].map(page => new URL(page.dataset.src, document.baseURI).href);
+        return { frames: files.length, index: vit.index,
+          arrived: files.filter((_, frame) => vitFrames.arrived(frame)).length,
+          opened: files.indexOf(new URL('frames/${last}.1.svg', document.baseURI).href),
+          asked: ${JSON.stringify(held.map(request => request.url))}.map(url => files.indexOf(url)) };`);
+      releasing = true;
+      for (const { requestId } of held.splice(0)) await fresh.send("Fetch.continueRequest", { requestId });
+      const played = await fresh.evaluate(`
+        await vitFrames.all();
+        return [...document.querySelectorAll('[data-typst-label="tween-play"]')].map(group => ({
+          name: group.querySelector('[data-tween]')?.dataset.tween ?? null,
+          durations: [...new Set(group.getAnimations({ subtree: true })
+            .filter(animation => animation.id === 'tween:play').map(animation => animation.effect.getTiming().duration))],
+        }));`);
+      result = { landed, played, warnings, errors: fresh.errors };
+    } finally { fresh.close(); }
+    check("a deck opened on its last page lands there before any page before it is in",
+      result.landed.opened > 0 && result.landed.index === result.landed.opened && result.landed.arrived === 1,
+      JSON.stringify(result.landed));
+    check("and asks for the others behind it, the nearest first",
+      result.landed.asked.length > 0
+        && result.landed.asked.slice(0, 6).every(frame => frame >= 0 && Math.abs(frame - result.landed.opened) <= 12),
+      JSON.stringify(result.landed));
+    const durations = new Map(result.played.map(({ name, durations }) => [name, durations.join(" ")]));
+    check("drawings that come in out of order each play with their own options",
+      result.played.length === 3 && durations.get("") === "800" && durations.get("slow") === "5000" && durations.get("fast") === "300"
+        && result.warnings.length === 0 && result.errors.length === 0,
+      JSON.stringify(result.played) + " " + JSON.stringify(result.warnings) + " " + JSON.stringify(result.errors));
     await page.send("Page.bringToFront");
   }
 
@@ -736,27 +801,73 @@ try {
     same("every frame is in the deck, in every mode", counts, { present: want, desk: want, overview: want });
   }
 
+  /* Each drawing keeps its own names, as in its own file. Typst names a glyph
+     after its content, so the same glyph has the same id in every drawing,
+     and a drawing that defined one again as it went in made the browser
+     rebuild every <use> of it on screen. Once every drawing is in, no id in
+     them is defined twice, and every reference in one (`href="#…"`,
+     `url(#…)`) finds its element in the same frame. */
+  {
+    const result = await page.evaluate(`
+      await vitFrames.all();
+      while (vit.moving) await new Promise(resolve => requestAnimationFrame(resolve));
+      const slides = [...vit.deck.querySelectorAll('.vit-slide')];
+      const ids = slides.flatMap(slide => [...slide.querySelectorAll('[id]')].map(element => element.id));
+      let references = 0;
+      const astray = [];
+      slides.forEach((slide, frame) => {
+        for (const element of slide.querySelectorAll('*')) for (const { name, value } of element.attributes) {
+          const id = /^(xlink:)?href$/.test(name) && value.startsWith('#') ? value.slice(1) : /url\\(#([^)]+)\\)/.exec(value)?.[1];
+          if (!id) continue;
+          references++;
+          if (document.getElementById(id)?.closest('.vit-slide') !== slide) astray.push(frame + ': ' + name + '=' + value);
+        }
+      });
+      return { ids: ids.length, twice: ids.length - new Set(ids).size, references, astray: astray.length, first: astray.slice(0, 3) };`);
+    check("every drawing keeps its own names, and what it refers to is in its own frame",
+      result.ids > 0 && result.references > 0 && result.twice === 0 && result.astray === 0, JSON.stringify(result));
+  }
+
+  /* Asking for a frame's animations brings the whole document's style up to
+     date, so a move asks only the two frames it is between, and only one
+     with something in it that runs by itself (a playing drawing, a
+     `waapi-anim`) or steps of its own to cut short: a move onto such a frame
+     asks, a move between two frames with neither asks nothing. */
   if (applicable(frameCount > 1, [
-    "navigation enumerates animations only on the old and new frames"
+    "navigation enumerates animations only on the old and new frames",
+    "and none between frames where nothing runs by itself",
   ], "requires at least two frames")) {
     const result = await page.evaluate(`
       window.vit.mode = 'present'; await window.__settle(400);
-      await window.__done(() => window.vit.go(0, 0));
-      const slides = [...vit.deck.querySelectorAll('.vit-slide')], calls = [];
+      await vitFrames.all();
+      const slides = [...vit.deck.querySelectorAll('.vit-slide')];
+      const runs = slides.map(slide => !!slide.querySelector('[data-typst-label="tween-play"], waapi-anim'));
+      const steps = (vit.deck.dataset.steps || '').split(' ').filter(Boolean).map(Number);
+      const quiet = frame => !runs[frame] && !steps[frame];
+      const onto = runs.findIndex((run, frame) => frame > 0 && run);
+      const still = slides.findIndex((_, frame) => frame > 0 && quiet(frame) && quiet(frame - 1));
       const original = Element.prototype.getAnimations;
-      Element.prototype.getAnimations = function(...args) {
-        const frame = slides.indexOf(this.closest('.vit-slide'));
-        if (frame >= 0) calls.push(frame);
-        return original.apply(this, args);
+      const count = async to => {
+        await window.__done(() => vit.go(to - 1, 0));
+        const calls = [];
+        Element.prototype.getAnimations = function(...args) {
+          const frame = slides.indexOf(this.closest('.vit-slide'));
+          if (frame >= 0) calls.push(frame);
+          return original.apply(this, args);
+        };
+        try {
+          await window.__done(() => vit.go(to, 0));
+          await window.__settle(100);
+        } finally { Element.prototype.getAnimations = original; }
+        return { to, calls: calls.length, queried: [...new Set(calls)] };
       };
-      try {
-        await window.__done(() => vit.go(1, 0));
-        await window.__settle(100);
-        return { frames: slides.length, calls: calls.length, queried: [...new Set(calls)] };
-      } finally { Element.prototype.getAnimations = original; }`);
+      return { frames: slides.length, onto: onto < 0 ? null : await count(onto), still: still < 0 ? null : await count(still) };`);
+    const { onto, still } = result;
     check("navigation enumerates animations only on the old and new frames",
-      result.calls > 0 && result.calls <= 16 && result.queried.every(frame => frame === 0 || frame === 1),
+      !onto ? unavailable() : onto.calls > 0 && onto.calls <= 16 && onto.queried.every(frame => frame === onto.to - 1 || frame === onto.to),
       JSON.stringify(result));
+    check("and none between frames where nothing runs by itself",
+      !still ? unavailable() : still.calls === 0, JSON.stringify(result));
   }
 
   /* Where a region sits on its page is worked out when the document is
@@ -1679,7 +1790,7 @@ try {
                         bar: !!document.querySelector('.vit-bar') };
           /* a frame that plays itself: states of its own, no steps, looked for
              once every frame's drawing is in (they come in behind the first) */
-          await vitFrames.need(window.vit.total - 1);
+          await vitFrames.all();
           const slides = [...deck.querySelectorAll('.vit-slide')];
           const steps = (deck.dataset.steps || '').split(' ').filter(Boolean).map(Number);
           const frame = slides.findIndex((slide, index) => !(steps[index] || 0) && slide.querySelector('[data-tween-at]'));
@@ -2239,13 +2350,31 @@ if (applicable(!PATHMODE, [
     check("a two-hundred-page deck has an element per region", shells === 1000, `${shells} regions`);
     const scaleDeck = await serve(out);
     const scalePage = await open({ width: 1280, height: 720, port: 9355 });
+    /* The files as the network sees them: the frame the deck opens on asked
+       for alone, and of the rest only a few on their way at once, so that one
+       needed later is never queued behind four hundred. */
+    const flight = { open: new Set(), most: 0, first: null, before: 0 };
+    scalePage.on(message => {
+      const { method, params } = message;
+      if (method === "Network.requestWillBeSent" && /\/frames\//.test(params.request.url)) {
+        if (/\/frames\/1\.1\.svg$/.test(params.request.url)) flight.first = params.requestId;
+        else if (flight.first === null || flight.open.has(flight.first)) flight.before++;
+        flight.open.add(params.requestId);
+        flight.most = Math.max(flight.most, flight.open.size);
+      }
+      if (method === "Network.loadingFinished" || method === "Network.loadingFailed") flight.open.delete(params.requestId);
+    });
+    await scalePage.send("Network.enable");
     await scalePage.goto(scaleDeck.url(), ".vit-deck[data-ready]");
     /* The deck is up as soon as its first frame is in, and the rest come in
        behind it; what is counted here is the deck once all of them are. */
-    const moved = await scalePage.evaluate(`await vitFrames.need(vit.total - 1); return {
+    const moved = await scalePage.evaluate(`await vitFrames.all(); return {
       filled: document.querySelectorAll('.vit-mark > svg').length,
       left: document.querySelectorAll('.vit-page > svg [data-typst-label^="vit:"]').length,
     };`);
+    check("a deck asks for the frame it opens on alone, and for the rest a few at a time",
+      flight.first !== null && flight.before === 0 && flight.most <= 48,
+      `${flight.before} asked for before the first had come, at most ${flight.most} on their way at once`);
     check("every region of a two-hundred-page deck is moved into its element",
       moved.filled === shells && moved.left === 0, `${moved.filled} of ${shells} filled, ${moved.left} left in the page`);
     const enumerated = await scalePage.evaluate(`
