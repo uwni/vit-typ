@@ -81,10 +81,18 @@ few connections: with six, each file waited for a turn of the main thread to
 be asked for, and a deck of 389 frames took three times as long to fill.
 A frame that is needed (a move to it, a thumbnail of it) is asked for at once,
 ahead of them, nothing else is asked for while it is on its way, and its
-drawing goes in the moment its file has come. The rest go in while the main
+drawing goes in the moment its file has come, whoever asked (`need`, or `put`
+as a thumbnail does). The rest go in while the main
 thread is idle (`requestIdleCallback`), the nearest first, as many at a time
 as the idle period allows, and not while the deck is moving, so a transition's
-own work is never held up by a drawing being parsed. A drawing off stage is
+own work is never held up by a drawing being parsed. A browser may have no
+idle period to give for as long as the page keeps drawing: headless Chrome,
+with 1400 animations running on the page a deck of 389 frames opened on,
+called no idle callback for the 40 s it was watched, and the deck stayed at
+its first frame, its rail empty too while a thumbnail's drawing waited for
+idle time like the rest. So the callback is given a timeout of a tenth of a
+second, and called then puts one drawing in: a deck kept busy still fills,
+one frame at least every tenth of a second. A drawing off stage is
 not displayed, so what it costs is its parse (the tutorial's 49 drawings take
 92 ms between them) and the work the page always did at load (its playing
 drawings started, its states read), done after the first picture rather than
@@ -117,12 +125,51 @@ frames.js gives a drawing's ids, and its references to them (`href="#…"`,
 `url(#…)`), its frame's prefix (`f12-`) as the text goes in, before it is
 parsed: one pass over the text, under a millisecond for the largest drawing.
 Each drawing then refers only to what it defines, as in its own file, and a
-region hoist.js moves out of the page still finds its glyphs in its frame. A
+region hoist.js moves out of the page still finds its glyphs in its frame. The
+names being Typst's content does not make them safe to share: a reference finds
+the first element of its name in the document, and in a frame off stage, which
+is not displayed, a gradient or a clip is none (measured in Chrome: a shape
+filled by such a gradient is not drawn, and a clip of it does not clip; a
+`<use>` of a glyph there still draws). Apart, every reference finds its own
+frame's copy. A picture's ids are kept apart for the same reasons. A
+picture's classes and keyframes need no such care: they are rules of a
+stylesheet, not elements, and a rule applies wherever its element is. A
 link to another frame names that frame's file (`2.1.svg#…`) and is left as it
 is, and one within the frame keeps pointing at its target, renamed with it:
 the deck follows a link by its file, never by the anchor. The names cannot be
 apart in the files themselves: the SVG export chooses them, and the deck is one
 compile with nothing after it.
+
+**A picture can pass through.** Typst's SVG export writes an `image` into the
+page's file as base64, once in every frame it is on: a picture on a page of
+four frames is downloaded four times, a third larger each time, and in the
+browser it is an `<image>`, a document of its own that the page can neither
+inspect nor style. `passthrough` writes the picture's bytes into the bundle as
+they were given, as `assets/<name>` beside `frames/` (Typst's `asset`), and the
+frame keeps only the picture's box: the picture laid out hidden, so the page
+around it is the same, in a group labelled `vit-asset:<name>` whose origin is
+the box's corner. The bytes reach the player on a record of their own, which it
+reads after the HTML, in a context that holds nothing else, to write each name
+once: a file is not laid out, and nothing reads it back, so the deck settles in
+the passes it did. In the browser a picture is part of the drawings that show
+it: the deck lists the pictures each frame shows (`vitPictures`, from the walk
+that makes the regions' table, and a name-only record beside the bytes), so
+frames.js asks for a frame's pictures with the frame, each file once and as
+urgently as the first frame that shows it, and counts the frame as come only
+once its pictures have; hoist.js puts the drawing's pictures into their boxes
+in the task the drawing goes in, and the two are first shown together. A
+picture goes in as its text, with its ids prefixed for the place it goes in,
+like a drawing's, and is wrapped in a group
+that scales the CSS lengths it states its size in (read in CSS pixels) to the
+drawing's unit, which the drawing's root states (a point, as Typst writes it:
+`viewBox` 1280 wide on `width="1280pt"`). That is the box's size, since Typst
+lays the picture out from the same lengths; what is above the group places it,
+and scales it if the page scaled the box. Only its ids are renamed, and no CSS
+is rewritten: a `<style>` the picture carries is, once the picture is in, a
+stylesheet of the whole document, so the names of its classes and keyframes
+are the picture's to keep apart. Named after their content, as Typst names its
+glyphs and clips, two pictures share a name only for the same rule, and can
+never redefine each other's.
 
 **Links are Typst's.** A `link` or a reference to a label is resolved by
 Typst's own export, across the bundle: in a drawing it is written as the file
@@ -470,7 +517,14 @@ The rail keeps the existing `content-visibility` optimisation and its SVG
 `<use>` references. One IntersectionObserver tracks thumbnail containers in
 the viewport, including the rail's scroll clipping. Visible thumbnails and
 their immediate neighbours are prepared; off-screen thumbnails keep their
-fixed aspect-ratio slots until needed. The observer only schedules this
+fixed aspect-ratio slots until needed. A slot's ratio is the page's inside
+its border: `aspect-ratio: auto …` sizes the content box whatever
+`box-sizing` says, where a bare ratio sizes the border box, and then the
+inside was two pixels short each way, wider than the page, and the page,
+fitted to its height, left a strip of the rail's ground down either side
+(0.78 px each, whatever the thumbnail's size). The speaker view's previews
+(`.vit-mirror`) are framed the same way: the inside of the border is the
+viewport of the deck in one. The observer only schedules this
 auxiliary work. Showing a rail or capturing an overview target prepares the
 required pictures synchronously, even before any observer callback arrives,
 and a picture whose frame's drawing is not in yet puts it in there and then

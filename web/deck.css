@@ -336,11 +336,18 @@ html {
 }
 /* What the page's picture is doing here: a <use> of the very drawing the deck
    holds, so the page is rendered once and the rail costs no second copy of it.
-   Empty until the runtime points it somewhere. */
+   Empty until the runtime points it somewhere.
+
+   The page's proportions are the inside's, within the border, and `auto` is
+   what says so: with it the ratio sizes the content box, whatever box-sizing
+   says (and once the stand has the page's viewBox, that is the ratio, the
+   same one). Given to the border box, the inside was two pixels short each
+   way, so wider than the page, and the picture, fitted to its height, left a
+   strip of the rail's ground down either side. */
 .vit-stand {
   display: block;
   width: 100%;
-  aspect-ratio: var(--vit-width) / var(--vit-height);
+  aspect-ratio: auto var(--vit-width) / var(--vit-height);
   content-visibility: auto;
   border: 1px solid var(--vit-line);
   border-radius: 0.5rem;
@@ -441,12 +448,14 @@ html {
 /* ── preview and notes ────────────────────────────────────────────────
    Two components, used by the desk and by the speaker view: a copy of this
    document showing one position, and one page's notes. */
+/* the page's proportions inside the border, as a thumbnail has them
+   (`.vit-stand`): the inside is the viewport of the deck in the frame */
 .vit-mirror {
   display: block;
   box-sizing: border-box;
   border: 1px solid var(--vit-line);
   width: 100%;
-  aspect-ratio: var(--vit-width) / var(--vit-height);
+  aspect-ratio: auto var(--vit-width) / var(--vit-height);
   border-radius: 6px;
   pointer-events: none;
 }

@@ -103,8 +103,9 @@
   _elembic.get(get => if target() != "html" and get(_stage).browser {
     // Nothing is drawn: the box is the picture's own, hidden, and its label
     // names the file the browser puts into it. The bytes ride on a record,
-    // which only the player reads, to write each file once (`player`).
-    [#metadata((name: name, data: data))<vit-asset-data>#box(hide(picture))#label("vit-asset:" + name)]
+    // which only the player reads, to write each file once (`player`); the
+    // name rides on another, which says which frames show it (`_regions`).
+    [#metadata((name: name, data: data))<vit-asset-data>#metadata(name)<vit-asset>#box(hide(picture))#label("vit-asset:" + name)]
   } else { still })
 }
 

@@ -452,6 +452,50 @@ try {
     check(`one picture per thumbnail, and it stays put · ${mode}`, bad.length === 0, JSON.stringify(bad));
   }
 
+  /* A thumbnail's border goes round the page: the inside has the page's
+     proportions, so the page fills it edge to edge. Given to the border box,
+     the ratio left the inside two pixels short each way, wider than the page,
+     and the page, fitted to its height, left a strip of the rail's ground
+     down either side (0.78 px each, whatever the size). A preview in the
+     speaker view (`.vit-mirror`) is a frame with a border too: the inside of
+     its border is the viewport of the deck in it. */
+  for (const mode of ["desk", "overview"]) {
+    const fill = await page.evaluate(`
+      window.vit.mode = ${JSON.stringify(mode)};
+      await window.__settle(400);
+      let checked = 0;
+      const bad = [];
+      for (const stand of document.querySelectorAll('.vit-rail .vit-stand[viewBox]')) {
+        const bounds = stand.getBoundingClientRect();
+        if (!bounds.width || bounds.bottom < 0 || bounds.top > innerHeight) continue;
+        const style = getComputedStyle(stand), matrix = stand.getScreenCTM();
+        const [, , width, height] = stand.getAttribute('viewBox').trim().split(/\\s+/).map(Number);
+        const inside = [bounds.left + parseFloat(style.borderLeftWidth), bounds.right - parseFloat(style.borderRightWidth),
+          bounds.top + parseFloat(style.borderTopWidth), bounds.bottom - parseFloat(style.borderBottomWidth)];
+        const drawn = [matrix.e, matrix.e + width * matrix.a, matrix.f, matrix.f + height * matrix.d];
+        const gaps = [drawn[0] - inside[0], inside[1] - drawn[1], drawn[2] - inside[2], inside[3] - drawn[3]];
+        checked++;
+        if (gaps.some(gap => Math.abs(gap) > 0.05)) bad.push({ shows: stand.dataset.shows, gaps: gaps.map(gap => +gap.toFixed(3)) });
+      }
+      return { checked, bad };`);
+    check(`a thumbnail's page fills the inside of its border · ${mode}`, fill.checked > 0 && fill.bad.length === 0, JSON.stringify(fill));
+  }
+  {
+    const preview = await page.evaluate(`
+      const frame = Object.assign(document.createElement('iframe'), { className: 'vit-mirror' });
+      frame.style.cssText = 'position: fixed; top: 0; left: 0; width: 400px';
+      document.body.append(frame);
+      const bounds = frame.getBoundingClientRect(), style = getComputedStyle(frame);
+      const inside = [bounds.width - parseFloat(style.borderLeftWidth) - parseFloat(style.borderRightWidth),
+        bounds.height - parseFloat(style.borderTopWidth) - parseFloat(style.borderBottomWidth)];
+      frame.remove();
+      const root = getComputedStyle(document.documentElement);
+      return { inside, page: [root.getPropertyValue('--vit-width'), root.getPropertyValue('--vit-height')].map(Number) };`);
+    const [width, height] = preview.inside, [pageWidth, pageHeight] = preview.page;
+    check("a preview's inside, within its border, has the page's proportions",
+      pageWidth > 0 && pageHeight > 0 && Math.abs(width / height - pageWidth / pageHeight) < 1e-3, JSON.stringify(preview));
+  }
+
   /* Observer delivery is asynchronous. The initial selection, visible rail,
      and overview capture target must already be complete without a callback. */
   {
@@ -758,6 +802,63 @@ try {
     await page.send("Page.bringToFront");
   }
 
+  /* A browser may have no idle time to give for as long as the page keeps
+     drawing: headless Chrome, with 1400 animations running on the page a deck
+     of 389 frames opened on, called no idle callback for as long as it was
+     watched, and the deck stayed at its first frame, its rail empty. Here the
+     browser's idle callback is replaced, first by one that is never called:
+     a drawing asked for (`put`, as a thumbnail asks for its frame's) while its
+     file is on its way still goes in as soon as the file comes. Then by one
+     that is called only when the timeout it was given runs out, which is all
+     such a browser does: the deck still fills. */
+  {
+    const fresh = await open({ width: 1280, height: 800, port: 9476 });
+    let result;
+    try {
+      const held = [];
+      let releasing = false;
+      fresh.on(message => {
+        if (message.method !== "Fetch.requestPaused") return;
+        const { requestId, request } = message.params;
+        if (releasing || /\/frames\/1\.1\.svg$/.test(request.url)) fresh.send("Fetch.continueRequest", { requestId });
+        else held.push(requestId);
+      });
+      const never = await fresh.send("Page.addScriptToEvaluateOnNewDocument",
+        { source: "window.requestIdleCallback = () => 0;" });
+      await fresh.send("Fetch.enable", { patterns: [{ urlPattern: "*/frames/*" }] });
+      await fresh.goto(address, ".vit-deck[data-ready]");
+      const asked = await fresh.evaluate(`
+        window.__wanted = vit.total - 1;
+        return { frame: window.__wanted, put: vitFrames.put(window.__wanted), arrived: vitFrames.arrived(window.__wanted) };`);
+      releasing = true;
+      for (const requestId of held.splice(0)) await fresh.send("Fetch.continueRequest", { requestId });
+      const came = await fresh.evaluate(`
+        const start = performance.now();
+        while (!vitFrames.arrived(window.__wanted) && performance.now() - start < 5000) {
+          await new Promise(resolve => setTimeout(resolve, 20));
+        }
+        return { arrived: vitFrames.arrived(window.__wanted),
+          inAll: Array.from({ length: vit.total }, (_, frame) => frame).filter(vitFrames.arrived).length };`);
+      await fresh.send("Fetch.disable");
+      await fresh.send("Page.removeScriptToEvaluateOnNewDocument", { identifier: never.identifier });
+      await fresh.send("Page.addScriptToEvaluateOnNewDocument", { source: `window.requestIdleCallback = (callback, options) =>
+        options?.timeout >= 0 ? setTimeout(() => callback({ didTimeout: true, timeRemaining: () => 0 }), options.timeout) : 0;` });
+      await fresh.goto(address, ".vit-deck[data-ready]");
+      const filled = await fresh.evaluate(`
+        const start = performance.now();
+        const all = await Promise.race([vitFrames.all().then(() => true), new Promise(resolve => setTimeout(() => resolve(false), 30000))]);
+        return { all, total: vit.total, ms: Math.round(performance.now() - start),
+          inAll: Array.from({ length: vit.total }, (_, frame) => frame).filter(vitFrames.arrived).length };`);
+      result = { asked, came, filled, errors: fresh.errors };
+    } finally { fresh.close(); }
+    check("a drawing asked for goes in as soon as its file comes, though the browser is never idle",
+      result.asked.put === false && result.asked.arrived === false && result.came.arrived && result.errors.length === 0,
+      JSON.stringify(result));
+    check("and a deck the browser gives no idle time to still fills",
+      result.filled.all && result.filled.inAll === result.filled.total && result.errors.length === 0, JSON.stringify(result.filled));
+    await page.send("Page.bringToFront");
+  }
+
   /* Choosing the step currently being previewed must commit it before the
      click returns. Leaving the dot afterwards must not restore the old step. */
   {
@@ -826,6 +927,67 @@ try {
       return { ids: ids.length, twice: ids.length - new Set(ids).size, references, astray: astray.length, first: astray.slice(0, 3) };`);
     check("every drawing keeps its own names, and what it refers to is in its own frame",
       result.ids > 0 && result.references > 0 && result.twice === 0 && result.astray === 0, JSON.stringify(result));
+  }
+
+  /* A picture passed through (`passthrough`) is a file of the bundle beside
+     the frames, its bytes as they were given, written once however many
+     frames show it, and nothing of it is in a frame's own file: a frame holds
+     its box. The browser puts it into each drawing as the drawing goes in, so
+     the two are first shown together, at the place and the size the same
+     picture has when a frame embeds it as an `image`. */
+  if (applicable(drawings.includes('data-typst-label="vit-asset:fixture-picture.svg"'), [
+    "a picture passed through is one file of the bundle, as it was given, and in no frame's file",
+    "and goes in with the drawing that shows it, first shown with it",
+    "where an image of it would be, at the same size",
+  ], "requires tests/fixture.typ")) {
+    const given = readFileSync(join(ROOT, "tests/passthrough.svg"));
+    let written = null;
+    try { written = readFileSync(join(file, "assets", "fixture-picture.svg")); } catch { }
+    const frames = readdirSync(join(file, "frames")).map(name => readFileSync(join(file, "frames", name), "utf8"));
+    const showing = frames.filter(text => text.includes('data-typst-label="vit-asset:fixture-picture.svg"'));
+    check("a picture passed through is one file of the bundle, as it was given, and in no frame's file",
+      written !== null && Buffer.compare(written, given) === 0 && showing.length === 2
+        && showing.every(text => !text.includes("data:image/svg+xml")) && frames.some(text => text.includes("data:image/svg+xml")),
+      JSON.stringify({ written: written?.length ?? null, given: given.length, showing: showing.length }));
+
+    /* every drawing that shows it, as it goes in, and at the next frame the
+       browser draws */
+    const fresh = await open({ width: 1280, height: 800, port: 9475 });
+    let together;
+    try {
+      await fresh.send("Page.addScriptToEvaluateOnNewDocument", { source: `
+        window.__pictures = [];
+        document.addEventListener('vit:frame', ({ detail: { frame } }) => {
+          const boxes = [...document.querySelectorAll('.vit-page')[frame].querySelectorAll('[data-typst-label^="vit-asset:"]')];
+          if (boxes.length) requestAnimationFrame(() => window.__pictures.push({ frame, boxes: boxes.length,
+            filled: boxes.filter(box => box.querySelector('svg')).length }));
+        });` });
+      await fresh.goto(address, ".vit-deck[data-ready]");
+      together = await fresh.evaluate(`await vitFrames.all();
+        await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+        return { pictures: window.__pictures, errors: 0 };`);
+      together.errors = fresh.errors;
+    } finally { fresh.close(); }
+    check("and goes in with the drawing that shows it, first shown with it",
+      together.pictures.length === 2 && together.pictures.every(entry => entry.boxes === 1 && entry.filled === 1)
+        && together.errors.length === 0, JSON.stringify(together));
+
+    const placed = await page.evaluate(`
+      await vitFrames.all();
+      window.vit.mode = 'present'; await window.__settle(300);
+      const slides = [...vit.deck.querySelectorAll('.vit-slide')];
+      const passed = slides.findIndex(slide => slide.querySelector('[data-typst-label="vit-asset:fixture-picture.svg"]'));
+      const embedded = slides.findIndex(slide => slide.querySelector('.vit-page > svg image'));
+      if (passed < 0 || embedded < 0) return null;
+      const box = element => { const { x, y, width, height } = element.getBoundingClientRect(); return [x, y, width, height]; };
+      await window.__done(() => vit.go(passed, 0)); await window.__settle(200);
+      const through = box(slides[passed].querySelector('[data-typst-label="vit-asset:fixture-picture.svg"] svg'));
+      await window.__done(() => vit.go(embedded, 0)); await window.__settle(200);
+      const image = box(slides[embedded].querySelector('.vit-page > svg image'));
+      return { through, image };`);
+    check("where an image of it would be, at the same size",
+      placed !== null && placed.through.every((value, index) => Math.abs(value - placed.image[index]) <= 0.5),
+      JSON.stringify(placed));
   }
 
   /* Asking for a frame's animations brings the whole document's style up to
@@ -2273,12 +2435,12 @@ if (PATHMODE) {
 /* The chrome is written against the deck and the deck knows nothing of it, so
    a document without it is a deck with no toolbar rather than a broken one. */
 {
-  /* the page without its chrome, served beside the same frames */
+  /* the page without its chrome, served beside the same frames and pictures */
   const bare = html.replace(/<script id="vit-chrome">[\s\S]*?<\/script>/, "");
   const cut = bare.length < html.length;
   const directory = mkdtempSync(join(tmpdir(), "vit-bare-"));
   writeFileSync(join(directory, "index.html"), bare);
-  symlinkSync(join(file, "frames"), join(directory, "frames"));
+  for (const files of ["frames", "assets"]) symlinkSync(join(file, files), join(directory, files));
   const bareDeck = await serve(directory);
   const barePage = await open({ width: 1280, height: 800, port: 9352 });
   let walked = null;

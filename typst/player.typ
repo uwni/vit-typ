@@ -250,7 +250,10 @@
 /// drawings in as their files come and not in order, finds a frame's own
 /// among them by how many the frames before it have (`plays`, written on
 /// `.vit-deck` beside the steps). The deck counts them in records it walks
-/// anyway, so tween is told nothing about frames.
+/// anyway, so tween is told nothing about frames. And it lists, frame by
+/// frame, the pictures passed through that the frame shows (`pictures`, by
+/// frame, only the frames that show any), so the browser can ask for a
+/// frame's pictures with the frame, not once the frame's file has said them.
 /// -> dictionary
 #let _regions(
   /// -> location
@@ -259,15 +262,18 @@
   let frames = ()
   let records = query(selector.or(
     <vit-frame>, <vit-mark>, <vit-mark-end>, <vit-layer>, <vit-anchor>, <vit-box>, <vit-drawn>,
-    <waapi-decl>, <waapi-at>, <waapi-end>,
+    <waapi-decl>, <waapi-at>, <waapi-end>, <vit-asset>,
   ).before(end))
   for record in records {
     if record.label == <vit-frame> { frames.push(()) } else if frames.len() > 0 { frames.at(-1).push(record) }
   }
   let table = (:)
   let plays = ()
+  let pictures = (:)
   for (frame, records) in frames.enumerate() {
     plays.push(records.filter(record => record.label == <waapi-decl> and not record.value.placed).len())
+    let shown = records.filter(record => record.label == <vit-asset>).map(record => record.value).dedup()
+    if shown.len() > 0 { pictures.insert(str(frame), shown) }
     // how many regions of each label the frame has listed so far
     let listed = (:)
     for region in _placed(records) {
@@ -293,7 +299,7 @@
       table.insert(str(frame) + " " + label + " " + str(occurrence), row)
     }
   }
-  (table: table, plays: plays)
+  (table: table, plays: plays, pictures: pictures)
 }
 
 /// The player: the stylesheet, the runtime and the chrome (the toolbar, the
@@ -480,6 +486,9 @@
         // escape, which JSON has for it, so nothing in a string can close the
         // script.
         html.elem("script", "const vitRegions = " + json.encode(regions.table, pretty: false).replace("<", "\\u003c") + ";")
+        // the pictures each frame shows, by frame (see `_regions`): the
+        // browser asks for them with the frame (web/frames.js)
+        html.elem("script", "const vitPictures = " + json.encode(regions.pictures, pretty: false).replace("<", "\\u003c") + ";")
         // what the drawings declared about themselves, carried back out of the
         // frames they were written in: the deck emits them, and never reads them
         _tween.declarations()

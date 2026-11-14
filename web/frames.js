@@ -21,7 +21,8 @@
    asked for at once, ahead of them, and while it is on its way no other is
    asked for. A needed drawing goes in the moment its file has come; one
    nobody is waiting for goes in while the main thread is idle, nearest the
-   stage first, as many at a time as the idle time allows, and not while the
+   stage first, as many at a time as the idle time allows (one at least every
+   tenth of a second, when the browser has none to give), and not while the
    deck is moving: putting a drawing in holds the main thread for as long as
    that takes, and a transition or a key press must not wait behind it.
 
@@ -37,7 +38,10 @@
    what the ones before it had, and the browser answers a name defined again
    by rebuilding every <use> of it on screen: the page on stage and every
    thumbnail were restyled for each drawing put in (34 ms a drawing, 9 s over
-   a deck of 389 frames). So a drawing's ids, and its references to them
+   a deck of 389 frames). Worse, a reference finds the first element of its
+   name, and in a frame off stage, not displayed, a gradient or a clip is none:
+   a shape filled by it is not drawn, a clip of it does not clip. So a
+   drawing's ids, and its references to them
    (`href="#…"`, `url(#…)`), take its frame's prefix (`f12-`) as it goes in,
    and each drawing refers only to what it defines, as in its own file. A link
    to another frame names that frame's file (`2.1.svg#…`) and is left as it
@@ -51,23 +55,27 @@
 
    window.vitFrames:
      arrived(frame)  whether the frame's drawing is in the document
-     put(frame)      puts the frame's drawing in now if its file has come, and
-                     asks for the file at once if not; whether it is in
+     put(frame)      puts the frame's drawing in now if its file has come; if
+                     not, asks for the file at once and puts the drawing in
+                     as soon as it comes. Whether it is in now
      need(frame)     a promise that the frame's drawing is in: its file asked
                      for at once, and the drawing put in as soon as it comes
      all()           a promise that every frame's drawing is in
      rename(text, prefix)
                      an SVG's text with its ids, and its references to them,
                      prefixed: what a drawing is put in with, and a picture
-                     passed through (hoist.js)                              */
+                     passed through (hoist.js)
+     picture(name)   the text of a picture passed through, `assets/<name>`,
+                     once it has come: always, for a frame whose drawing is in */
 
 (() => {
   "use strict";
 
   const pages = [...document.querySelectorAll(".vit-page[data-src]")];
   /* each frame's file, from when it comes until its drawing is put in; which
-     files have been asked for, and which drawings are in */
-  const files = [], asked = [], inserted = [];
+     files have been asked for; which drawings are needed (`put`, `need`), and
+     so go in the moment their files come; and which are in */
+  const files = [], asked = [], wanted = [], inserted = [];
   /* drawings not in yet, and files come that wait to be put in */
   let missing = pages.length, held = 0;
   /* need() and all(), waiting: resolvers by frame, and for every frame */
@@ -128,15 +136,23 @@
 
   /* What nobody is waiting for goes in while nothing else needs the main
      thread, the nearest first, as many as the idle time the browser gives
-     allows (at least one, so a deck kept busy still fills), and none while
-     the deck is moving: a drawing put in then would hold up the transition's
-     own work. A drawing off stage is not displayed, so putting it in is its
-     parse and little else. Without requestIdleCallback, a short period of its
-     own. */
-  const idle = window.requestIdleCallback ?? (callback => setTimeout(() => {
-    const start = performance.now();
-    callback({ timeRemaining: () => Math.max(0, 8 - (performance.now() - start)) });
-  }, 1));
+     allows, and none while the deck is moving: a drawing put in then would
+     hold up the transition's own work. A drawing off stage is not displayed,
+     so putting it in is its parse and little else.
+
+     A browser may have no idle time to give for as long as the page keeps
+     drawing: headless Chrome, with 1400 animations running on the page a
+     deck of 389 frames opened on, called no idle callback in the 40 s it was
+     watched, and the deck stayed at its first frame. So the callback is
+     called anyway once a tenth of a second has gone by, and then puts one in,
+     so a deck kept busy still fills. Without requestIdleCallback, a short
+     period of its own. */
+  const idle = window.requestIdleCallback
+    ? callback => requestIdleCallback(callback, { timeout: 100 })
+    : callback => setTimeout(() => {
+      const start = performance.now();
+      callback({ timeRemaining: () => Math.max(0, 8 - (performance.now() - start)) });
+    }, 1);
   let scheduled = false;
   const later = () => {
     if (scheduled || !held) return;
@@ -169,19 +185,40 @@
      asked for, and the deck took three times as long to fill). */
   const SOME = 24;
   let urgent = 0, rest = 0;
+  const text = (path, needed) => fetch(path, { priority: needed ? "high" : "low" }).then(response => {
+    if (!response.ok) throw new Error(`${path}: ${response.status} ${response.statusText}`);
+    return response.text();
+  });
+
+  /* The pictures the frames pass through (`passthrough`) are files of the
+     bundle beside them, `assets/<name>`, and part of every drawing that shows
+     them: the deck lists the pictures each frame shows (`vitPictures`), each
+     is asked for once, with the first frame that shows it and as urgently as
+     that frame, and the frame has come only once its pictures have too. So a
+     drawing and its pictures go in together, in one task, and are first
+     shown together; hoist.js puts the pictures into their boxes as the drawing
+     goes in. A picture that does not come is said in the console, and its
+     frame goes in without it. */
+  const assets = new Map(), loaded = new Map();
+  const asset = (name, needed) => {
+    if (!assets.has(name)) {
+      assets.set(name, text(`assets/${name}`, needed).then(picture => { loaded.set(name, picture); }, error => {
+        console.error(`[vit] a picture passed through did not load (${error.message})`);
+      }));
+    }
+    return assets.get(name);
+  };
+  const pictures = frame => (typeof vitPictures === "object" && vitPictures?.[frame]) || [];
+
   const ask = (frame, needed) => {
     if (asked[frame]) return;
     asked[frame] = true;
     if (needed) urgent++; else rest++;
-    fetch(pages[frame].dataset.src, { priority: needed ? "high" : "low" })
-      .then(response => {
-        if (!response.ok) throw new Error(`${pages[frame].dataset.src}: ${response.status} ${response.statusText}`);
-        return response.text();
-      })
-      .then(file => {
+    Promise.all([text(pages[frame].dataset.src, needed), ...pictures(frame).map(name => asset(name, needed))])
+      .then(([file]) => {
         files[frame] = file;
         held++;
-        if (waiting.has(frame)) insert(frame);
+        if (wanted[frame]) insert(frame);
         else later();
       }, failed)
       .finally(() => {
@@ -201,6 +238,7 @@
     if (!pages[frame]) return false;
     if (inserted[frame]) return true;
     if (files[frame] != null) { insert(frame); return true; }
+    wanted[frame] = true;
     ask(frame, true);
     return false;
   };
@@ -216,5 +254,6 @@
     }),
     all: () => missing ? new Promise(resolve => everyone.push(resolve)) : Promise.resolve(),
     rename,
+    picture: name => loaded.get(name),
   };
 })();

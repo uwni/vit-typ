@@ -4,3 +4,4 @@ package-lock.json
 tools/shots/
 *.tar.gz
 .DS_Store
+.*

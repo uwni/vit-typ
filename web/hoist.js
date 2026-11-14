@@ -214,37 +214,34 @@
      A picture the deck passes through (`passthrough`) is a file of the bundle
      beside the frames, `assets/<name>`, and the page left an empty box where
      it stands: a group labelled `vit-asset:<name>`, whose origin is the box's
-     corner. Each file is asked for once, when the first drawing that shows it
-     comes in, and its text is put into every such group, as the frames' own
-     text is put into their pages: with its ids, and the references to them,
-     prefixed for the place it goes in (its frame, and which of its label's
-     boxes on the frame it is), so no two places define one name (frames.js
-     says why). The box is the picture's own size, which the picture says in
-     CSS lengths, and a drawing's unit is the point: in it, a length in points
-     is read as 4/3 of its units, so the text goes in at three quarters. What
-     is above the group places it, and scales it if the page scaled the box.
-     Into the group, not beside the page: the picture is drawn where the page
-     drew the box, under whatever the page drew over it. */
-  const pictures = new Map();
-  const picture = name => {
-    if (!pictures.has(name)) {
-      pictures.set(name, fetch(`assets/${name}`).then(response => {
-        if (!response.ok) throw new Error(`assets/${name}: ${response.status} ${response.statusText}`);
-        return response.text();
-      }));
-    }
-    return pictures.get(name);
-  };
+     corner. A frame has come only with its pictures (frames.js), so their
+     text is there when the drawing goes in, and goes into every such group
+     in the same task: the drawing and its pictures are first shown together.
+     It goes in as the frames' own text goes into their pages, with its ids,
+     and the references to them, prefixed for the place it goes in (its frame,
+     and which of its label's boxes on the frame it is), so no two places
+     define one name (frames.js says why). The box is the picture's own size,
+     which the picture states in CSS lengths and the browser reads in CSS
+     pixels, and the drawing's unit is what its root says (Typst writes a
+     point: `viewBox` 1280 wide on `width="1280pt"`), so the text goes in
+     scaled by the one to the other. What is above the group places it, and
+     scales it if the page scaled the box. Into the group, not beside the
+     page: the picture is drawn where the page drew the box, under whatever
+     the page drew over it. */
   const fill = (frame, groups) => {
+    const root = pages[frame].querySelector(":scope > svg");
+    const across = root?.viewBox.baseVal?.width, wide = root?.width.baseVal.value;
+    const unit = across > 0 && wide > 0 ? across / wide : 1;
     const counted = new Map();
     for (const group of groups) {
       const label = group.getAttribute("data-typst-label");
       const occurrence = counted.get(label) ?? 0;
       counted.set(label, occurrence + 1);
-      const name = label.slice(PICTURE.length);
-      picture(name).then(text => group.insertAdjacentHTML("beforeend",
-        `<g transform="scale(.75)">${vitFrames.rename(text, `a${frame}-${occurrence}-`)}</g>`))
-        .catch(error => console.error(`[vit] a picture passed through was not put in (${error.message})`));
+      /* one that did not load is said by frames.js, and its box stays empty */
+      const text = vitFrames.picture(label.slice(PICTURE.length));
+      if (text == null) continue;
+      group.insertAdjacentHTML("beforeend",
+        `<g transform="scale(${unit})">${vitFrames.rename(text, `a${frame}-${occurrence}-`)}</g>`);
     }
   };
 

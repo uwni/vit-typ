@@ -193,3 +193,18 @@
 //      style: it costs no pass, and nothing here is drawn
 #let side = medium(browser: [#metadata("browser") <vit-fixture-medium>], paper: [#metadata("paper") <vit-fixture-medium>])
 #slide(title: "Medium", note: [Read here as well: #side])[#side]
+
+// 21 · a picture passed through: a file of the bundle beside the frames,
+//      written once for the two frames that show it, and put into each
+//      drawing where it stands, which holds only its box; the page after it
+//      embeds the same picture as an `image`, where the browser shows it in
+//      the same place at the same size. It defines a clip and a tile and
+//      refers to them, as most pictures do.
+#let picture = read("passthrough.svg", encoding: none)
+#slide(title: "Passed through")[
+  #place(left + horizon, passthrough("fixture-picture.svg", picture))
+][
+  #place(left + horizon, passthrough("fixture-picture.svg", picture))
+  #place(right + horizon, tile(green))
+]
+#slide(title: "Embedded")[#place(left + horizon, image(picture, format: "svg"))]
