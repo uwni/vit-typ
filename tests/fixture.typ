@@ -190,9 +190,13 @@
 // 20 · what differs between the browser and paper (`medium`): every frame of
 //      the bundle, and the notes around it, take the browser's side, the PDF
 //      the paper's. A field the deck sets for every frame at once, read as a
-//      style: it costs no pass, and nothing here is drawn
+//      style: it costs no pass. And how many pages the deck has (`page-count`),
+//      counted as the pages are laid out, not read off a page: the same on a
+//      frame, in the notes and on paper, at no cost of a pass either. Nothing
+//      here is drawn
 #let side = medium(browser: [#metadata("browser") <vit-fixture-medium>], paper: [#metadata("paper") <vit-fixture-medium>])
-#slide(title: "Medium", note: [Read here as well: #side])[#side]
+#let total = context [#metadata(page-count()) <vit-fixture-pages>]
+#slide(title: "Medium", note: [Read here as well: #side #total])[#side #total]
 
 // 21 · a picture passed through: a file of the bundle beside the frames,
 //      written once for the two frames that show it, and put into each

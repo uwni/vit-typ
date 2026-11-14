@@ -55,18 +55,25 @@ check("a deck that links from page to page and shows page numbers settles in at 
     && !/did not converge/.test((browserRun.stderr ?? "") + (paperRun.stderr ?? "")),
   `browser ${browserPasses}, paper ${paperPasses ?? (paperRun.stderr ?? "").split("\n")[0]}`);
 
-/* every frame's number, read where the footer reads it, on both targets: the
-   fixture's pages have one, one and two frames */
-const pageNumbers = target => {
+/* what every frame's footer recorded under a label, on one target */
+const recorded = (target, label) => {
   const query = spawnSync("typst", ["eval", "--root", ROOT, "--features", "bundle,html", "--target", target,
-    "--format", "json", "--in", SOURCE, "query(<links-page>).map(it => it.value)"], { encoding: "utf8" });
+    "--format", "json", "--in", SOURCE, `query(<${label}>).map(it => it.value)`], { encoding: "utf8" });
   return query.status === 0 ? JSON.parse(query.stdout) : "error: " + (query.stderr ?? "").split("\n")[0];
 };
-const [onPaper, inBrowser] = [pageNumbers("paged"), pageNumbers("bundle")];
+/* every frame's number, on both targets: the fixture's pages have one, one
+   and two frames */
+const [onPaper, inBrowser] = [recorded("paged", "links-page"), recorded("bundle", "links-page")];
 check("a frame is not a page: the m-th frame of the n-th page is n.m, the same on paper and in the browser",
   JSON.stringify(onPaper) === JSON.stringify([[1], [2], [3, 1], [3, 2]])
     && JSON.stringify(inBrowser) === JSON.stringify(onPaper),
   `paper ${JSON.stringify(onPaper)}, browser ${JSON.stringify(inBrowser)}`);
+/* and how many pages the deck has, on every frame, where in the browser the
+   frame's own document knows only its own page */
+const [totalOnPaper, totalInBrowser] = [recorded("paged", "links-total"), recorded("bundle", "links-total")];
+check("every frame says how many pages the deck has, the same on paper and in the browser",
+  JSON.stringify(totalOnPaper) === JSON.stringify([3, 3, 3, 3]) && JSON.stringify(totalInBrowser) === JSON.stringify(totalOnPaper),
+  `paper ${JSON.stringify(totalOnPaper)}, browser ${JSON.stringify(totalInBrowser)}`);
 
 /* ── pressed ────────────────────────────────────────────────────────── */
 const deck = await serve(out);

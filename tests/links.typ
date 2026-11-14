@@ -11,8 +11,9 @@
 
 // Every frame says its number, and draws nothing: in the browser each frame is
 // a document of its own, which counts its own pages, and the deck numbers it
-// as the PDF does, the m-th frame of the n-th page n.m.
-#set page(footer: context [#metadata(frame-number()) <links-page>])
+// as the PDF does, the m-th frame of the n-th page n.m. It says how many pages
+// the deck has as well, which its own document cannot.
+#set page(footer: context [#metadata(frame-number()) <links-page> #metadata(page-count()) <links-total>])
 #show: deck.with(title: "vit links", width: 640pt, height: 360pt, duration: 120)
 
 #slide(title: "Start")[

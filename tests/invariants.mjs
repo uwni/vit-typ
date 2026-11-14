@@ -123,6 +123,16 @@ const build = async () => {
   const [paperSide, browserSide] = [recorded("paged", "vit-fixture-medium"), recorded("bundle", "vit-fixture-medium")];
   check("the browser deck takes the browser's side of `medium`, in a frame and in the notes, and the PDF the paper's",
     paperSide === '["paper"]' && browserSide === '["browser","browser"]', `paper ${paperSide}, browser ${browserSide}`);
+  /* How many pages the deck has (`page-count`) is counted as the pages are laid
+     out, not read off a page, where in the browser a document counts only its
+     own: a frame and its notes say the same as paper, which draws no notes, in
+     the passes counted above. The pages are the frames' files' first numbers. */
+  const pageTotal = Math.max(...readdirSync(join(out, "frames"))
+    .filter(name => /^\d+\.\d+\.svg$/.test(name)).map(name => Number(name.split(".")[0])));
+  const [paperTotal, browserTotal] = [recorded("paged", "vit-fixture-pages"), recorded("bundle", "vit-fixture-pages")];
+  check("`page-count` is how many pages the deck has, on a frame and in the notes, on paper and in the browser",
+    paperTotal === `[${pageTotal}]` && browserTotal === `[${pageTotal},${pageTotal}]`,
+    `paper ${paperTotal}, browser ${browserTotal}, pages ${pageTotal}`);
   return out;
 };
 /* The deck: its directory, its page, and the drawings of its frames (read for

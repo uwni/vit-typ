@@ -266,7 +266,12 @@ rules:
    later than one that does neither: three. A frame's place cannot be known
    sooner: the deck's structure is only an answer, and reading it off the
    content as written instead would depend on how the content happens to be
-   built.
+   built. How many pages the deck has is that count's last value
+   (`page-count`), counted where the frames are laid out, on paper as among
+   the bundle's documents. A count is no page's document, so reading it
+   settles with the deck's own answers and costs the browser nothing, where
+   `counter(page).final()` there is the frame's own document's, its own
+   number.
 4. **The region is laid out once.** The page's frame is the only layout of a
    mark; the browser moves the ink. This package first drew every region a
    second time, in an `html.frame` of its own, and that copy could only be
@@ -344,7 +349,9 @@ work (the function calls the compiler's trace counts) doubles, not quadruples,
 from 100 pages to 200. The bundle adds no pass: the HTML's queries read the
 frames' documents, which are laid out from the first pass on, and nothing
 reads the HTML back. A link to an element on another page, and a page number,
-are one (rule 3); a link within a page, or to a numbered element, is none. A
+are one (rule 3); a link within a page, or to a numbered element, is none, and
+so is how many pages the deck has (`page-count`): on paper it is what Typst's
+own page total is, the second pass that any answer needs. A
 reference in the notes is one as well: Typst's HTML export gives the element
 it names an anchor once the reference has found it, which is the pass after,
 and a reference in a plain HTML document takes three passes the same way.

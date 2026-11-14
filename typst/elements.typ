@@ -121,11 +121,12 @@
   frame,
 ) = "frames/" + str(page) + "." + str(frame) + ".svg"
 
-/// The pages before this one, counted where the deck is laid out: once among
-/// the bundle's documents, where each frame is filed, and once in the HTML,
-/// where each frame is loaded. Two counters, because the deck is laid out
-/// twice (see `player`) and each counts its own pages; they count the same
-/// pages in the same order.
+/// The pages before this one, counted where the deck is laid out: once where
+/// the frames are (among the bundle's documents, where each frame is filed,
+/// or on paper), and once in the HTML, where each frame is loaded. Two
+/// counters, because the bundle lays the deck out twice (see `player`) and
+/// each layout counts its own pages; they count the same pages in the same
+/// order. The first is also how many pages the deck has (`page-count`).
 ///
 /// What they say is read, by Typst: a frame's file is its document, which a
 /// link to an element on the frame resolves to and whose pages a page number
@@ -154,6 +155,16 @@
   let m = _placed.get().first()
   if m > 0 { (n, m) } else { (n,) }
 }
+
+/// How many pages the deck has, the same on paper and in the browser, where
+/// `counter(page).final()` is the frame's own number: each frame is a document
+/// of its own there, and a document counts its own pages. Counted as the
+/// pages are laid out, not read off a page, so what shows it waits for
+/// nothing but the count, which settles with the deck's own answers: it costs
+/// the browser no pass, and paper no more than Typst's own page total does.
+/// Needs context.
+/// -> int
+#let page-count() = _filed.final().first()
 
 /// One page. In the browser each frame is a page of its own, exported as an
 /// SVG document of the bundle (hence pixel-identical to the PDF); on the PDF
@@ -274,6 +285,10 @@
       )
       _loaded.step()
     } else {
+      // The page counted where its frames are laid out (see `_filed`), before
+      // them, where the first frame's marker goes: in front of the page, never
+      // after the deck's last one.
+      _filed.step()
       // On paper every frame is a sheet, and the page counter steps at every
       // sheet. A frame after the first is still its page's, so its step is
       // taken back, and its place on the page is counted beside it.

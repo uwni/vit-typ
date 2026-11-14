@@ -194,6 +194,7 @@ or one object is moving**:
 | `medium(browser:, paper:)` | What differs between the browser and paper: `browser` in the browser deck (every frame, and the notes and captions around them), `paper` in the PDF. Inside a frame `target()` says paged on both, since a frame is a page wherever it goes; the deck knows which, and says so as a field of the frame, set for all of them at once. Read as a style, so asking costs no layout pass. |
 | `passthrough(name, data, paper:)` | An SVG passed through to the browser as a file of its own: its bytes, as `read(…, encoding: none)` gives them, are written into the bundle as `assets/<name>` beside `frames/`, once however many frames show it, and the frame keeps only an empty box of its size, where the browser puts it in as SVG of the drawing's own (its animation runs, its elements can be inspected) together with the drawing. An `image` in a frame is written into the frame's file as base64 instead, once per frame. The picture is its own size (`scale` it to change that). Its ids are renamed for each place it goes in; a stylesheet it carries applies to the whole page, so the names of its classes and keyframes must be its own (named after their content, as Typst names its glyphs). On paper, and in the notes, `paper`, by default the picture as an `image`. |
 | `frame-number()` | The number of the frame being laid out, in context: `(n,)` on a page of one frame, `(n, m)` for the m-th frame of the n-th page, the same on paper and in the browser, so `numbering("1.1", ..frame-number())` writes `n` or `n.m`. A frame is not a page: `counter(page)` counts pages, and the frame's place on its page is counted beside it. Read it on the page or in its footer; a header is laid out before the page's content and reads the frame before. |
+| `page-count()` | How many pages the deck has, in context, the same on paper and in the browser, where `counter(page).final()` is the frame's own number (each frame is a document of its own there, and a document counts its own pages). Counted as the pages are laid out rather than read off a page, so it costs the browser no layout pass, and paper no more than Typst's own page total. |
 | `build(first, second, third)` | Frames that accumulate: `first`, then `first` and `second`, then all three. For content that flows, like a list or a stack of blocks, where later parts are meant to push the layout. |
 
 `window.vit` is the deck's API for anything that displays or controls it. The
@@ -566,8 +567,8 @@ mid-presentation.
   every frame's page counter to the frame's number (n, or n.m on a page of
   several frames), so `counter(page).get()` and `display()` agree with the
   PDF, but `counter(page).final()` (as in "3 / 20") is the frame's own number
-  there. To say how many pages the deck has, read the counter at a label on
-  its last page, `counter(page).at(<last>).first()`, which both agree on.
+  there. To say how many pages the deck has, use `page-count()`, which both
+  agree on.
 - **A page is not a link target itself**: `#slide(…)[…] <label>` labels the
   page call, and the browser's compile lays a deck out twice (the frames, then
   the player around them), so Typst finds the label twice and refuses a link
