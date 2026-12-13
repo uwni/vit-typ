@@ -41,7 +41,7 @@ navigates, tidies the DOM once at load, and hands the browser two states.
 ## Use
 
 Compile a presentation with **Typst alone**. The package includes the
-player, speaker view, pairing code and phone controller. No Node.js,
+player, speaker view and optional phone controller. No Node.js,
 npm, postprocessing or local web server is required to present.
 
 Until vit is on Typst Universe, you can import the `typst/` directory in
@@ -95,8 +95,8 @@ bundle together on a static site. The browser loads the drawings directly
 and skips the folder prompt. Keep `index.html` private if its notes are
 private. The toolbar looks for a handout named `index.pdf` beside it.
 
-Press **S** for the speaker view or **R** to [pair a remote](#remote-control).
-The same compile writes the reusable phone app under `controller/`.
+Press **S** for the speaker view. The tutorial enables [remote control](#remote-control)
+with `remote: true`, so you can also press **R** to pair a phone.
 
 ## Quick start
 
@@ -164,10 +164,11 @@ or one object is moving**:
 | `deck(title:)` | Document title. |
 | `deck(width:, height:)` | Layout size, default 1280pt × 720pt: the page's (`set page`), so every page of the PDF and every frame's drawing has this size, and the player's aspect ratio follows the drawings. |
 | `deck(margin:)` | How far the layout is held off the edge, default 60pt: the page margin of the PDF and of every frame alike. |
-| `player(…)` | vit's part of a deck on its own: the stylesheet, the runtime and the chrome, around pages that are already laid out. `deck` sets up the document (page, text, title) and then calls this. A package that already controls the document sets its page as usual and calls `player` with the settings above that do not belong to the document: `pdf`, `duration`, `easing`, `transition`, `theme`, `laser`. The player is told nothing about the page: every frame is laid out as the document's page, and its drawing says how big it is and what it is filled with. |
+| `player(…)` | vit's part of a deck on its own: the stylesheet, the runtime and the chrome, around pages that are already laid out. `deck` sets up the document (page, text, title) and then calls this. A package that already controls the document sets its page as usual and calls `player` with the settings above that do not belong to the document: `pdf`, `duration`, `easing`, `transition`, `theme`, `remote`, `laser`. The player is told nothing about the page: every frame is laid out as the document's page, and its drawing says how big it is and what it is filled with. |
 | `deck(pdf:)` | Target of the toolbar's download link. `auto` = the `.pdf` beside the page with the same name (`index.pdf`), `none` = no button, a string is used as is. |
 | `deck(duration:)` | Default transition duration in milliseconds, 700. A single transition can set its own (`transition: (effect: "zoom", duration: 400)`); `-` / `=` / `0` scale every duration. |
 | `deck(transition:)` | Default **page-to-page** transition: a name, an `(enter:, leave:)` pair, or a dictionary with the effect and its settings (see [Transitions](#transitions)). Applies to unmarked content only; paired marks morph regardless, and frames of one page always crossfade. |
+| `deck(remote:)` | Include the WebRTC controller, phone button and `R` shortcut in a browser bundle. Defaults to `false`. The local speaker view works with either setting. |
 | `deck(theme:)` | Light/dark theme of the player chrome (toolbar, overview, speaker view): `auto` (follows the system), `"dark"`, `"light"`. The layout's colours come from Typst. |
 | `deck(fill:)` | Layout background, default `#111318`: `page(fill:)`, so every page of the PDF and every frame's drawing is filled with it, independent of the chrome theme. |
 | `deck(font:)` | Font stack with glyph-by-glyph fallback, default `("DejaVu Sans", "Noto Sans CJK SC")`. |
@@ -470,7 +471,7 @@ object handles motion inside itself.
 | `b` / `.` | Black screen; the same key, or `Esc`, brings the page back |
 | `-` / `=` / `0` | Slower / faster / reset (a factor on every duration, kept in `localStorage`) |
 | `s` | Speaker view |
-| `r` | Pair or disconnect a remote |
+| `r` | Pair or disconnect a phone or tablet (requires `remote: true`) |
 | `,` | Settings: speed, laser colour and size, tracer length and mode, theme. Preferences are stored per presenter in `localStorage`, never in the file |
 | `?` | The key table |
 | Wheel | Next / previous page: one notch per page with a mouse, one gesture (inertia included) per page on a trackpad; in the overview it scrolls the grid |
@@ -534,7 +535,19 @@ mid-presentation.
 
 ### Remote control
 
-Press **R** in any compiled deck and choose **Try on this Mac**.
+Set `remote: true` on `deck` or `player` to include phone controls in the
+browser bundle. Compile with the same Typst command as usual.
+
+```typst
+#show: deck.with(title: "My talk", remote: true)
+```
+
+The default (`false`) omits the pairing code, toolbar button, shortcut and
+`controller/` directory, saving about 197 KiB per bundle. The setting has
+no effect on the PDF. When switching it off for an existing deck, compile
+to a fresh directory for distribution. Typst can leave older files in place.
+
+With remote control enabled, press **R** and choose **Try on this Mac**.
 A second window runs the phone UI over a real WebRTC data channel.
 The windows exchange pairing codes automatically for this rehearsal.
 **S** opens the live speaker view, which can stay open alongside the
@@ -669,6 +682,7 @@ typst/compose.typ   frames and drawings from parts: reveal, build, layers, and w
 typst/player.typ    the player (the bundle's HTML: stylesheet, tables, chrome, scripts) and deck
 typst/chrome/       the player's own markup, in Typst: bar, desk (rail, pane, notes), help, icons, laser, settings, speaker
 typst/web/          prebuilt player assets and reusable controller included in the package
+web/remote.js       pairing entry point included only for remote-enabled decks
 web/local.js        local folder selection for file URLs and the two live speaker previews
 web/frames.js       puts the frames' drawings into the page: the one the deck opens on first, a needed one as soon as its file comes, the rest nearest the stage first while the browser is idle (one at least every tenth of a second if it never is), each with its ids prefixed by its frame; window.vitFrames and vit:frame
 web/hoist.js        as each drawing comes in, makes every region's element from the vitRegions table and moves the region's group out of the page SVG into it: measures nothing

@@ -2,7 +2,7 @@
    initial load. Feed the actual QR pixels to the other browser as a camera. */
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { cpSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { delimiter, join, resolve } from "node:path";
 import { tmpdir } from "node:os";
 import { pathToFileURL } from "node:url";
@@ -17,8 +17,37 @@ const out = join(scratch, "slides");
 cpSync("typst", join(scratch, "typst"), { recursive: true });
 cpSync("examples/tutorial.typ", join(scratch, "examples/tutorial.typ"));
 const typst = process.env.PATH.split(delimiter).map(dir => resolve(dir, "typst")).find(existsSync);
-execFileSync(typst, ["c", "--root", ".", "--features", "bundle,html", "-f", "bundle", "examples/tutorial.typ", "slides"],
-  { cwd: scratch, env: { ...process.env, PATH: "" } });
+const compile = (source, dest) => execFileSync(typst,
+  ["c", "--root", ".", "--features", "bundle,html", "-f", "bundle", source, dest],
+  { cwd: scratch, env: { ...process.env, PATH: "" }, stdio: "pipe" });
+const sample = (args, dest) => {
+  writeFileSync(join(scratch, "sample.typ"), `#import "typst/lib.typ": *
+    #show: deck.with(font: "Libertinus Serif", ${args})
+    #slide[Hello]
+    #slide[Next]`);
+  compile("sample.typ", dest);
+  return readFileSync(join(scratch, dest, "index.html"), "utf8");
+};
+const plain = sample("", "plain");
+assert.equal(sample("remote: false", "off"), plain);
+assert.doesNotMatch(plain, /vit-remote|controller\/app\.js|data-act="remote"|<kbd>r<\/kbd>|Pair or disconnect/);
+assert.match(plain, /data-act="speaker"/);
+for (const dir of ["plain", "off"]) assert.ok(!existsSync(join(scratch, dir, "controller")));
+const enabled = sample("remote: true", "on");
+assert.match(enabled, /data-act="remote"/);
+assert.match(enabled, /<kbd>r<\/kbd>/);
+for (const frame of readdirSync(join(scratch, "plain/frames"))) {
+  assert.deepEqual(readFileSync(join(scratch, "on/frames", frame)), readFileSync(join(scratch, "plain/frames", frame)));
+}
+const controllerDir = join(scratch, "on/controller");
+const extra = readdirSync(controllerDir).reduce((n, name) => n + readFileSync(join(controllerDir, name)).length,
+  Buffer.byteLength(enabled) - Buffer.byteLength(plain));
+console.log("Opt-in remote adds", extra, "bytes. Identical frames.");
+// Typst can leave old files in the directory when recompiling in place.
+assert.equal(sample("remote: false", "on"), plain);
+const noRemote = await pack(join(scratch, "on"), join(scratch, "plain-packed"));
+assert.ok(!existsSync(join(noRemote, "controller")));
+compile("examples/tutorial.typ", "slides");
 console.log("Compiled a fresh bundle with Typst alone.");
 if (process.argv.includes("--shots")) mkdirSync("dist/remote", { recursive: true });
 const file = path => pathToFileURL(join(out, path)).href;
@@ -111,6 +140,11 @@ try {
   phone = await open({ port: 9552 });
   await phone.send("Emulation.setDeviceMetricsOverride", { width: 390, height: 844, mobile: true, deviceScaleFactor: 1 });
   await Promise.all([monitor(mac), monitor(phone)]);
+  await mac.goto(pathToFileURL(join(noRemote, "deck.html")).href, ".vit-deck[data-ready]");
+  assert.ok(await mac.evaluate(`
+    const key = new KeyboardEvent("keydown", { key: "r", bubbles: true, cancelable: true });
+    document.body.dispatchEvent(key);
+    return !key.defaultPrevented && !vit.pair && !window.vitRemote && !document.querySelector(".vit-pair");`));
   await Promise.all([mac.goto(file("index.html")), phone.goto(file("controller/index.html"))]);
   await wait(mac, 'document.querySelector(".vit-local input")');
   await shot(mac, "folder");

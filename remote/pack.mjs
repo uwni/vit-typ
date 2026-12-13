@@ -1,5 +1,4 @@
-/* Optional single-file export of an existing bundle for distribution.
-   Typst already wrote both the presenter and the reusable controller. */
+/* Optional single-file export. Preserve the source deck's remote setting. */
 import { cpSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -24,17 +23,18 @@ function embed(bundle) {
 }
 
 export async function pack(bundle = resolve(root, "examples/tutorial"), out = resolve(root, "dist/remote")) {
-  const controller = join(out, "controller");
-  mkdirSync(controller, { recursive: true });
-  const app = readFileSync(join(bundle, "controller/app.js"), "utf8");
-  const deck = embed(bundle).replace("</body>", () => `<script>${app}</script></body>`);
+  mkdirSync(out, { recursive: true });
+  let deck = embed(bundle);
+  if (deck.includes('<script id="vit-remote">')) {
+    const app = readFileSync(join(bundle, "controller/app.js"), "utf8");
+    deck = deck.replace("</body>", () => `<script>${app}</script></body>`);
+    cpSync(join(bundle, "controller"), join(out, "controller"), { recursive: true });
+  }
   writeFileSync(join(out, "deck.html"), deck);
-  cpSync(join(bundle, "controller"), controller, { recursive: true });
   return out;
 }
 
 if (import.meta.url === pathToFileURL(process.argv[1]).href) {
   const out = await pack(process.argv[2] && resolve(process.argv[2]));
-  console.log("Mac     ", join(out, "deck.html"));
-  console.log("Remote  ", join(out, "controller/index.html"));
+  console.log("Exported", join(out, "deck.html"));
 }

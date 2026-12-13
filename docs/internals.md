@@ -700,9 +700,10 @@ to the deck, so the window doubles as a remote. The exception is the chrome's
 own keys, which act on the window they were pressed in.
 
 **Controller assets.** The package build produces a single browser script
-for the host and phone. Every Typst bundle includes the same `controller/`
-files. The stage requests `controller/app.js` only on the first pairing
-action. The controller service worker caches the app within that directory,
+for the host and phone. With `remote: true`, Typst includes the pairing
+entry point and writes the reusable `controller/` files. Otherwise it skips
+both and leaves the local speaker port in place. The stage requests
+`controller/app.js` only on the first pairing action. The controller service worker caches the app within that directory,
 leaving the deck and speaker notes outside its scope.
 
 **Presenter connections.** The speaker popup and the phone share the

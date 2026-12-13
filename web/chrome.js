@@ -186,29 +186,6 @@ import { presenter, windowPorts } from "./presenter.js";
     button.setAttribute("aria-label", shown.dataset.title);
   };
 
-  // The controller and the stage use the same pairing and QR code. Loading
-  // it on demand keeps it out of the initial page and both speaker previews.
-  let showRemote;
-  const openRemote = () => {
-    const button = bar?.querySelector('[data-act="remote"]');
-    if (!button || button.disabled || black || document.querySelector("dialog[open]")) return;
-    if (window.vitRemote) {
-      showRemote ??= window.vitRemote.pairing(vit, button);
-      showRemote();
-      return;
-    }
-    button.disabled = true;
-    const script = document.createElement("script");
-    script.src = "controller/app.js";
-    script.onload = script.onerror = () => {
-      button.disabled = false;
-      if (window.vitRemote?.pairing) return openRemote();
-      script.remove();
-      window.alert("Remote unavailable. Check that controller/app.js is beside the deck, then try again.");
-    };
-    document.head.append(script);
-  };
-
   /* Everything of the chrome that this window has, wired and remembered. A
      window that has none of it (a preview inside the speaker view) gets a
      record of nothing, and the loops that walk the list skip it. */
@@ -233,7 +210,7 @@ import { presenter, windowPorts } from "./presenter.js";
         overview: () => { vit.mode = vit.mode === "overview" ? "present" : "overview"; },
         laser: toggleLaser,
         speaker: openSpeaker,
-        remote: openRemote,
+        remote: vit.pair,
         settings: () => toggleSettings(windowDocument),
         "clear-strokes": clearStrokes,
         full: toggleFullscreen,
@@ -1019,8 +996,6 @@ import { presenter, windowPorts } from "./presenter.js";
     l: toggleLaser,
     c: clearStrokes,
     s: openSpeaker,
-    r: openRemote,
-    R: openRemote,
     b: toggleBlack,
     ".": toggleBlack,
     "?": windowDocument => toggleHelp(windowDocument),
@@ -1069,7 +1044,7 @@ import { presenter, windowPorts } from "./presenter.js";
   const onKey = event => {
     if (event.metaKey || event.ctrlKey || event.altKey || typing(event.target)) return;
     const run = KEYS[event.key];
-    if (run === openRemote && event.repeat) return;
+    if (event.repeat && run === vit.pair) return;
     if (run) { event.preventDefault(); run(event.currentTarget); }
   };
 
@@ -1103,6 +1078,7 @@ import { presenter, windowPorts } from "./presenter.js";
       document.querySelector(".vit-speaker-body")?.content.querySelector(".vit-dl")?.remove();
     }
     document.addEventListener("fullscreenchange", syncTools);
+    if (vit.pair) KEYS.r = KEYS.R = vit.pair;
     bar = wireChrome(document).bar;
     /* every arrival anywhere, and the one departure that is real */
     for (const eventType of ["pointerover", "pointerleave"]) {

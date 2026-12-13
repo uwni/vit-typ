@@ -39,7 +39,7 @@ const copy = directory => {
 
 const options = directory => ({
   absWorkingDir: ROOT,
-  entryPoints: ["web/frames.js", "web/hoist.js", "web/runtime.js", "web/chrome.js", "web/deck.css"],
+  entryPoints: ["web/frames.js", "web/hoist.js", "web/runtime.js", "web/remote.js", "web/chrome.js", "web/deck.css"],
   bundle: true,
   loader: { ".html": "text" },
   outbase: ".",

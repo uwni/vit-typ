@@ -39,7 +39,7 @@
 /// own toolbar has none of them: it is a remote, and what the audience is shown
 /// is decided on the screen the audience is looking at. The runtime binds and
 /// refreshes whichever buttons it finds, so a toolbar is what it carries.
-#let bar(pdf: none, modes: true) = html.elem(
+#let bar(pdf: none, modes: true, remote: false) = html.elem(
   "div",
   attrs: (class: "vit-bar"),
   {
@@ -51,7 +51,7 @@
     _button("Laser pointer (l)", "laser", icon("laser"))
     if modes {
       _button("Speaker view (s)", "speaker", icon("notes"))
-      _button("Pair remote (r)", "remote", icon("phone"))
+      if remote { _button("Pair remote (r)", "remote", icon("phone")) }
     }
     _button("Settings (,)", "settings", icon("tune"))
     if pdf != none {

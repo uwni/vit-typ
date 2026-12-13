@@ -357,6 +357,11 @@
   /// layout's colours are Typst's.
   /// -> auto | str
   theme: auto,
+  /// Include the WebRTC controller and the pairing button in browser bundles.
+  /// Press `R` to pair a phone or tablet. The local speaker view (`S`) works
+  /// with either setting.
+  /// -> bool
+  remote: false,
   /// What the laser pointer is when a deck is opened: `ink`, the colour of the
   /// dot and of the tracer behind it, `size`, how wide the dot is, and `trail`,
   /// how long the tracer lasts, in milliseconds (`0` for none). The presenter can change all
@@ -371,6 +376,7 @@
   let _ = _checked(_pair(transition))
   _bezier(easing)
   assert(theme in (auto, "dark", "light"), message: "theme must be auto, \"dark\" or \"light\"")
+  assert(type(remote) == bool, message: "remote must be true or false")
   context {
     // How the pages under this deck turn, for both of its layouts.
     show: turning(transition)
@@ -476,9 +482,9 @@
         _grip("notes")
         _notes()
         let download = if pdf == none { none } else if pdf == auto { auto } else { pdf }
-        _bar(pdf: download)
+        _bar(pdf: download, remote: remote)
         _laser(trail: laser.trail)
-        _help(version: version, build: datetime.today().display())
+        _help(version: version, build: datetime.today().display(), remote: remote)
         _settings()
         _speaker(pdf: download)
         html.elem("script", "const vitMarks = " + json.encode(marks.table) + ";")
@@ -505,13 +511,15 @@
         html.script(read("web/hoist.min.js"))
         html.script(_tween.js)
         html.script(read("web/runtime.min.js"))
+        if remote { html.script(id: "vit-remote", read("web/remote.min.js")) }
         // the player's own chrome, written against the deck's surface alone
         html.script(id: "vit-chrome", read("web/chrome.min.js"))
       })
-      // One reusable controller for every deck. The player loads its pairing
-      // code from the same app.js only when the presenter presses R.
-      for file in ("index.html", "app.js", "sw.js", "manifest.webmanifest", "icon.svg") {
-        asset("controller/" + file, read("web/controller/" + file, encoding: none))
+      // The phone and stage share app.js. Omit the whole app unless requested.
+      if remote {
+        for file in ("index.html", "app.js", "sw.js", "manifest.webmanifest", "icon.svg") {
+          asset("controller/" + file, read("web/controller/" + file, encoding: none))
+        }
       }
       // The pictures the frames pass through (`passthrough`), each written
       // once, as it was given, as a file of the bundle beside the frames,

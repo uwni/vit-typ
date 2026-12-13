@@ -1589,4 +1589,4 @@
   ]
 }
 
-#deck(title: "vit: a tutorial", body)
+#deck(title: "vit: a tutorial", remote: true, body)
