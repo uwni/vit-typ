@@ -10,8 +10,7 @@
    The fixture run needs `typst` on PATH; if its packages live outside the
    default package directory, set TYPST_PACKAGE_PATH as for a manual build.
    Checking an existing deck never builds or compiles a document. A deck is
-   opened over HTTP, from a server started here: its page reads its frames'
-   files, which a browser allows only over HTTP(S). */
+   opened over HTTP by this suite. tests/remote.mjs exercises file URLs. */
 import { spawnSync } from "node:child_process";
 import { mkdtempSync, readdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";

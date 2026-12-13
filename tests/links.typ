@@ -3,8 +3,7 @@
 //
 //   typst compile --root . --features bundle,html -f bundle tests/links.typ out
 //
-// The package as built (`npm run build`), not typst/: only the build has the
-// scripts and the stylesheet beside lib.typ.
+// Test the freshly built release package.
 #import "../dist/0.1.0/lib.typ": *
 
 #let tile(fill) = box(width: 80pt, height: 80pt, fill: fill, radius: 6pt)

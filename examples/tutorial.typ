@@ -4,15 +4,15 @@
 //
 // One compile per format with (TYPST_PACKAGE_PATH=..) for the tween: the PDF,
 // and the deck for the browser, a bundle (index.html and one SVG per frame),
-// served over HTTP. The PDF goes beside the page, where its download button
+// opened locally or on a static site. The PDF goes beside the page, where its download button
 // looks for it.
 //
 //   typst compile --root . examples/tutorial.typ examples/tutorial/index.pdf
 //   typst compile --root . --features bundle,html -f bundle examples/tutorial.typ examples/tutorial
 //
 // Once published, replace the next line with #import "@preview/vit:0.1.0": *
-// Until then it is the package as built (`npm run build`), not typst/.
-#import "../dist/0.1.0/lib.typ": *
+// The package includes its browser files and can be imported directly.
+#import "../typst/lib.typ": *
 // Element animation, stepped or played, comes from tween, not from the deck.
 // compat.cetz is its layer for CeTZ: cetz.draw with `over(…)` allowed in place
 // of any argument. Once published: #import "@preview/tween:0.1.0": tween, waapi, compat

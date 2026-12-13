@@ -492,9 +492,7 @@
         // what the drawings declared about themselves, carried back out of the
         // frames they were written in: the deck emits them, and never reads them
         _tween.declarations()
-        // the paths are the package's: build.mjs (`npm run build`) puts web/
-        // minified beside this file in dist/<version>/, and this file compiles
-        // only from there
+        // The package includes the browser code alongside this file.
         //
         // The frames' drawings, asked for first (the one the deck opens on
         // before the rest) and put in as they come, each said with `vit:frame`
@@ -510,6 +508,11 @@
         // the player's own chrome, written against the deck's surface alone
         html.script(id: "vit-chrome", read("web/chrome.min.js"))
       })
+      // One reusable controller for every deck. The player loads its pairing
+      // code from the same app.js only when the presenter presses R.
+      for file in ("index.html", "app.js", "sw.js", "manifest.webmanifest", "icon.svg") {
+        asset("controller/" + file, read("web/controller/" + file, encoding: none))
+      }
       // The pictures the frames pass through (`passthrough`), each written
       // once, as it was given, as a file of the bundle beside the frames,
       // `assets/<name>`, which the browser puts into every drawing that shows it.

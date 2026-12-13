@@ -13,6 +13,7 @@
   ("l", "Laser pointer"),
   ("c", "Clear page strokes"),
   ("s", "Speaker view"),
+  ("r", "Pair or disconnect a remote"),
   ("b / .", "Black screen"),
   ("- / = / 0", "Slower / faster / normal speed"),
   (",", "Settings"),

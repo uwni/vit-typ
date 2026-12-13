@@ -49,7 +49,10 @@
       _button("Overview (o)", "overview", icon("grid"))
     }
     _button("Laser pointer (l)", "laser", icon("laser"))
-    if modes { _button("Speaker view (s)", "speaker", icon("notes")) }
+    if modes {
+      _button("Speaker view (s)", "speaker", icon("notes"))
+      _button("Pair remote (r)", "remote", icon("phone"))
+    }
     _button("Settings (,)", "settings", icon("tune"))
     if pdf != none {
       html.elem(

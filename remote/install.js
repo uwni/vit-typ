@@ -1,8 +1,11 @@
 import { controller } from "./controller.js";
 
-controller(window);
-const status = document.querySelector("#offline");
-async function install() {
+// A single classic script works from HTTPS and from a local file.
+export { pairing } from "./host.js";
+
+export async function install() {
+  controller(window);
+  const status = document.querySelector("#offline");
   if (location.protocol === "file:") {
     status.textContent = "Offline copy · No server needed";
     return;
@@ -14,11 +17,11 @@ async function install() {
     document.head.append(link);
   }
   try {
-    if (!navigator.serviceWorker.controller) await navigator.serviceWorker.register("./sw.js");
+    if (navigator.serviceWorker.controller?.scriptURL !== new URL("./sw.js", location.href).href)
+      await navigator.serviceWorker.register("./sw.js");
     await navigator.serviceWorker.ready;
     status.textContent = "Ready offline · Add to Home Screen for your next talk";
   } catch {
     status.textContent = "Offline setup unavailable. Open the controller over HTTPS to install it.";
   }
 }
-install();

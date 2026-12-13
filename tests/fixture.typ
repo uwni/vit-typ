@@ -4,8 +4,7 @@
 // with a transition of its own.
 //
 //   typst compile --root . --features bundle,html -f bundle tests/fixture.typ out
-// The package as built (`npm run build`), not typst/: only the build has the
-// scripts and the stylesheet beside lib.typ.
+// Test the freshly built release package.
 #import "../dist/0.1.0/lib.typ": *
 #import "@local/tween:0.1.0": tween, waapi
 

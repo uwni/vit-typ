@@ -1,12 +1,8 @@
-/* The package, as Typst will import it: dist/<version>/, the version read from
-   typst/typst.toml. The two sources are the package's two halves: typst/, what
-   runs when a document compiles, is copied in as it is, with the README and the
-   LICENSE; web/, what runs in the browser, is minified into web/ beside it,
-   which is where lib.typ reads it from. So typst/lib.typ does not compile in
-   place. Only the copy in dist/ has web/ next to it.
-
+/* Maintainer build. A user imports the complete package with Typst.
+   Build fresh browser files for tests in dist/<version>, and on an explicit
+   build also refresh the copy shipped with the source package in typst/web.
    Each entry has a separate output. Chrome bundles the presenter UI that
-   it shares with the optional phone controller. The stylesheet keeps every
+   it shares with the phone controller. The stylesheet keeps every
    `var(--vit-…)`, which lib.typ reads back out of it.
 
    Then the API reference, docs/api.pdf, which tidy reads out of typst/lib.typ's
@@ -16,6 +12,7 @@
      node build.mjs --watch    both, again on every save (the reference by
                                `typst watch`, which knows what it read) */
 import * as esbuild from "esbuild";
+import { buildController } from "./remote/build.mjs";
 import { execFileSync, spawn } from "node:child_process";
 import { cpSync, readFileSync, rmSync, watch } from "node:fs";
 import { basename, dirname, join } from "node:path";
@@ -36,7 +33,7 @@ export const version = () => {
 export const output = () => join(ROOT, "dist", version());
 
 const copy = directory => {
-  cpSync(TYPST, directory, { recursive: true, filter: source => basename(source) !== ".DS_Store" });
+  cpSync(TYPST, directory, { recursive: true, filter: source => source !== join(TYPST, "web") && basename(source) !== ".DS_Store" });
   for (const name of ["README.md", "LICENSE"]) cpSync(join(ROOT, name), join(directory, name));
 };
 
@@ -54,12 +51,16 @@ const options = directory => ({
   logLevel: "warning",
 });
 
+const browser = directory => Promise.all([
+  esbuild.build(options(directory)), buildController(join(directory, "web/controller")),
+]);
+
 /* from nothing, so a file gone from typst/ or web/ is gone from the package */
 export const build = async () => {
   const directory = output();
   rmSync(directory, { recursive: true, force: true });
   copy(directory);
-  await esbuild.build(options(directory));
+  await browser(directory);
   return directory;
 };
 
@@ -69,11 +70,23 @@ export const docs = () => execFileSync("typst", ["compile", ...DOCS], { stdio: "
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const directory = await build();
+  const publish = () => cpSync(join(directory, "web"), join(TYPST, "web"), { recursive: true });
+  publish();
   console.log("built " + directory);
   if (process.argv.includes("--watch")) {
-    const context = await esbuild.context({ ...options(directory), logLevel: "info" });
-    await context.watch();
+    let pending;
+    const refresh = () => {
+      clearTimeout(pending);
+      pending = setTimeout(async () => {
+        try {
+          await browser(directory);
+          publish();
+        } catch (error) { console.error(error); }
+      }, 80);
+    };
+    for (const folder of ["web", "remote"]) watch(join(ROOT, folder), { recursive: true }, refresh);
     watch(TYPST, { recursive: true }, (_, file) => {
+      if (file?.split(/[\\/]/)[0] === "web") return;
       copy(directory);
       console.log("copied typst/" + (file ?? ""));
     });

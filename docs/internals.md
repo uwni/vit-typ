@@ -110,8 +110,15 @@ document as its drawing comes in, renumbered to where their groups are then,
 whatever has come before it. tween is told nothing about frames. The first
 drawing in writes its `viewBox`, the stage's proportions (`--vit-width`,
 `--vit-height`), in front of the stylesheet, so the speaker view's copy of the
-stylesheet has them too. A browser lets a page read the files beside it only
-over HTTP(S), so a deck is served, not opened from `file://`.
+stylesheet has them too.
+
+**Local files.** A hosted deck uses `fetch`. On `file://`, `web/local.js`
+asks the presenter to choose the compiled directory. It retains just the
+`File` objects named by the frame paths and picture table. The same loading
+queue reads their text on demand. Each local speaker preview requests the
+files from the main window over a private `MessageChannel`. The main window
+checks the requesting frame against the two live previews before replying.
+No folder selection or file handles travel over WebRTC.
 
 **Every drawing keeps its own names.** A drawing is a document of its own, and
 Typst names what it defines (a glyph, a clip, a pattern) after its content, so
@@ -691,6 +698,12 @@ the same elements, cloned, so there is no second copy of the markup to keep in
 sync. Keys work the same way: every key the speaker view receives is forwarded
 to the deck, so the window doubles as a remote. The exception is the chrome's
 own keys, which act on the window they were pressed in.
+
+**Controller assets.** The package build produces a single browser script
+for the host and phone. Every Typst bundle includes the same `controller/`
+files. The stage requests `controller/app.js` only on the first pairing
+action. The controller service worker caches the app within that directory,
+leaving the deck and speaker notes outside its scope.
 
 **Presenter connections.** The speaker popup and the phone share the
 presenter in `web/presenter.js`. Both ends implement `send(message)` and

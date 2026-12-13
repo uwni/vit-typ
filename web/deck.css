@@ -933,3 +933,25 @@ body.vit-black > * {
 .vit-settings input:disabled {
   opacity: 0.45;
 }
+
+/* Local bundles need a folder selection before the first frame can load. */
+.vit-local {
+  width: min(420px, 92vw);
+  border: 1px solid var(--vit-line);
+  border-radius: 18px;
+  padding: 28px;
+  background: var(--vit-panel);
+  color: var(--vit-foreground);
+  font: 16px/1.5 system-ui, sans-serif;
+}
+.vit-local::backdrop { background: var(--vit-background); }
+.vit-local b { color: var(--vit-accent); font-size: 24px; letter-spacing: -.06em; }
+.vit-local h1 { font-size: 22px; margin: 16px 0 6px; }
+.vit-local p { color: var(--vit-foreground-secondary); margin: 0 0 22px; }
+.vit-local button {
+  width: 100%; border: none; border-radius: 10px; padding: 12px;
+  background: var(--vit-accent); color: var(--vit-on-accent);
+  font: inherit; font-weight: 600; cursor: pointer; overflow-wrap: anywhere;
+}
+.vit-local [role=status] { margin: 14px 0 0; font-size: 14px; }
+.vit-local [role=status]:empty { display: none; }

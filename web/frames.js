@@ -1,3 +1,5 @@
+import { localFiles } from "./local.js";
+
 /* ── the frames' drawings ─────────────────────────────────────────────
    In the browser a deck is a bundle, written by one compile: this document,
    and one SVG per frame (frames/<page>.<frame>.svg), each a page that Typst
@@ -9,8 +11,8 @@
    moved into elements of their own (hoist.js) and named for View Transitions,
    and its states are stepped node by node. So each file is read as text and
    parsed by the HTML parser, as an <svg> written inline would be. A browser
-   lets a page read another file only over HTTP(S); from file:// it refuses,
-   and the deck says so in the console.
+   lets a page fetch the other files over HTTP(S). From file:// the presenter
+   chooses the bundle directory once to give the browser access.
 
    What is shown first is asked for first. The page the address names (`#3`
    and `#3.4` both name the third, as the runtime reads them) is asked for on
@@ -173,8 +175,7 @@
   const failed = error => {
     if (reported) return;
     reported = true;
-    console.error(`[vit] a frame's drawing did not load (${error.message}). `
-      + "The deck reads its frames from the files beside it, which a browser allows only over HTTP(S): serve the directory, for example with `python3 -m http.server`.");
+    console.error(`[vit] a frame's drawing did not load (${error.message}). Check the bundle's frames and assets.`);
   };
 
   /* The files on their way: the needed ones, and of the rest only `SOME` at a
@@ -189,11 +190,19 @@
   // Retain their names for links and the same asynchronous insertion order.
   const archive = document.getElementById("vit-archive");
   const packed = archive && JSON.parse(archive.textContent);
-  const text = (path, needed) => packed ? Promise.resolve(packed[path])
-    : fetch(path, { priority: needed ? "high" : "low" }).then(response => {
+  let local;
+  if (!packed && location.protocol === "file:") {
+    const paths = new Set(pages.map(page => page.dataset.src));
+    for (const name of Object.values(vitPictures).flat()) paths.add("assets/" + name);
+    local = localFiles(paths);
+  }
+  const text = async (path, needed) => {
+    if (packed) return packed[path];
+    if (local) return (await local).get(path).text();
+    const response = await fetch(path, { priority: needed ? "high" : "low" });
     if (!response.ok) throw new Error(`${path}: ${response.status} ${response.statusText}`);
     return response.text();
-  });
+  };
 
   /* The pictures the frames pass through (`passthrough`) are files of the
      bundle beside them, `assets/<name>`, and part of every drawing that shows
@@ -251,6 +260,7 @@
   if (pages.length) ask(opening, true);
 
   window.vitFrames = {
+    local,
     arrived: frame => !!inserted[frame],
     put,
     need: frame => put(frame) ? Promise.resolve() : new Promise(resolve => {

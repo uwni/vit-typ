@@ -40,28 +40,21 @@ navigates, tidies the DOM once at load, and hands the browser two states.
 
 ## Use
 
-vit is not on Typst Universe yet, so clone the repository and build the package:
+Compile a presentation with **Typst alone**. The package includes the
+player, speaker view, pairing code and phone controller. No Node.js,
+npm, postprocessing or local web server is required to present.
 
-```sh
-npm install && npm run build
-```
-
-The build writes `dist/<version>/`, with the version read from
-`typst/typst.toml`. It copies `typst/` (the code that runs when a document
-compiles) as is, and minifies `web/` (the code that runs in the browser) with
-esbuild into `web/` next to `lib.typ`. That directory is the complete package.
-`typst/lib.typ` does not compile in place, and `dist/` is not committed, so you
-need to run the build first, and again after changing a source
-(`npm run watch` rebuilds on save).
-
-Then import the built `lib.typ` by path, or link `dist/` as a local package
-(`<typst packages dir>/local/vit` → `dist`) and import `@local/vit:0.1.0`:
+Until vit is on Typst Universe, you can import the `typst/` directory in
+this checkout relative to your source, as in `examples/tutorial.typ`.
 
 ```typst
-#import "../dist/0.1.0/lib.typ": *   // once published: "@preview/vit:0.1.0"
+#import "../typst/lib.typ": *
 ```
 
-vit imports `@local/tween:0.1.0`. Put that package in
+For an installed package, put the contents of `typst/` in
+`<packages>/local/vit/0.1.0/` and import `@local/vit:0.1.0`.
+
+vit imports the Typst package `@local/tween:0.1.0`. Put it in
 `<packages>/local/tween/0.1.0/` and point Typst at the directory containing
 `local/`:
 
@@ -69,8 +62,7 @@ vit imports `@local/tween:0.1.0`. Put that package in
 export TYPST_PACKAGE_PATH=/path/to/packages
 ```
 
-Typst and `npm test` use this path for local packages; `tween` stays an
-`@local` import.
+The default Typst package directory works without this environment variable.
 
 Element animation is a separate package: [`tween`](packages/tween) handles N
 states of one drawing and the browser moving between them. It has no notion of
@@ -88,27 +80,28 @@ subfiles cannot be imported:
 #import "@preview/tween:0.1.0": compat
 ```
 
-One compile per format, from the same file:
+From the repository root, compile the browser version and optionally the PDF.
 
 ```sh
-typst compile --root . examples/tutorial.typ examples/tutorial/index.pdf
-typst compile --root . --features bundle,html -f bundle examples/tutorial.typ examples/tutorial
+typst c --root . --features bundle,html -f bundle examples/tutorial.typ examples/tutorial
+typst c --root . examples/tutorial.typ examples/tutorial/index.pdf
 ```
 
-The second writes a directory: `index.html`, the player, and `frames/`, one SVG
-per frame (`frames/<page>.<frame>.svg`), each a whole page as Typst laid it out.
-Serve the directory over HTTP (any static server, `python3 -m http.server` will
-do): the page reads its frames from the files beside it, which a browser does
-not allow from `file://`. The frame the deck opens on is asked for first, and
-the deck is up as soon as it has arrived, whichever page the address names;
-the rest follow, the nearest first, while the browser is idle (and one at
-least every tenth of a second if it never is). The PDF beside the page
-with the same name, `index.pdf`, is what the toolbar's download button offers.
+Open `examples/tutorial/index.html` in Chrome. For a local file, choose
+the **tutorial** folder when prompted. This gives the browser access to
+the slide drawings under `frames/` and any pictures under `assets/`.
+The speaker window reuses that selection. For a hosted talk, keep the
+bundle together on a static site. The browser loads the drawings directly
+and skips the folder prompt. Keep `index.html` private if its notes are
+private. The toolbar looks for a handout named `index.pdf` beside it.
+
+Press **S** for the speaker view or **R** to [pair a remote](#remote-control).
+The same compile writes the reusable phone app under `controller/`.
 
 ## Quick start
 
 ```typst
-#import "@preview/vit:0.1.0": *
+#import "@local/vit:0.1.0": *
 
 #let body = {
   slide[
@@ -477,6 +470,7 @@ object handles motion inside itself.
 | `b` / `.` | Black screen; the same key, or `Esc`, brings the page back |
 | `-` / `=` / `0` | Slower / faster / reset (a factor on every duration, kept in `localStorage`) |
 | `s` | Speaker view |
+| `r` | Pair or disconnect a remote |
 | `,` | Settings: speed, laser colour and size, tracer length and mode, theme. Preferences are stored per presenter in `localStorage`, never in the file |
 | `?` | The key table |
 | Wheel | Next / previous page: one notch per page with a mouse, one gesture (inertia included) per page on a trackpad; in the overview it scrolls the grid |
@@ -538,28 +532,27 @@ pointer (a touchscreen) it stays visible. Its PDF button is a real
 `<a download target="_blank">`, so it never navigates the deck away
 mid-presentation.
 
-### Remote control prototype
+### Remote control
 
-Run `npm install` and `npm run remote` in the repository. Open
-`dist/remote/deck.html` directly in Chrome, press **R**, and choose
-**Try on this Mac**. A second window runs the phone UI over a real WebRTC
-data channel. The windows exchange pairing codes automatically for this
-rehearsal. **S** opens the live speaker view, which can stay open alongside
-the remote. Open it before you start drawing so its previews have time to load.
+Press **R** in any compiled deck and choose **Try on this Mac**.
+A second window runs the phone UI over a real WebRTC data channel.
+The windows exchange pairing codes automatically for this rehearsal.
+**S** opens the live speaker view, which can stay open alongside the
+remote. Open it before you start drawing so its previews have time to load.
 
-The command uses the tutorial by default. To pack another talk, build vit
-from this branch, recompile your bundle, then run
-`npm run remote -- path/to/bundle`. The output includes the SVG frames and
-passthrough pictures. Keep the resulting HTML private if it contains private
-notes. It omits the PDF download. Ordinary bundles still load over HTTP.
+The player loads `controller/app.js` the first time you press **R** or
+click the phone icon. Keep the `controller/` directory beside `index.html`.
 
 #### Pair a phone or tablet
 
-1. Prepare **only** `dist/remote/controller/` on a trusted HTTPS origin.
-   Open it in Safari, add it to the Home Screen, and launch it once while
+1. Open the reusable `controller/` app on a trusted HTTPS site. A hosted
+   deck at `https://example.org/talk/` provides it at
+   `https://example.org/talk/controller/`. For a private talk, only the
+   contents of `controller/` need to be hosted for installation.
+   In Safari, add it to the Home Screen and launch it once while
    online. Wait for **Ready offline** and check it reopens offline before
    the talk. The controller is reusable across decks. On a desktop browser
-   you can also open its standalone `index.html` directly.
+   you can also open `controller/index.html` directly.
 2. Put both devices on a network that allows them to reach each other. Press
    **R** on the Mac. In the controller choose **Scan Mac code**, then choose
    **Scan reply** on the Mac and show it the phone screen. Use **Pair without
@@ -589,10 +582,6 @@ its own settings. Presentation controls work without an internet connection,
 a signaling service, STUN servers or TURN relays. Installing or updating the
 web app uses HTTPS. Isolated guest Wi-Fi, blocked local discovery or a
 suspended mobile browser can interrupt the direct link.
-
-Run `npm run test:remote` for two independent Chromium profiles, QR camera
-simulation, streamed pen and orientation samples, and an offline relaunch.
-Use `npm run test:remote -- --shots` to save screenshots under `dist/remote/`.
 
 ## Limitations
 
@@ -654,6 +643,21 @@ costs on top is the content's own. The details are in
 Typst's SVG export outputs glyph outlines, so rendering is Typst's own, and
 `tools/verify.mjs` compares the PDF and the browser page by page.
 
+## Building the package
+
+For maintainers changing the browser code, run `npm install` and
+`npm run build` in the checkout. This refreshes the shipped assets in
+`typst/web/`, builds the release package under `dist/<version>/`, and
+regenerates `docs/api.pdf`. Use `npm run watch` while editing.
+Recompile the tutorial with the commands above to update the live demo.
+
+`npm run test:remote` compiles the tutorial in an isolated directory
+with an empty PATH, opens the output directly in two Chromium profiles
+and tests QR pairing, pen and orientation input, static hosting and
+offline relaunch. Add `-- --shots` for screenshots under `dist/remote/`.
+The optional `npm run remote` makes a single-file copy of an existing
+demo for distribution, embedding all frames and omitting the handout link.
+
 ## Files
 
 ```
@@ -664,6 +668,8 @@ typst/elements.typ  what a document writes: slide (and its frames, each a page a
 typst/compose.typ   frames and drawings from parts: reveal, build, layers, and what a stack of layers recorded
 typst/player.typ    the player (the bundle's HTML: stylesheet, tables, chrome, scripts) and deck
 typst/chrome/       the player's own markup, in Typst: bar, desk (rail, pane, notes), help, icons, laser, settings, speaker
+typst/web/          prebuilt player assets and reusable controller included in the package
+web/local.js        local folder selection for file URLs and the two live speaker previews
 web/frames.js       puts the frames' drawings into the page: the one the deck opens on first, a needed one as soon as its file comes, the rest nearest the stage first while the browser is idle (one at least every tenth of a second if it never is), each with its ids prefixed by its frame; window.vitFrames and vit:frame
 web/hoist.js        as each drawing comes in, makes every region's element from the vitRegions table and moves the region's group out of the page SVG into it: measures nothing
 web/deck.css        page SVG layout, the three modes, toolbar and laser (the effects are written by transitions.typ)

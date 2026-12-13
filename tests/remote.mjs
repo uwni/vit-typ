@@ -1,15 +1,25 @@
 /* Two separate browser profiles. No signaling or HTTP server even for the
    initial load. Feed the actual QR pixels to the other browser as a camera. */
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { execFileSync } from "node:child_process";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { delimiter, join, resolve } from "node:path";
 import { tmpdir } from "node:os";
 import { pathToFileURL } from "node:url";
 import { pack } from "../remote/pack.mjs";
 import { open } from "./cdp.mjs";
 import { serve } from "./serve.mjs";
 
-const out = await pack(undefined, mkdtempSync(join(tmpdir(), "vit-remote-")));
+// Model a deck author with just a copy of the package, a .typ and Typst.
+// No build step, JS dependencies, checkout-relative resources or postprocessor.
+const scratch = mkdtempSync(join(tmpdir(), "vit-remote-"));
+const out = join(scratch, "slides");
+cpSync("typst", join(scratch, "typst"), { recursive: true });
+cpSync("examples/tutorial.typ", join(scratch, "examples/tutorial.typ"));
+const typst = process.env.PATH.split(delimiter).map(dir => resolve(dir, "typst")).find(existsSync);
+execFileSync(typst, ["c", "--root", ".", "--features", "bundle,html", "-f", "bundle", "examples/tutorial.typ", "slides"],
+  { cwd: scratch, env: { ...process.env, PATH: "" } });
+console.log("Compiled a fresh bundle with Typst alone.");
 if (process.argv.includes("--shots")) mkdirSync("dist/remote", { recursive: true });
 const file = path => pathToFileURL(join(out, path)).href;
 const requests = [];
@@ -101,15 +111,23 @@ try {
   phone = await open({ port: 9552 });
   await phone.send("Emulation.setDeviceMetricsOverride", { width: 390, height: 844, mobile: true, deviceScaleFactor: 1 });
   await Promise.all([monitor(mac), monitor(phone)]);
-  await Promise.all([mac.goto(file("deck.html")), phone.goto(file("controller/index.html"))]);
+  await Promise.all([mac.goto(file("index.html")), phone.goto(file("controller/index.html"))]);
+  await wait(mac, 'document.querySelector(".vit-local input")');
+  await shot(mac, "folder");
+  const { root } = await mac.send("DOM.getDocument");
+  const { nodeId } = await mac.send("DOM.querySelector", { nodeId: root.nodeId, selector: ".vit-local input" });
+  await mac.send("DOM.setFileInputFiles", { files: [join(out, "controller")], nodeId });
+  await wait(mac, 'document.querySelector(".vit-local [role=status]")?.textContent.includes("Missing")');
+  await mac.send("DOM.setFileInputFiles", { files: [out], nodeId });
   await wait(mac, 'window.vit && document.querySelector("[data-act=remote]")');
+  assert.ok(await mac.evaluate('return !window.vitRemote && document.querySelector(".vit-dl")?.href.endsWith("index.pdf")'));
   await wait(phone, 'document.querySelector(".scan")');
   const pages = await mac.evaluate('await vitFrames.all(); return vit.pages');
   await mac.send("Input.dispatchKeyEvent", { type: "keyDown", key: "r" });
   await wait(mac, 'document.querySelector(".code:not([hidden])")');
   await shot(mac, "offer");
   await shot(phone, "ready");
-  console.log("Standalone deck and controller loaded. Reading offer…");
+  console.log("Local bundle and controller loaded. Reading offer…");
   await scan(mac, phone);
   await wait(phone, 'document.querySelector(".code:not([hidden])")');
   await shot(phone, "reply");
@@ -301,7 +319,28 @@ try {
   await mac.evaluate('popup.close()');
   await wait(mac, 'document.querySelector("[data-act=remote]").ariaPressed === "false"');
   assert.deepEqual(requests, []);
-  console.log("Standalone rehearsal window controls the deck.");
+  console.log("Rehearsal window controls the deck.");
+
+  // Optional legacy export works from a single file without controller/app.js alongside.
+  const standalone = await pack(out, join(scratch, "packed"));
+  await mac.goto(pathToFileURL(join(standalone, "deck.html")).href);
+  await wait(mac, 'window.vit && window.vitRemote && !document.querySelector(".vit-dl")');
+  await click(mac, "[data-act=remote]");
+  await wait(mac, 'document.querySelector(".demo")?.offsetWidth > 0');
+  assert.deepEqual(requests, []);
+
+  // A hosted bundle uses the same entry point, and downloads the QR code
+  // library on first use only. The handout link must remain intact.
+  server = await serve(out);
+  await mac.goto(server.url());
+  await wait(mac, 'window.vit && document.querySelector(".vit-dl")');
+  assert.ok(!requests.includes(server.url("controller/app.js")));
+  await click(mac, "[data-act=remote]");
+  await wait(mac, 'document.querySelector(".demo")?.offsetWidth > 0');
+  assert.equal(requests.filter(url => url === server.url("controller/app.js")).length, 1);
+  await server.close();
+  server = null;
+  console.log("Packed and hosted players both support pairing.");
 
   // Separate install test. Only serve public files, then remove that origin.
   server = await serve(join(out, "controller"));
@@ -320,5 +359,5 @@ try {
   mac.close();
   phone?.close();
   await server?.close();
-  rmSync(out, { recursive: true, force: true });
+  rmSync(scratch, { recursive: true, force: true });
 }

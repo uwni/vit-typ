@@ -1,7 +1,5 @@
-/* A directory over HTTP, for a browser to open. A deck in the browser is a
-   bundle (index.html and one SVG per frame), and its page reads the frames
-   from the files beside it, which a browser allows only over HTTP(S): from
-   file:// it refuses. Nothing here is specific to vit, and nothing is
+/* A directory over HTTP, for a browser to open. Hosted decks load the frames
+   from the files beside them. Nothing here is specific to vit, and nothing is
    installed. Symbolic links are followed, so a page written into a directory
    of its own can be served beside a bundle's frames. */
 import { createServer } from "node:http";
