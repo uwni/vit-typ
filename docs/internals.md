@@ -652,8 +652,8 @@ mode the empty layer is already present before a view transition captures it,
 so even a first stroke on an empty page can appear during that transition.
 `vit:move-begin` selects the requested page before the capture, avoiding the
 old `vit.index` during its pending update. The speaker window's parent SVG
-copies the same page's lines and receives the same point appends; no iframe
-DOM access or per-point messages are needed. A transparent parent hit surface
+copies the same page's lines and receives the same point appends without
+accessing the iframe DOM. A transparent parent hit surface
 over the current preview supplies touch gestures while its iframe remains
 non-interactive; it is enabled only for the active persistent ink tool.
 
@@ -692,8 +692,26 @@ sync. Keys work the same way: every key the speaker view receives is forwarded
 to the deck, so the window doubles as a remote. The exception is the chrome's
 own keys, which act on the window they were pressed in.
 
-Its two previews are this same document in windows whose names say what they
-are, `vit-mirror` and `vit-mirror-ahead`. That is how each knows to present and
+**Presenter connections.** The speaker popup and the phone share the
+presenter in `web/presenter.js`. Both ends implement `send(message)` and
+`receive(handler)`. Passing `null` removes the receiver. The stage attaches
+with `vit.connect(port)` and gets back a disconnect function. The popup
+uses two private event targets in the two windows. Its events arrive
+synchronously, so a pen point lands in both SVGs in one task. The remote's
+`rtcPort` encodes the same messages as UTF-8 JSON on an ordered, reliable
+data channel, splitting large messages into 12 KiB parts.
+
+The stage publishes the position, pace, elapsed time and tool state. The
+local window also drives its two live frames from the move events. The
+remote receives plain text and a JPEG for each of the current and next
+positions. It sends a normalized position for each pen sample, tagged with
+the slide label to reject late input. The stage appends immediately to the
+same ink layer used by local input. The phone displays its own stroke until
+the stage returns the completed polylines and acknowledges the lift.
+Changing pages or reconnecting restores that page's ink from the stage.
+
+The speaker's two previews load this same document in windows named
+`vit-mirror` and `vit-mirror-ahead`. That is how each knows to present and
 to drop the rail and the toolbar, and how one of them knows it is not a mirror.
 
 The one showing the current page is a mirror: it plays the page change out,
@@ -723,10 +741,9 @@ way, which is the noise of two windows sampled at different frames.
 `vit:move-here` is where the deck _is_, and it corrects the preview when a move
 was overtaken by the next one: `begin` is a prediction, `here` is the fact.
 
-The counter and the progress bar are drawn from the same two events, so they run
-ahead of the audience by that much. That is intended, and it is different from a
-picture running ahead: an early number is read as a number, but an early picture
-is read as the screen.
+The counter and progress bar in both controllers follow the position
+published by the stage on `vit:drawn`. This keeps the displayed number and
+the slide label attached to pen samples in sync.
 
 **When the toolbar is out.** At the desk and in the overview it is furniture and
 stays visible. Over a page being shown it is chrome and should not cover the

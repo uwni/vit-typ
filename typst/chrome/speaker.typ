@@ -12,20 +12,7 @@
 #import "bar.typ": bar
 
 #let speaker(pdf: none) = html.template(class: "vit-speaker-body", {
-  html.div(class: "prog", html.i(""))
-  html.header({
-    html.b("")
-    html.span("")
-    html.time(title: "Time the talk from now", "00:00")
-  })
-  html.main({
-    html.iframe(class: "vit-mirror", name: "vit-mirror", "")
-    html.div(class: "vit-notes", "")
-  })
-  html.aside({
-    html.small("Next")
-    html.iframe(class: "vit-mirror", name: "vit-mirror-ahead", "")
-  })
-  // a remote, not a second set of controls for the audience's screen
+  html.iframe(class: "vit-mirror", name: "vit-mirror", "")
+  html.iframe(class: "vit-mirror", name: "vit-mirror-ahead", "")
   bar(pdf: pdf, modes: false)
 })

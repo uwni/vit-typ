@@ -1,0 +1,53 @@
+.vit-pair {
+  --blue: #a6c7ff;
+  --muted: #a5afc3;
+  --border: #323b4d;
+  box-sizing: border-box;
+  font: 400 16px/1.45 -apple-system, BlinkMacSystemFont, system-ui, sans-serif;
+  text-align: center;
+  color: #f4f6fa;
+  background: #141a25;
+  border: 1px solid var(--border);
+  border-radius: 22px;
+  width: min(420px, 94vw);
+  padding: 20px 24px;
+  color-scheme: dark;
+}
+.vit-pair::backdrop { background: #050910bd; backdrop-filter: blur(6px); }
+.vit-pair [hidden] { display: none !important; }
+.vit-pair .pair-top { display: flex; justify-content: space-between; align-items: center; color: var(--muted); }
+.vit-pair b { color: var(--blue); font-size: 23px; font-weight: 750; letter-spacing: -.06em; }
+.vit-pair h1 { font-size: 25px; letter-spacing: -.035em; line-height: 1.15; margin: 18px 0 10px; }
+.vit-pair p { margin: 8px 0; font-size: 15px; color: var(--muted); }
+.vit-pair .art { margin: 20px auto; }
+.vit-pair .art:has(video:not([hidden])) > :not(video) { display: none; }
+.vit-pair .code, .vit-pair video {
+  display: block; width: min(100%, 42svh); margin: auto; aspect-ratio: 1;
+  border-radius: 12px; background: white; object-fit: cover;
+}
+.vit-pair video { background: #0d1016; }
+.vit-pair .devices svg { width: 85%; max-height: 28svh; }
+.vit-pair .notice { color: #ffd291; font-size: 14px; overflow-wrap: anywhere; }
+.vit-pair button {
+  display: block; width: 100%; background: #222c3e; border-radius: 12px; border: 0;
+  color: var(--blue); font: 600 16px/1.2 system-ui, sans-serif; min-height: 46px; cursor: pointer;
+  touch-action: manipulation;
+}
+.vit-pair button:active { opacity: .76; }
+.vit-pair .primary { margin: 16px 0 0; color: #0f1d34; background: var(--blue); min-height: 52px; }
+.vit-pair .dismiss { width: 36px; min-height: 36px; border-radius: 50%; color: #e5e9f0; }
+.vit-pair details { margin-top: 12px; text-align: left; }
+.vit-pair summary { text-align: center; padding: 9px; cursor: pointer; font-size: 14px; color: var(--blue); }
+.vit-pair label { display: block; padding: 12px 0; font-size: 14px; color: var(--muted); }
+.vit-pair textarea {
+  width: 100%; margin: 6px 0; background: #0d1016; border: 1px solid var(--border); border-radius: 6px;
+  color: white; padding: 8px; box-sizing: border-box; font-size: 16px; resize: vertical;
+}
+.vit-pair .reset { margin: 10px 0 0; }
+.vit-pair .demo { display: none; }
+.vit-pair:has(.code:not([hidden])):has(video[hidden]) .demo { display: block; margin-top: 10px; }
+@media (max-height: 740px) {
+  dialog.vit-pair { padding-block: 12px; }
+  dialog.vit-pair h1 { margin-top: 6px; }
+  dialog.vit-pair .art, dialog.vit-pair details { margin-block: 8px; }
+}

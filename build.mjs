@@ -5,9 +5,8 @@
    which is where lib.typ reads it from. So typst/lib.typ does not compile in
    place. Only the copy in dist/ has web/ next to it.
 
-   Each source is transformed on its own, not bundled: every script is one
-   IIFE, and the scripts share nothing but `window.vit`, the DOM and
-   `vitMarks`, so names at the top level are kept. The stylesheet keeps every
+   Each entry has a separate output. Chrome bundles the presenter UI that
+   it shares with the optional phone controller. The stylesheet keeps every
    `var(--vit-…)`, which lib.typ reads back out of it.
 
    Then the API reference, docs/api.pdf, which tidy reads out of typst/lib.typ's
@@ -44,6 +43,8 @@ const copy = directory => {
 const options = directory => ({
   absWorkingDir: ROOT,
   entryPoints: ["web/frames.js", "web/hoist.js", "web/runtime.js", "web/chrome.js", "web/deck.css"],
+  bundle: true,
+  loader: { ".html": "text" },
   outbase: ".",
   outdir: directory,
   outExtension: { ".js": ".min.js" },

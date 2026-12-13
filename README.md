@@ -538,6 +538,62 @@ pointer (a touchscreen) it stays visible. Its PDF button is a real
 `<a download target="_blank">`, so it never navigates the deck away
 mid-presentation.
 
+### Remote control prototype
+
+Run `npm install` and `npm run remote` in the repository. Open
+`dist/remote/deck.html` directly in Chrome, press **R**, and choose
+**Try on this Mac**. A second window runs the phone UI over a real WebRTC
+data channel. The windows exchange pairing codes automatically for this
+rehearsal. **S** opens the live speaker view, which can stay open alongside
+the remote. Open it before you start drawing so its previews have time to load.
+
+The command uses the tutorial by default. To pack another talk, build vit
+from this branch, recompile your bundle, then run
+`npm run remote -- path/to/bundle`. The output includes the SVG frames and
+passthrough pictures. Keep the resulting HTML private if it contains private
+notes. It omits the PDF download. Ordinary bundles still load over HTTP.
+
+#### Pair a phone or tablet
+
+1. Prepare **only** `dist/remote/controller/` on a trusted HTTPS origin.
+   Open it in Safari, add it to the Home Screen, and launch it once while
+   online. Wait for **Ready offline** and check it reopens offline before
+   the talk. The controller is reusable across decks. On a desktop browser
+   you can also open its standalone `index.html` directly.
+2. Put both devices on a network that allows them to reach each other. Press
+   **R** on the Mac. In the controller choose **Scan Mac code**, then choose
+   **Scan reply** on the Mac and show it the phone screen. Use **Pair without
+   a camera** on both devices to exchange the two codes as text instead.
+   Pair before projecting and only accept a reply from your own device.
+3. Choose **Present**. Use the arrows to move by step or tap the page number
+   to jump. Tap the timer to restart it. **Blackout** and **Restore** affect
+   the audience's screen. **End** disconnects the phone. On the Mac, press
+   **R** again to disconnect.
+
+Drag on the current slide to point. A pen draws immediately when the browser
+reports it as a pen. Select **Draw** to draw with a finger or mouse too.
+**Clear** removes the current page's ink. Strokes stay on the Mac for this
+session and come back when you revisit the page. Pressure and tilt do not
+change line width.
+
+On a phone with motion sensors, tap **Enable tilt** if shown and grant access.
+Keep the phone roughly flat with its top edge facing the screen. Press
+**Hold to aim** and turn or lift that edge to steer the laser. Release to
+hide it. Each press starts at the centre. The phone sends the position of
+the dot and keeps the sensor readings local.
+
+The remote shows still previews, plain-text notes and a round-trip time in
+milliseconds. This measures a ping through the data channel and excludes
+display latency. The **S** window keeps live animations, clickable notes and
+its own settings. Presentation controls work without an internet connection,
+a signaling service, STUN servers or TURN relays. Installing or updating the
+web app uses HTTPS. Isolated guest Wi-Fi, blocked local discovery or a
+suspended mobile browser can interrupt the direct link.
+
+Run `npm run test:remote` for two independent Chromium profiles, QR camera
+simulation, streamed pen and orientation samples, and an offline relaunch.
+Use `npm run test:remote -- --shots` to save screenshots under `dist/remote/`.
+
 ## Limitations
 
 - **Z-order changes**: a marked region is moved out of the page into an element
@@ -610,7 +666,9 @@ typst/player.typ    the player (the bundle's HTML: stylesheet, tables, chrome, s
 typst/chrome/       the player's own markup, in Typst: bar, desk (rail, pane, notes), help, icons, laser, settings, speaker
 web/frames.js       puts the frames' drawings into the page: the one the deck opens on first, a needed one as soon as its file comes, the rest nearest the stage first while the browser is idle (one at least every tenth of a second if it never is), each with its ids prefixed by its frame; window.vitFrames and vit:frame
 web/hoist.js        as each drawing comes in, makes every region's element from the vitRegions table and moves the region's group out of the page SVG into it: measures nothing
-web/deck.css        page SVG layout, the three modes, toolbar, laser, speaker view (the effects are written by transitions.typ)
+web/deck.css        page SVG layout, the three modes, toolbar and laser (the effects are written by transitions.typ)
+web/presenter.*     shared speaker and remote UI, and the window transport
+remote/             standalone export, offline controller, pairing and WebRTC transport
 web/runtime.js      the deck: model, element-animation steps, continuous animation, transitions, links, the rail, mode zooms, and window.vit
 web/chrome.js       what floats over it: toolbar, laser pointer, settings panel, key help, black screen, speaker view
 build.mjs           builds the package (typst/, README and LICENSE copied, web/ minified with esbuild into web/ beside them) and docs/api.pdf (--watch to rebuild on save)

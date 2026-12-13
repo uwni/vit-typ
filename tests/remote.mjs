@@ -1,0 +1,324 @@
+/* Two separate browser profiles. No signaling or HTTP server even for the
+   initial load. Feed the actual QR pixels to the other browser as a camera. */
+import assert from "node:assert/strict";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { tmpdir } from "node:os";
+import { pathToFileURL } from "node:url";
+import { pack } from "../remote/pack.mjs";
+import { open } from "./cdp.mjs";
+import { serve } from "./serve.mjs";
+
+const out = await pack(undefined, mkdtempSync(join(tmpdir(), "vit-remote-")));
+if (process.argv.includes("--shots")) mkdirSync("dist/remote", { recursive: true });
+const file = path => pathToFileURL(join(out, path)).href;
+const requests = [];
+async function monitor(page) {
+  await page.send("Network.enable");
+  page.on(message => {
+    if (message.method === "Network.requestWillBeSent") {
+      const url = message.params.request.url;
+      if (/^(https?|wss?):/.test(url)) requests.push(url);
+    }
+    if (message.method === "Runtime.consoleAPICalled" && message.params.type === "warning")
+      console.warn(message.params.args.map(arg => arg.value ?? arg.description).join(" "));
+  });
+}
+async function wait(page, expression) {
+  const end = Date.now() + 15000;
+  do {
+    if (await page.evaluate("return !!(" + expression + ")")) return;
+    if (page.errors.length) throw new Error(page.errors.join("\n"));
+    await new Promise(resolve => setTimeout(resolve, 80));
+  } while (Date.now() < end);
+  const status = await page.evaluate('return [...document.querySelectorAll(".vit-pair h1,.notice,#position")].map(x=>x.textContent)');
+  throw new Error("Timed out: " + expression + " · " + status.join(" / "));
+}
+const click = (page, selector) => page.evaluate(`document.querySelector('${selector}').click()`);
+async function shot(page, name) {
+  if (!process.argv.includes("--shots")) return;
+  const { data } = await page.send("Page.captureScreenshot", { format: "png" });
+  writeFileSync(join("dist/remote", name + ".png"), Buffer.from(data, "base64"));
+}
+async function speakerShot() {
+  if (!process.argv.includes("--shots")) return;
+  const targets = await (await fetch("http://127.0.0.1:9551/json/list")).json();
+  const target = targets.find(t => t.title.includes("Speaker view"));
+  if (!target) return;
+  const socket = new WebSocket(target.webSocketDebuggerUrl);
+  await new Promise((resolve, reject) => {
+    socket.onopen = () => socket.send(JSON.stringify({ id: 1, method: "Page.captureScreenshot" }));
+    socket.onmessage = ({ data }) => {
+      const msg = JSON.parse(data);
+      if (msg.id === 1) {
+        socket.close();
+        if (msg.error) { reject(new Error(msg.error.message)); return; }
+        writeFileSync("dist/remote/speaker.png", Buffer.from(msg.result.data, "base64"));
+        resolve();
+      }
+    };
+  });
+}
+async function scan(from, to) {
+  await wait(from, "document.querySelector('.code')?.width > 0 && !document.querySelector('.code').hidden");
+  const png = await from.evaluate('return document.querySelector(".code").toDataURL()');
+  await to.evaluate(`
+    const image = new Image();
+    image.src = ${JSON.stringify(png)};
+    await image.decode();
+    const canvas = document.createElement("canvas");
+    canvas.width = canvas.height = 720;
+    const ctx = canvas.getContext("2d");
+    ctx.drawImage(image, 0, 0, 720, 720);
+    navigator.mediaDevices.getUserMedia = async () => {
+      const stream = canvas.captureStream(5);
+      window.testTrack = stream.getVideoTracks()[0];
+      requestAnimationFrame(() => ctx.drawImage(image, 0, 0, 720, 720));
+      return stream;
+    };
+    document.querySelector(".scan").click();
+  `);
+  try {
+    await wait(to, 'window.testTrack?.readyState === "ended"');
+  } catch (error) {
+    console.error(await to.evaluate(`const v=document.querySelector("video");
+      return {width:v.videoWidth, height:v.videoHeight, currentTime:v.currentTime,
+        readyState:v.readyState, paused:v.paused, muted:v.muted, stream:window.testTrack?.readyState}`));
+    await shot(to, "scan-error");
+    throw error;
+  }
+}
+async function paste(from, to) {
+  await wait(from, "document.querySelector('.sent textarea')?.value.length > 0");
+  const text = await from.evaluate('return document.querySelector(".sent textarea").value');
+  await to.evaluate(`document.querySelector(".received textarea").value = ${JSON.stringify(text)}`);
+  await click(to, ".apply");
+}
+
+const mac = await open({ port: 9551, args: ["--disable-popup-blocking"] });
+let phone, server;
+try {
+  phone = await open({ port: 9552 });
+  await phone.send("Emulation.setDeviceMetricsOverride", { width: 390, height: 844, mobile: true, deviceScaleFactor: 1 });
+  await Promise.all([monitor(mac), monitor(phone)]);
+  await Promise.all([mac.goto(file("deck.html")), phone.goto(file("controller/index.html"))]);
+  await wait(mac, 'window.vit && document.querySelector("[data-act=remote]")');
+  await wait(phone, 'document.querySelector(".scan")');
+  const pages = await mac.evaluate('await vitFrames.all(); return vit.pages');
+  await mac.send("Input.dispatchKeyEvent", { type: "keyDown", key: "r" });
+  await wait(mac, 'document.querySelector(".code:not([hidden])")');
+  await shot(mac, "offer");
+  await shot(phone, "ready");
+  console.log("Standalone deck and controller loaded. Reading offer…");
+  await scan(mac, phone);
+  await wait(phone, 'document.querySelector(".code:not([hidden])")');
+  await shot(phone, "reply");
+  await scan(phone, mac);
+  await wait(phone, 'document.querySelector("#position")?.textContent && !document.querySelector("#remote").hidden');
+  await wait(phone, '[...document.images].every(img => img.naturalWidth > 0)');
+  assert.equal(await phone.evaluate('return document.querySelector("#position").textContent'), "1 / " + pages);
+  assert.match(await phone.evaluate('return document.querySelector("#notes").textContent'), /desk/);
+  await shot(phone, "paired");
+  console.log("Paired through QR. Notes and both thumbnails arrived.");
+  await click(phone, "#mode");
+  await wait(mac, 'vit.mode === "present" && !vit.moving');
+  await wait(phone, 'document.querySelector("#mode").textContent === "Desk" && document.querySelector("#current img").naturalWidth > 0');
+  const hit = await phone.evaluate('const r=document.querySelector("#current").getBoundingClientRect(); return {x:r.left+r.width/2,y:r.top+r.height/2}');
+  await phone.send("Input.dispatchMouseEvent", { type: "mousePressed", ...hit, button: "left", clickCount: 1 });
+  await wait(mac, 'document.querySelector(".vit-laser").classList.contains("is-on")');
+  await phone.send("Input.dispatchMouseEvent", { type: "mouseReleased", ...hit, button: "left", clickCount: 1 });
+  await wait(mac, '!document.querySelector(".vit-laser").classList.contains("is-on")');
+  await wait(phone, 'document.querySelector("#latency").textContent.includes("ms")');
+  console.log("First idle WebRTC round trip:", await phone.evaluate('return document.querySelector("#latency").textContent'));
+  // Inject orientation samples at the sensor boundary. The beam must follow
+  // through north and be gone on release.
+  const aim = await phone.evaluate(`const button = document.querySelector("#aim");
+    if (button.textContent === "Enable tilt") {
+      DeviceOrientationEvent.requestPermission = async () => "granted";
+      await button.onclick();
+    }
+    const box=button.getBoundingClientRect();
+    return {x:box.left+box.width/2,y:box.top+box.height/2}`);
+  await phone.send("Input.dispatchMouseEvent", { type: "mousePressed", ...aim, button: "left", clickCount: 1 });
+  await phone.evaluate(`for (const alpha of [2, 359]) {
+    window.dispatchEvent(new DeviceOrientationEvent("deviceorientation",{ alpha, beta:20, gamma:0 }));
+    await new Promise(resolve => setTimeout(resolve, 50));
+  }`);
+  await wait(mac, 'document.querySelector(".vit-laser").classList.contains("is-on")');
+  await wait(mac, `getComputedStyle(document.querySelector(".vit-trail")).display !== "none" &&
+    [...document.querySelectorAll(".vit-trail path[d]")].some(path => path.getTotalLength() > 1)`);
+  const left = await phone.evaluate('return parseFloat(document.querySelector("#dot").style.left)');
+  assert.ok(left > 51 && left < 60, "aim is continuous across north: " + left);
+  await phone.send("Input.dispatchMouseEvent", { type: "mouseReleased", ...aim, button: "left", clickCount: 1 });
+  await wait(mac, '!document.querySelector(".vit-laser").classList.contains("is-on")');
+
+  // Record when each normalized sample reaches the real stage's SVG.
+  // timeOrigin + now is comparable across profiles on the same machine.
+  await mac.evaluate(`
+    const append = SVGPointList.prototype.appendItem;
+    window.sampleTimes = [];
+    SVGPointList.prototype.appendItem = function (point) {
+      if (document.querySelector(".vit-strokes polyline:last-child")?.points === this) {
+        sampleTimes.push([Math.round(point.x * 10), performance.timeOrigin + performance.now()]);
+        if (sampleTimes.length === 100) setTimeout(() => {
+          document.body.dispatchEvent(new PointerEvent("pointermove", { bubbles:true, pointerType:"mouse" }));
+          document.documentElement.dispatchEvent(new PointerEvent("pointerleave", { pointerType:"mouse" }));
+        });
+      }
+      return append.call(this, point);
+    };
+    document.querySelector('[data-act=speaker]').click();
+    window.talk = window.open("", "vit-speaker");
+  `);
+  await wait(mac, 'talk.document.querySelector("main iframe")?.clientWidth && talk.document.querySelector("#next")');
+  for (const phase of ["opening speaker", "warm"]) {
+    const sent = await phone.evaluate(`
+      const surface = document.querySelector("#current"), r = surface.getBoundingClientRect();
+      const times = [];
+      // A synthetic pointer cannot be captured by the browser. Capture is
+      // exercised above with real CDP input.
+      const capture = surface.setPointerCapture;
+      surface.setPointerCapture = () => {};
+      window.stylus = (type, i, batch = []) => {
+        const x = .15 + i / 500;
+        const e = new PointerEvent(type, { pointerId: 88, pointerType: "pen", isPrimary: true,
+          button: type === "pointermove" ? -1 : 0, buttons: type === "pointerup" ? 0 : 1,
+          clientX: r.left + r.width * x, clientY: r.top + r.height * (.5 + .2 * Math.sin(i / 22)) });
+        if (batch.length) e.getCoalescedEvents = () => batch.map(j => ({
+          clientX: r.left + r.width * (.15 + j / 500), clientY: e.clientY,
+        }));
+        times.push([Math.round(x * 10000), performance.timeOrigin + performance.now()]);
+        surface.dispatchEvent(e);
+      };
+      for (let i = 0; i < 300; i++) {
+        stylus(i ? "pointermove" : "pointerdown", i);
+        await new Promise(resolve => setTimeout(resolve, 8));
+      }
+      surface.setPointerCapture = capture;
+      return times;`);
+    await wait(mac, "sampleTimes.length >= 300");
+    const ink = await mac.evaluate(`
+      const lines = d => [...d.querySelectorAll(".vit-strokes polyline")].map(p => p.getAttribute("points"));
+      return { main: lines(document), speaker: lines(talk.document), times: sampleTimes };`);
+    assert.deepEqual(ink.speaker, ink.main);
+    assert.equal(ink.main.length, 3);
+    assert.ok(await mac.evaluate(`
+      const lines = [...document.querySelectorAll(".vit-strokes polyline")];
+      return lines.slice(1).every((line, i) => {
+        const prev = lines[i].points;
+        const last = prev.getItem(prev.numberOfItems - 1), first = line.points.getItem(0);
+        return last.x === first.x && last.y === first.y;
+      });`), "successive polyline chunks must share a vertex");
+    const samples = new Map(ink.times);
+    assert.deepEqual([...samples.keys()], sent.map(([x]) => x));
+    const delay = sent.map(([x, time]) => samples.get(x) - time).sort((a,b) => a-b);
+    console.log(phase, "300 pen samples before lift, event to stage SVG in ms (median, p95, max):", [delay[150],delay[285],delay[299]].map(x => x.toFixed(2)));
+    // A browser can batch samples in one event or move again on lift.
+    await phone.evaluate('stylus("pointermove", 302, [300, 301, 302]); stylus("pointerup", 303)');
+    await wait(phone, 'document.querySelectorAll("#ink polyline").length === 3');
+    assert.deepEqual(await mac.evaluate('return sampleTimes.slice(-4).map(([x]) => x)'), [7500, 7520, 7540, 7560]);
+    if (phase === "opening speaker") {
+      await click(phone, "#clear");
+      await wait(phone, '!document.querySelector("#ink polyline")');
+      await mac.evaluate('window.sampleTimes = []');
+      await new Promise(resolve => setTimeout(resolve, 700));
+    }
+  }
+  await shot(phone, "pen");
+  await speakerShot();
+  assert.ok(await mac.evaluate(`
+    const doc = talk.document;
+    const frame = doc.querySelector("main iframe").getBoundingClientRect();
+    const next = doc.querySelector("#next").getBoundingClientRect();
+    return next.bottom <= talk.innerHeight + 1 && frame.bottom < next.top && frame.width > 100;`),
+    "the current frame and navigation should both fit in the speaker window");
+  // A new contact must not continue the previous stroke.
+  await click(phone, "#pen");
+  for (const [type, x] of [["mousePressed", 56], ["mouseMoved", 96], ["mouseReleased", 96]]) {
+    await phone.send("Input.dispatchMouseEvent", { type, x, y: hit.y + 70, button: "left", buttons: type === "mouseReleased" ? 0 : 1, clickCount: 1 });
+  }
+  await wait(phone, 'document.querySelectorAll("#ink polyline").length === 4');
+  assert.ok(await mac.evaluate('return document.querySelector(".vit-strokes polyline:last-child").points.getItem(0).y > 750'));
+  await click(phone, "#pen");
+  await mac.evaluate('talk.close()');
+  await mac.send("Page.bringToFront");
+  await click(phone, "#next");
+  await wait(mac, 'vit.label() === "2.1" && !vit.moving');
+  await wait(phone, `document.querySelector("#position").textContent === "2.1 / ${pages}" && [...document.images].every(img => img.naturalWidth > 0)`);
+  await shot(phone, "next");
+  await phone.send("Emulation.setDeviceMetricsOverride", { width: 1024, height: 768, mobile: true, deviceScaleFactor: 1 });
+  await shot(phone, "tablet");
+  await click(phone, "#prev");
+  await wait(mac, 'vit.label() === "1" && !vit.moving');
+  await wait(phone, 'document.querySelectorAll("#ink polyline").length === 4');
+  await click(phone, "#clear");
+  await wait(mac, '!document.querySelector(".vit-strokes polyline")');
+  await wait(phone, '!document.querySelector("#ink polyline")');
+  await click(phone, "#blank");
+  await wait(mac, 'document.body.classList.contains("vit-black")');
+  await click(phone, "#blank");
+  await wait(mac, '!document.body.classList.contains("vit-black")');
+  const stepped = await mac.evaluate(`const index = vit.deck.dataset.steps.split(" ").findIndex(n => +n > 0);
+    vit.go(index, 0); return [vit.label(index, 0), vit.label(index, 1)]`);
+  await wait(mac, `vit.label() === "${stepped[0]}" && !vit.moving`);
+  await wait(phone, `document.querySelector("#position").textContent.startsWith("${stepped[0]} / ") &&
+    [...document.images].every(img => img.naturalWidth > 0)`);
+  assert.equal(await phone.evaluate("return document.images[0].src !== document.images[1].src"), true);
+  await click(phone, "#next");
+  await wait(mac, `vit.label() === "${stepped[1]}"`);
+  await wait(phone, `document.querySelector("#position").textContent.startsWith("${stepped[1]} / ")`);
+  await mac.evaluate('vit.go(vit.total - 1, 0)');
+  await wait(phone, 'document.querySelector("#next").disabled && document.querySelector(".upcoming").hidden');
+  console.log("Remote navigation, laser and keyboard-side sync passed.");
+  await click(phone, "#end");
+  await wait(mac, 'document.querySelector("[data-act=remote]").ariaPressed === "false"');
+  assert.equal(await phone.evaluate('return document.querySelector("#notes")'), null);
+  await click(mac, "[data-act=remote]");
+  await phone.evaluate('document.querySelector(".received textarea").value="vit1:answer:bad"');
+  await click(phone, ".apply");
+  await wait(phone, 'document.querySelector(".notice").textContent');
+  await paste(mac, phone);
+  await paste(phone, mac);
+  await wait(phone, '!document.querySelector("#remote").hidden && document.querySelector("#position").textContent');
+  await click(mac, "[data-act=remote]");
+  await click(mac, ".disconnect");
+  await wait(phone, 'document.querySelector("#remote").hidden');
+  assert.deepEqual(requests, []);
+  console.log("Re-pair by hand, disconnect either way. Zero HTTP or WebSocket requests.");
+
+  await mac.evaluate(`const open = window.open;
+    window.open = (...args) => (window.popup = open(...args));
+    const remote = document.querySelector("[data-act=remote]");
+    remote.click();
+    // Reopen before the old dialog's queued close event fires.
+    document.querySelector(".vit-pair .dismiss").click();
+    remote.click();`);
+  await wait(mac, 'document.querySelector(".demo").offsetWidth > 0');
+  await click(mac, ".demo");
+  await wait(mac, 'window.popup?.document.querySelector("#position")?.textContent');
+  await mac.evaluate('popup.document.querySelector("#prev").click()');
+  await wait(mac, 'vit.after() && !vit.moving');
+  await mac.evaluate('popup.close()');
+  await wait(mac, 'document.querySelector("[data-act=remote]").ariaPressed === "false"');
+  assert.deepEqual(requests, []);
+  console.log("Standalone rehearsal window controls the deck.");
+
+  // Separate install test. Only serve public files, then remove that origin.
+  server = await serve(join(out, "controller"));
+  const url = server.url();
+  await phone.goto(url);
+  await wait(phone, 'document.querySelector("#offline").textContent.includes("Ready offline") && navigator.serviceWorker.controller');
+  await server.close();
+  server = null;
+  await phone.goto("about:blank");
+  await phone.goto(url);
+  await wait(phone, 'document.querySelector(".scan") && document.querySelector("#offline").textContent.includes("Ready offline")');
+  console.log("Controller reopened from its offline cache.");
+  assert.deepEqual(mac.errors.concat(phone.errors), []);
+} finally {
+  if (mac.errors.length || phone?.errors.length) console.error(mac.errors, phone?.errors);
+  mac.close();
+  phone?.close();
+  await server?.close();
+  rmSync(out, { recursive: true, force: true });
+}

@@ -696,7 +696,7 @@ html[data-mode="present"]:active-view-transition:has(body.vit-keeping.vit-lasing
   display: block;
 }
 /* no tracer where there is no pointing: off, or the page is a thumbnail */
-body:not(.vit-lasing) .vit-trail,
+body:not(.vit-lasing, .vit-pointing) .vit-trail,
 :root:not([data-mode="present"]) .vit-trail {
   display: none;
 }
@@ -744,10 +744,10 @@ body.vit-lasing .vit-deck {
 /* and the pointer's two, only while it is out: the tracer covers the whole
    window, and a group that size captured on every page turn is a full-screen
    sheet composited over the page for no reason at all. */
-body.vit-lasing .vit-laser {
+body:is(.vit-lasing, .vit-pointing) .vit-laser {
   view-transition-name: vit-laser;
 }
-body.vit-lasing .vit-trail {
+body:is(.vit-lasing, .vit-pointing) .vit-trail {
   view-transition-name: vit-trail;
 }
 ::view-transition-group(vit-bar),
@@ -932,92 +932,4 @@ body.vit-black > * {
 .vit-settings button:disabled,
 .vit-settings input:disabled {
   opacity: 0.45;
-}
-
-/* ── speaker view ─────────────────────────────────────────────────────
-   A separate window, about:blank: the runtime copies this whole stylesheet
-   into it and puts .vit-speaker on its <html>, so the tokens, the toolbar and
-   these rules come from one file, the layout's constants with them. */
-.vit-speaker {
-  color: var(--vit-foreground-secondary);
-  font:
-    15px/1.55 ui-sans-serif,
-    system-ui,
-    sans-serif;
-}
-.vit-speaker body {
-  margin: 0;
-  height: 100vh;
-  min-height: 0;
-  padding: 12px;
-  display: grid;
-  place-items: stretch;
-  gap: 12px;
-  grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
-  grid-template-rows: auto auto minmax(0, 1fr);
-}
-.vit-speaker .prog {
-  grid-column: 1 / -1;
-  height: 3px;
-  margin: -12px -12px 0;
-  background: var(--vit-line);
-}
-.vit-speaker .prog i {
-  display: block;
-  height: 100%;
-  width: 0;
-  background: var(--vit-accent);
-  transition: width 0.3s var(--vit-easing);
-}
-.vit-speaker header {
-  grid-column: 1 / -1;
-  display: flex;
-  align-items: baseline;
-  gap: 10px;
-  color: var(--vit-muted);
-}
-.vit-speaker header b {
-  color: var(--vit-foreground);
-  font-variant-numeric: tabular-nums;
-}
-.vit-speaker header span {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.vit-speaker header time {
-  margin-left: auto;
-  font:
-    600 26px/1 ui-monospace,
-    SFMono-Regular,
-    Menlo,
-    monospace;
-  color: var(--vit-foreground);
-  cursor: pointer;
-  font-variant-numeric: tabular-nums;
-}
-.vit-speaker main,
-.vit-speaker aside {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  min-height: 0;
-}
-.vit-speaker small {
-  color: var(--vit-muted);
-}
-.vit-speaker [hidden] {
-  display: none;
-}
-.vit-speaker main {
-  cursor: default;
-}
-.vit-speaker body.vit-lasing main {
-  cursor:
-    var(--vit-laser) var(--vit-laser-hot) var(--vit-laser-hot),
-    none;
-}
-.vit-speaker .vit-notes {
-  flex: 1;
-  min-height: 0;
 }

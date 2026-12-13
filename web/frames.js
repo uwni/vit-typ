@@ -185,7 +185,12 @@
      asked for, and the deck took three times as long to fill). */
   const SOME = 24;
   let urgent = 0, rest = 0;
-  const text = (path, needed) => fetch(path, { priority: needed ? "high" : "low" }).then(response => {
+  // The optional standalone export carries exactly these paths in the HTML.
+  // Retain their names for links and the same asynchronous insertion order.
+  const archive = document.getElementById("vit-archive");
+  const packed = archive && JSON.parse(archive.textContent);
+  const text = (path, needed) => packed ? Promise.resolve(packed[path])
+    : fetch(path, { priority: needed ? "high" : "low" }).then(response => {
     if (!response.ok) throw new Error(`${path}: ${response.status} ${response.statusText}`);
     return response.text();
   });

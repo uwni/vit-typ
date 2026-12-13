@@ -503,7 +503,7 @@
         // drawing comes in, a move and not a measurement, before the drawing's
         // own elements upgrade and before anything has been painted; the
         // runtime lands on the frame it opens on as soon as that one is in.
-        html.script(read("web/frames.min.js"))
+        html.script(id: "vit-frames", read("web/frames.min.js"))
         html.script(read("web/hoist.min.js"))
         html.script(_tween.js)
         html.script(read("web/runtime.min.js"))

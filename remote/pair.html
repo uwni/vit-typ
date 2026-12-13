@@ -1,0 +1,37 @@
+<div class="pair-top">
+  <span><b>vit</b> remote</span>
+  <button class="dismiss" aria-label="Close" hidden>✕</button>
+</div>
+<h1></h1>
+<p class="hint"></p>
+<div class="art">
+  <div class="devices"><svg viewBox="0 0 300 180" fill="none" aria-hidden="true">
+    <rect x="30" y="21" width="193" height="125" rx="10" fill="#1d2b46" stroke="#6386c2" stroke-width="2"/>
+    <path d="M16 149h218q0 8-10 8H26q-10 0-10-8" fill="#6386c2"/>
+    <g stroke="#a8c7ff" stroke-width="6">
+      <path d="M92 50h22v22H92zM130 50h22v22h-22zM92 88h22v22H92z"/>
+      <path d="M127 88h13v12h15m-27 4v9m12-2h10m3-25v7"/>
+    </g>
+    <rect x="198" y="42" width="74" height="126" rx="13" fill="#101725" stroke="#a8c7ff" stroke-width="3"/>
+    <path d="M228 52h14" stroke="#a8c7ff" stroke-width="3" stroke-linecap="round"/>
+    <path d="M214 94V83h11m20 0h11v11m0 20v11h-11m-20 0h-11v-11" stroke="#7edab9" stroke-width="3"/>
+    <path d="M211 104h48" stroke="#7edab9" stroke-width="2"/>
+  </svg></div>
+  <canvas class="code" aria-label="Pairing QR code" hidden></canvas>
+  <video muted playsinline hidden></video>
+</div>
+<p class="notice" role="status"></p>
+<button class="primary scan">Scan code</button>
+<button class="primary retry" hidden>Try again</button>
+<details>
+  <summary>Pair without a camera</summary>
+  <label class="sent" hidden>My code
+    <textarea readonly rows="2" aria-label="My code"></textarea>
+    <button class="copy">Copy code</button>
+  </label>
+  <label class="received">Code from the other device
+    <textarea rows="2" spellcheck="false" autocapitalize="off" autocomplete="off" maxlength="5000" placeholder="Paste code here"></textarea>
+    <button class="apply">Use code</button>
+  </label>
+</details>
+<button class="reset" hidden>Start over</button>

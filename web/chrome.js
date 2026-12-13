@@ -1,3 +1,5 @@
+import { presenter, windowPorts } from "./presenter.js";
+
 /* ── vit · chrome ──────────────────────────────────────────────────
    Everything that floats over the deck: the toolbar, the laser pointer and
    its tracer, the settings panel, the key help, the black screen, the speaker
@@ -58,6 +60,7 @@
     endStroke();
     black = !black;
     document.body.classList.toggle("vit-black", black);
+    refresh();
   };
 
   /* ── one window's chrome ──────────────────────────────────────────────
@@ -114,6 +117,7 @@
   /* the controls show what is in force, whatever changed it: a key, a panel in
      another window, or the deck itself */
   const syncSettings = () => {
+    refresh();
     for (const { panel } of chromes) {
       if (!panel?.open) continue;
       for (const control of panel.querySelectorAll("[data-set]")) {
@@ -294,7 +298,13 @@
   let trailMode = "fade", strokes = null, strokePage = null, stroke = null;
   let inkGesture = null;
   let strokeBounds = null, strokeMode = null, strokeTarget = -1, laserColor = "";
-  const endStroke = () => { stroke = null; inkGesture = null; };
+  const endStroke = () => {
+    const changed = !!stroke;
+    stroke = null; inkGesture = null;
+    if (changed) inkChanged();
+  };
+  // A hover or focus change on the Mac must not lift a paired pen.
+  const endMainStroke = () => { if (inkGesture) endStroke(); };
   const inkIdentity = (event, source) => `${source}:${event.pointerId}:${event.pointerType}`;
   // A drawing press owns its eventual click even if a key switches tools or
   // pages before release. Consume that click once, without a timed cooldown.
@@ -327,10 +337,10 @@
     }
     if (inkGesture !== identity) return;
     if (!(event.buttons & 1)) { endStroke(); return; }
-    keepStroke(fraction, event, source);
+    keepStroke(fraction, identity);
   };
   const endPointerStroke = (event, source) => {
-    if (!inkGesture || inkGesture === inkIdentity(event, source)) endStroke();
+    if (inkGesture === inkIdentity(event, source)) endStroke();
   };
   const pageOf = index => vit.label(index, 0).split(".")[0];
   const positionStrokes = (svg, bounds) => {
@@ -365,6 +375,7 @@
     if (changing) {
       endStroke();
       strokePage = page;
+      inkChanged();
       strokes.replaceChildren(...(strokePages.get(page) ?? []));
       copyStrokes();
     }
@@ -382,6 +393,7 @@
   const clearStrokes = () => {
     endStroke();
     strokePages.delete(strokePage);
+    inkChanged();
     strokes?.replaceChildren();
     strokes?.classList.remove("has-ink");
     copyStrokes();
@@ -418,9 +430,8 @@
     strokes.classList.add("has-ink");
     return line;
   };
-  const keepStroke = (fraction, pointer, source) => {
+  const keepStroke = (fraction, identity) => {
     if (!strokes || !fraction) { endStroke(); return; }
-    const identity = inkIdentity(pointer, source);
     if (stroke?.identity !== identity) stroke = { identity, line: newStrokeChunk(fraction), last: fraction };
     else if (stroke.last.x === fraction.x && stroke.last.y === fraction.y) return;
     if (stroke.line.points.numberOfItems >= STROKE_POINTS) stroke.line = newStrokeChunk(stroke.last);
@@ -445,8 +456,8 @@
     new ResizeObserver(fitStrokes).observe(deck);
     addEventListener("resize", fitStrokes);
     document.addEventListener("scroll", fitStrokes, true);
-    addEventListener("blur", endStroke);
-    root.addEventListener("pointerleave", endStroke);
+    addEventListener("blur", endMainStroke);
+    root.addEventListener("pointerleave", endMainStroke);
     for (const type of ["pointercancel", "pointerup"])
       document.addEventListener(type, event => endPointerStroke(event, "main"));
     deck.addEventListener("vit:move-begin", event => {
@@ -543,15 +554,25 @@
      like is drawn from it, by the same rule as the toolbar: whenever the state
      changes, not only when the pointer moves. Drawn on pointer moves alone, the
      dot is left behind on the screen when the deck changes mode under it. */
+  let pointOwner = null;
+  const stopPoint = () => {
+    pointOwner = null;
+    document.body.classList.remove("vit-pointing");
+    laser.classList.remove("is-on");
+  };
   const drawLaser = () => {
     if (!laser) return;
     const live = lasing && vit.mode === "present";
     document.body.classList.toggle("vit-lasing", lasing);
     document.body.classList.toggle("vit-nomouse", touching);
+    if (pointOwner) {
+      if (vit.mode === "present" && (!pointOwner.live || live)) return;
+      stopPoint();
+    }
     /* the mouse is given the cursor image, in deck.css; the dot is for a pointer
        that has no cursor to restyle, and only while it has somewhere to be */
     if (!(live && touching)) laser.classList.remove("is-on");
-    if (!live) { clearTrail(); endStroke(); }
+    if (!live) { clearTrail(); endMainStroke(); }
   };
 
   /* Which pointer is in use, and where it is. Both are the event's own, and both
@@ -560,11 +581,11 @@
   const route = event => {
     touching = !(event.pointerType === "mouse" || event.pointerType === "");
     drawLaser();
-    if (!lasing || vit.mode !== "present") return;
+    if (pointOwner || !lasing || vit.mode !== "present") return;
     if (trailMode === "keep") {
       if (event.isPrimary === false) return;
       const fraction = mayPoint(document) && !overControl(event) ? vit.locate(event.clientX, event.clientY) : null;
-      if (!fraction) { endStroke(); if (touching) laser.classList.remove("is-on"); return; }
+      if (!fraction) { endMainStroke(); if (touching) laser.classList.remove("is-on"); return; }
       if (touching) dot(event.clientX, event.clientY);
       dragStroke(fraction, event, "main");
       return;
@@ -582,6 +603,7 @@
   };
 
   const syncTools = () => {
+    refresh();
     const text = `${vit.label()} / ${vit.pages}${vit.speed === 1 ? "" : ` · ${vit.speed}×`}`;   // a multiplier survives reloads: keep it in sight
     const fullscreen = !!document.fullscreenElement;
     for (const windowChrome of chromes) {
@@ -677,39 +699,147 @@
      same-origin, so its own DOM is built directly; the iframes are never
      touched, only their src changes. Sync is the vit:move-here events. */
 
-  const tick = () => {
-    const elapsed = began ? Math.round((Date.now() - began) / 1000) : 0;
-    const hours = Math.floor(elapsed / 3600);
-    const minutes = Math.floor((elapsed % 3600) / 60), seconds = elapsed % 60;
-    speakerParts.clock.textContent =
-      `${hours ? `${hours}:` : ""}${String(minutes).padStart(2, "0")}:${String(seconds).padStart(2, "0")}`;
-  };
+  /* The stage owns navigation, time and ink. A second window and a paired
+     device both exchange typed messages through send/receive. Only the
+     local speaker gets HTML notes, live frames and direct copies of strokes. */
+  const clients = new Set();
+  const refresh = () => { for (const client of clients) client.sync(); };
+  const inkChanged = () => { for (const client of clients) client.ink(); };
 
+  const connect = (port, { live = false } = {}) => {
+    let last = "", page = "", sent = 0;
+    const identity = { live };
+    const ink = () => {
+      if (live) return;
+      const lines = strokePages.get(strokePage) ?? [];
+      if (page !== strokePage || sent > lines.length || !lines.length) {
+        page = strokePage;
+        sent = 0;
+        port.send({ type: "clear" });
+      }
+      for (; sent < lines.length; sent++) {
+        const line = lines[sent];
+        port.send({ type: "line", points: line.getAttribute("points"),
+          color: line.getAttribute("stroke"), width: +line.getAttribute("stroke-width") });
+      }
+    };
+    const sync = () => {
+      const label = vit.label();
+      const key = [label, vit.mode, vit.speed, black, began, laserColor, laserPixels, lasing, trailMode].join("/");
+      if (last === key) return;
+      last = key;
+      const next = vit.after();
+      const note = document.createElement("template");
+      if (!live) {
+        note.innerHTML = vit.note();
+        for (const el of note.content.querySelectorAll("p,li,br")) el.after("\n");
+      }
+      port.send({
+        type: "state", label, pages: vit.pages, title: vit.title(), mode: vit.mode,
+        index: vit.index, step: vit.step, after: next, progress: vit.progress(),
+        notes: note.content.textContent.trim(), first: vit.index === 0 && vit.step === 0,
+        next: next ? vit.label(next.index, next.step) : null, speed: vit.speed, black,
+        elapsed: began ? Date.now() - began : null, color: laserColor, width: laserPixels * .22,
+        drawing: lasing && trailMode === "keep",
+      });
+      if (page !== strokePage) ink();
+    };
+    const release = () => {
+      if (stroke?.identity === identity) endStroke();
+      if (pointOwner === identity) stopPoint();
+    };
+    const receive = message => {
+      if (!message || typeof message !== "object") return;
+      const { type, value, x, y } = message;
+      if (type === "ping" && Number.isFinite(value)) { port.send({ type: "pong", value }); return; }
+      if (type === "release") {
+        release();
+        if (Number.isInteger(value)) port.send({ type: "finished", value });
+        return;
+      }
+      if (type === "timer") { began = Date.now(); refresh(); return; }
+      if (document.querySelector("dialog[open]")) return;
+      if (type === "blank") { toggleBlack(); return; }
+      if (black) return;
+      switch (type) {
+        case "next": vit.next(); break;
+        case "prev": vit.prev(); break;
+        case "tap": if (Number.isFinite(x)) vit.tap(x); break;
+        case "wheel": if (Number.isFinite(value)) vit.wheel(value, message.unit); break;
+        case "mode": vit.mode = value; break;
+        case "page":
+          if (Number.isInteger(value) && value > 0 && value <= vit.pages) {
+            let frame = 0;
+            while (frame < vit.total && Number(vit.label(frame, 0).split(".")[0]) !== value) frame++;
+            if (frame < vit.total) vit.go(frame, 0);
+          }
+          break;
+        case "speed": if (Number.isFinite(value) && value >= .25 && value <= 4) setSpeed(value); break;
+        case "clear": if (!message.label || message.label === vit.label()) clearStrokes(); break;
+        case "draw":
+          if (live) {
+            const draw = !(lasing && trailMode === "keep");
+            if (draw) { store("vit-trail-mode", "keep"); setTrailMode("keep"); }
+            if (lasing !== draw) toggleLaser();
+          }
+          break;
+        case "point": case "down": case "move": {
+          if (vit.mode !== "present" || message.label !== vit.label() || !Number.isFinite(x)
+              || !Number.isFinite(y) || x < 0 || x > 1 || y < 0 || y > 1) return;
+          if (type === "point") {
+            const bounds = strokeBounds ?? deck.getBoundingClientRect();
+            if (pointOwner !== identity) {
+              clearTrail();
+              pointOwner = identity;
+              document.body.classList.add("vit-pointing");
+            }
+            dot(bounds.left + x * bounds.width, bounds.top + y * bounds.height);
+            return;
+          }
+          if (type === "down") endStroke();
+          else if (stroke?.identity !== identity) return;
+          keepStroke({ x, y }, identity);
+          break;
+        }
+      }
+    };
+    const client = { sync, ink };
+    clients.add(client);
+    port.receive(receive);
+    sync();
+    return () => { clients.delete(client); port.receive(null); release(); };
+  };
   const openSpeaker = () => {
     if (speaker && !speaker.closed) { speaker.focus(); return; }
     speaker = open("", "vit-speaker", "popup,width=1040,height=640");
     if (!speaker) { console.warn("[vit] the speaker view was blocked by the browser; allow pop-ups for this page."); return; }
 
-    /* the same stylesheet as this document's, as it is (its speaker rules are under .vit-speaker, the layout's size, background and easing open it), the same theme */
+    /* Keep the deck's size, easing, toolbar and theme in the popup. */
     const speakerDocument = speaker.document;
     speakerDocument.head.innerHTML = `<style>${document.getElementById("vit-style").textContent}</style>`;
     speakerDocument.documentElement.className = "vit-speaker";
     speakerDocument.documentElement.dataset.theme = root.dataset.theme;
     speakerDocument.title = `Speaker view · ${document.title}`;
-    /* the window's whole body, its toolbar included, and the same two dialogs:
-       the elements themselves, cloned, so there is no second copy of the markup
-       to keep in step */
-    speakerDocument.body.appendChild(
-      speakerDocument.importNode(document.querySelector("template.vit-speaker-body").content, true));
+    const template = speakerDocument.importNode(document.querySelector("template.vit-speaker-body").content, true);
     for (const dialog of document.querySelectorAll(".vit-help, .vit-settings")) {
       const copy = speakerDocument.body.appendChild(speakerDocument.importNode(dialog, true));
       copy.removeAttribute("open");
     }
+    const [stagePort, speakerPort] = windowPorts(speaker);
+    const rootView = speakerDocument.body.appendChild(speakerDocument.createElement("div"));
+    const dispose = presenter(rootView, speakerPort, state => {
+      if (state.type === "state") rootView.querySelector("#pen").setAttribute("aria-pressed", String(state.drawing));
+    });
+    rootView.querySelector(".brand span").textContent = "speaker";
+    rootView.querySelector("#end").remove();
+    rootView.querySelector(".tools").append(template.querySelector(".vit-bar"));
+    rootView.querySelector("#current").append(template.querySelector('[name="vit-mirror"]'));
+    rootView.querySelector("#following").append(template.querySelector('[name="vit-mirror-ahead"]'));
+    rootView.querySelector("#pen").onclick = () => speakerPort.send({ type: "draw" });
+    const disconnect = connect(stagePort, { live: true });
     speakerParts = {
-      page: speakerDocument.querySelector("header b"), title: speakerDocument.querySelector("header span"),
-      clock: speakerDocument.querySelector("time"), note: speakerDocument.querySelector(".vit-notes"),
+      note: rootView.querySelector(".vit-notes"),
       now: speakerDocument.querySelector("main iframe"), next: speakerDocument.querySelector("aside iframe"),
-      nextCaption: speakerDocument.querySelector("aside small"), progress: speakerDocument.querySelector(".prog i"),
       strokes: speakerDocument.createElementNS(svgNamespace, "svg"), strokeBounds: null,
       inkHit: speakerDocument.createElement("div"),
     };
@@ -727,19 +857,13 @@
     speaker.addEventListener("resize", fitStrokes);
     speakerDocument.addEventListener("scroll", fitStrokes, true);
     for (const frame of [speakerParts.now, speakerParts.next]) frame.addEventListener("load", tellPace);
-    speakerParts.clock.addEventListener("click", () => { began = Date.now(); tick(); });
-    const timer = setInterval(() => {
-      if (speaker.closed) { clearInterval(timer); return; }
-      tick();
-    }, 1000);
 
-    /* its own chrome, wired like the main window's; the toolbar sits bottom
-       right and does not auto-hide, because nobody but the presenter sees it */
+    /* The speaker's tools stay in the header. */
     const speakerChrome = wireChrome(speakerDocument);
     speaker.addEventListener("pagehide", () => {
+      disconnect(); dispose();
       chromes.splice(chromes.indexOf(speakerChrome), 1);
-      strokeCopies.clear(); endStroke();
-      laser.classList.remove("is-on");
+      strokeCopies.clear();
     });
 
     /* A key pressed here is a key pressed at the deck, so this window doubles
@@ -765,36 +889,38 @@
       if (!mayPoint(speakerDocument) || event.target.closest("a, button")) return;
       if (lasing && event.pointerType !== "mouse") return;
       const fraction = fractionOf(event, speakerParts.now);
-      if (fraction) vit.tap(fraction.x);
+      if (fraction) speakerPort.send({ type: "tap", x: fraction.x });
     });
     speakerDocument.addEventListener("wheel", event => {
-      if (mayPoint(speakerDocument) && !event.ctrlKey && fractionOf(event, speakerParts.now)) vit.wheel(event.deltaY, event.deltaMode);
+      if (mayPoint(speakerDocument) && !event.ctrlKey && fractionOf(event, speakerParts.now)) speakerPort.send({ type: "wheel", value: event.deltaY, unit: event.deltaMode });
     }, { passive: true });
+    let pen = null;
+    const lift = () => { pen = null; speakerPort.send({ type: "release" }); };
     const pointFromSpeaker = event => {
-      if (trailMode === "keep" && event.isPrimary === false) return;
-      if (!lasing || vit.mode !== "present" || !mayPoint(speakerDocument) || overControl(event)) { endStroke(); return; }
-      const bounds = speakerParts.strokeBounds;
-      const fraction = bounds?.width && bounds.height && {
-        x: (event.clientX - bounds.left) / bounds.width, y: (event.clientY - bounds.top) / bounds.height,
-      };
-      if (!fraction || fraction.x < 0 || fraction.x > 1 || fraction.y < 0 || fraction.y > 1) {
-        endStroke(); laser.classList.remove("is-on"); return;
+      if (event.isPrimary === false) return;
+      if (!lasing || vit.mode !== "present" || !mayPoint(speakerDocument) || overControl(event)) {
+        lift(); return;
       }
-      const deckBounds = strokeBounds;
-      if (!deckBounds?.width) return;
-      dot(deckBounds.left + fraction.x * deckBounds.width, deckBounds.top + fraction.y * deckBounds.height);
-      if (trailMode === "keep") {
-        dragStroke(fraction, event, "speaker");
+      const point = fractionOf(event, speakerParts.now);
+      if (!point) { lift(); return; }
+      const send = type => speakerPort.send({ type, label: vit.label(), ...point });
+      send("point");
+      if (trailMode !== "keep") return;
+      if (event.type === "pointerdown" && event.button === 0 && (event.buttons & 1)) {
+        pen = event.pointerId;
+        inkClicks.set(speakerDocument, { pointerId: pen, pointerType: event.pointerType });
+        event.preventDefault();
+        send("down");
+      } else if (event.pointerId === pen) {
+        if (event.buttons & 1) send("move"); else lift();
       }
     };
     for (const type of ["pointermove", "pointerdown"]) speakerDocument.addEventListener(type, pointFromSpeaker);
     for (const type of ["pointerup", "pointercancel"]) speakerDocument.addEventListener(type, event => {
-      endPointerStroke(event, "speaker"); laser.classList.remove("is-on");
+      if (pen == null || pen === event.pointerId) lift();
     });
-    speaker.addEventListener("blur", endStroke);
-    speakerDocument.documentElement.addEventListener("pointerleave", () => {
-      endStroke(); laser.classList.remove("is-on");
-    });
+    speaker.addEventListener("blur", lift);
+    speakerDocument.documentElement.addEventListener("pointerleave", lift);
 
     syncSpeaker();
     syncTools();
@@ -828,13 +954,9 @@
     if (!speakerParts || speaker.closed) return;
     const index = position?.index, step = position?.step;
     const upcoming = vit.after(index, step);
-    speakerParts.page.textContent = `${vit.label(index, step)} / ${vit.pages}`;
-    speakerParts.progress.style.width = vit.progress(index);
-    speakerParts.title.textContent = vit.title(index);
     speakerParts.note.innerHTML = vit.note(index);
     show(speakerParts.now, vit.label(index, step));
     speakerParts.next.hidden = !upcoming;
-    speakerParts.nextCaption.textContent = !upcoming ? "Last page" : upcoming.page ? "Next page" : "Next step";
     if (upcoming) show(speakerParts.next, vit.label(upcoming.index, upcoming.step));
   };
 
@@ -882,7 +1004,7 @@
     const windowDocument = event.currentTarget;
     const { help, panel } = chromeIn(windowDocument);
     const atRoot = event.target === windowDocument.documentElement || event.target === windowDocument.body;
-    if (black || (atRoot && (help?.open || panel?.open))) event.stopPropagation();
+    if ((black && !event.target.closest?.("#blank")) || (atRoot && (help?.open || panel?.open))) event.stopPropagation();
   };
 
   const guard = event => {
@@ -891,7 +1013,8 @@
     /* A button with the keyboard on it is being used, and the keys it acts on
        are its own: the deck must not take them. Propagation stops, so the deck
        never hears them; the default is left alone, so the button is pressed. */
-    if (their?.querySelector(":focus-visible") && (event.key === "Enter" || event.key === " ")) {
+    if ((their?.querySelector(":focus-visible") || event.target.closest?.(".vit-presenter button:focus-visible"))
+      && (event.key === "Enter" || event.key === " ")) {
       event.stopPropagation();
       return;
     }
@@ -950,19 +1073,20 @@
     initializeTheme();
     initializeSplit();
     initializeSpeaker();
+    vit.connect = connect;
     document.addEventListener("keydown", guard, true);
     document.addEventListener("keydown", onKey);
     document.addEventListener("pointermove", route);
     document.addEventListener("pointerdown", route);
-    document.addEventListener("pointerup", () => { if (touching) laser.classList.remove("is-on"); });
-    document.addEventListener("pointercancel", () => laser.classList.remove("is-on"));
+    document.addEventListener("pointerup", () => { if (!pointOwner && touching) laser.classList.remove("is-on"); });
+    document.addEventListener("pointercancel", () => { if (!pointOwner) laser.classList.remove("is-on"); });
     /* the deck draws itself and says so; everything here is drawn from that */
     deck.addEventListener("vit:drawn", () => {
       onStage();
+      showStrokes();
       syncTools();
       syncNotes();
       drawLaser();
-      showStrokes();
     });
     onStage();   // a deck already on stage when the chrome wires up
     const kept = parseFloat(store("vit-speed"));
