@@ -85,6 +85,16 @@ body {
 .vit-deck[data-ready] .vit-slide.is-active {
   display: block;
 }
+/* Lay out the neighbours before the next capture. Their marks must not
+   claim the same transition names as the visible slide. */
+.vit-deck[data-ready] .vit-slide.is-near:not(.is-active) {
+  display: block;
+  visibility: hidden;
+  pointer-events: none;
+}
+.vit-slide.is-near:not(.is-active) .vit-mark {
+  view-transition-name: none !important;
+}
 /* A group always fills the deck and always stays in the layout: everything in
    it but the current frame is display:none, so while presenting it is an empty
    box with no visual effect. But it **has a box**, so the overview's whole-page
@@ -681,7 +691,7 @@ body.vit-keeping.vit-lasing .vit-deck {
   touch-action: none;
   user-select: none;
 }
-html[data-mode="present"]:active-view-transition:has(body.vit-keeping.vit-lasing) {
+html[data-mode="present"]:active-view-transition:has(> body.vit-keeping.vit-lasing) {
   touch-action: none;
 }
 .vit-ink-hit {

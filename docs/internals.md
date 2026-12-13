@@ -113,6 +113,29 @@ drawing in writes its `viewBox`, the stage's proportions (`--vit-width`,
 stylesheet has them too. A browser lets a page read the files beside it only
 over HTTP(S), so a deck is served, not opened from `file://`.
 
+**Which drawings stay attached.** In Chrome with accessibility enabled,
+updating the accessibility tree for the whole tutorial could block a single
+turn for over 150 ms several times. Even hidden SVGs contributed to the cost.
+The player keeps the visible slide and controls accessible and limits how many
+drawings the browser has to visit.
+
+Once the stage settles in presentation mode, `web/frames.js` keeps the current
+drawing and its two neighbours in the document. The speaker's next-slide
+preview only needs its current drawing. The other pages keep their places,
+and the player saves their child nodes in memory. A jump restores the original
+nodes before capture, without another fetch, parse or `vit:frame` event.
+The desk and overview bring drawings back as the rail needs them.
+
+`vitFrames.arrived(frame)` means the drawing has been parsed. Call
+`vitFrames.put(frame)` for immediate access to an available frame or await
+`vitFrames.need(frame)` to include loading. To inspect the whole deck, await
+`vitFrames.all()` immediately before reading the drawings. A later move can
+take them out of the document again.
+
+The neighbours are laid out while idle. Their marks have no transition names
+until the slide becomes active, so a repeated key cannot interfere with a
+capture. Path measurement runs only when the active frame has a track.
+
 **Every drawing keeps its own names.** A drawing is a document of its own, and
 Typst names what it defines (a glyph, a clip, a pattern) after its content, so
 the same glyph has the same id in every drawing: on a deck of 389 frames,

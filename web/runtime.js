@@ -170,6 +170,29 @@
   let held = false;   // the pointer is someone else's for now: see vit.hold
   let renderedFrame = -1, deckWidth = null, boxDirty = true;
 
+  /* Keep the last layout and prepare the next one outside the capture.
+     A jump or an interrupted turn can change the destination before idle.
+     Read the final position then, without asking for any files early. */
+  let prepared = -1, queued = false;
+  const prepareNeighbours = () => {
+    if (busy || queued) return;
+    queued = true;
+    const prepare = () => {
+      queued = false;
+      if (busy) return;
+      const nearby = ahead ? [current] : [current - 1, current, current + 1];
+      if (presenting()) vitFrames.retain(new Set(nearby));
+      if (prepared === current || ahead) return;
+      for (const i of [prepared - 1, prepared, prepared + 1]) {
+        if (Math.abs(i - current) > 1) slides[i]?.classList.remove("is-near");
+      }
+      prepared = current;
+      for (const i of nearby) slides[i]?.classList.add("is-near");
+    };
+    if (window.requestIdleCallback) requestIdleCallback(prepare, { timeout: 150 });
+    else setTimeout(prepare, 0);
+  };
+
   const render = (scroll = false) => {
     const changing = root.dataset.mode !== mode;
     if (changing) root.dataset.mode = mode;
@@ -183,6 +206,7 @@
       renderedFrame = current;
     }
     runAnimations(current);
+    prepareNeighbours();
     syncRail(scroll);
     /* and the ground under the deck, which is the same page by another route:
        what it shows is what the deck shows, so a frame in which the deck is
@@ -213,7 +237,7 @@
     /* A followed path is a string of pixels, so it is measured again whenever
        the layout has moved. Only a frame that is on screen has a box to
        measure it against, which is why this comes after render and not before. */
-    waapi.refit();
+    if (tracks[current]) waapi.refit();
     try { history.replaceState(null, "", `#${label(current)}`); } catch { }
     deck.dispatchEvent(new CustomEvent("vit:move-here", { detail: { index: current, step: at(current) } }));
   };
@@ -585,7 +609,7 @@
      came in, that was most of what putting the deck's drawings in cost; most
      frames have neither, and nothing to hold or let run. */
 
-  const runs = [], liveOfFrame = [];
+  const runs = [], tracks = [], liveOfFrame = [];
   const runAnimations = frame => {
     const live = frame === current && !busy && mode !== "overview" && !reduced.matches;
     if (liveOfFrame[frame] === live) return;
@@ -1132,11 +1156,13 @@
     tween.tag(slides[frame]);
     nameMarks(slides[frame]);
     runs[frame] = !!slides[frame].querySelector('[data-typst-label="tween-play"], waapi-anim');
+    tracks[frame] = runs[frame] && !!slides[frame].querySelector('[data-typst-label^="waapi-track:"]');
     if (!landed) return;
     if (frame !== current) settle(frame);
     liveOfFrame[frame] = undefined;
     runAnimations(frame);
     invalidatePoint(frame);
+    if (presenting()) prepareNeighbours();
     /* once, after whatever put drawings in, which may be the rail itself */
     if (resync) return;
     resync = true;
@@ -1166,7 +1192,7 @@
        string of pixels, so it is measured again against the box it is in. */
     new ResizeObserver(([entry]) => {
       boxDirty = Math.round(entry.contentRect.width) !== deckWidth;
-      waapi.refit();
+      if (tracks[current]) waapi.refit();
     }).observe(deck);
     /* The deck, for anything that shows it or drives it, including the
        player's own chrome, which is written against this and nothing else. */

@@ -983,8 +983,8 @@ try {
         && together.errors.length === 0, JSON.stringify(together));
 
     const placed = await page.evaluate(`
-      await vitFrames.all();
       window.vit.mode = 'present'; await window.__settle(300);
+      await vitFrames.all();
       const slides = [...vit.deck.querySelectorAll('.vit-slide')];
       const passed = slides.findIndex(slide => slide.querySelector('[data-typst-label="vit-asset:fixture-picture.svg"]'));
       const embedded = slides.findIndex(slide => slide.querySelector('.vit-page > svg image'));
@@ -1040,6 +1040,35 @@ try {
       JSON.stringify(result));
     check("and none between frames where nothing runs by itself",
       !still ? unavailable() : still.calls === 0, JSON.stringify(result));
+  }
+
+  /* Measure the working set, not a machine-dependent time budget. A long
+     jump must restore the original nodes before either capture needs them. */
+  if (applicable(frameCount >= 5, ["presentation keeps only adjacent drawings and restores the same SVG on a jump"],
+    "requires at least five frames")) {
+    const result = await page.evaluate(`
+      vit.mode = 'present'; await window.__settle(400);
+      await vitFrames.all();
+      const pages = [...vit.deck.querySelectorAll('.vit-page')];
+      const drawings = pages.map(page => page.querySelector(':scope > svg'));
+      const first = vit.index === 1 ? pages.length - 2 : 1;
+      const other = first === 1 ? pages.length - 2 : 1;
+      const checks = [];
+      for (const target of [first, other, first]) {
+        await window.__done(() => vit.go(target, 0));
+        await window.__settle(250);
+        const attached = drawings.flatMap((svg, index) => svg?.isConnected ? [index] : []);
+        const active = vit.deck.querySelector('.vit-slide.is-active .vit-page > svg');
+        const hidden = pages[target + 1].closest('.vit-slide');
+        checks.push({ target, attached, same: active === drawings[target],
+          hidden: getComputedStyle(hidden).visibility === 'hidden'
+            && [...hidden.querySelectorAll('.vit-mark')].every(mark => getComputedStyle(mark).viewTransitionName === 'none') });
+      }
+      await vitFrames.all();
+      return { checks, restored: drawings.every((svg, i) => svg && svg.parentNode === pages[i]) };`);
+    check("presentation keeps only adjacent drawings and restores the same SVG on a jump",
+      result.restored && result.checks.every(({ attached, target, same, hidden }) =>
+        same && hidden && attached.join() === [target - 1, target, target + 1].join()), JSON.stringify(result));
   }
 
   /* Where a region sits on its page is worked out when the document is
@@ -1144,6 +1173,7 @@ try {
     const glide = async arriving => {
       const drawn = await page.evaluate(`
         window.vit.mode = 'present'; await window.__settle(200);
+        await vitFrames.all();
         const slides = [...document.querySelectorAll('.vit-deck .vit-slide')];
         const second = slides.findIndex(slide => slide.querySelector('[data-vit-key="${arriving}"]'));
         if (second < 1) return null;
@@ -1200,6 +1230,7 @@ try {
     {
       const result = await page.evaluate(`
         window.vit.mode = 'present'; await window.__settle(200);
+        await vitFrames.all();
         return [...document.querySelectorAll('.vit-page')]
           .map(pageElement => pageElement.querySelectorAll(':scope > [data-vit-key=later]').length);`);
       check("a veiled mark is not drawn", result.length > 0 && result.includes(0) && result.includes(1),
@@ -1215,6 +1246,7 @@ try {
       let marks = {};
       try { marks = JSON.parse(table?.[1] ?? "{}"); } catch { }
       const classes = await page.evaluate(`
+        await vitFrames.all();
         return [...document.querySelectorAll('.vit-mark[data-vit-key=ruled]')].map(mark => mark.style.viewTransitionClass);`);
       check("a field set for a scope holds for the marks under it",
         marks.ruled?.transition === "enter-zoom leave-zoom" && classes.length === 1 && /enter-zoom/.test(classes[0]),
@@ -1742,6 +1774,7 @@ try {
      changes. Wrong, and the thing sits in a corner of the page. */
   {
     const groupIndex = await page.evaluate(`
+      await vitFrames.all();
       const groups = [...document.querySelectorAll('.vit-deck .vit-group')];
       const track = document.querySelector('[data-typst-label^="waapi-track:"]');
       return track ? groups.findIndex(group => group.contains(track)) : -1;`);
@@ -1773,6 +1806,7 @@ try {
   {
     /* A frame with states and no steps is one that plays them itself. */
     const groupIndex = await page.evaluate(`
+      await vitFrames.all();
       const groups = [...document.querySelectorAll('.vit-deck .vit-group')];
       for (const [index, group] of groups.entries())
         for (const slide of group.querySelectorAll('.vit-slide'))

@@ -54,7 +54,8 @@
    frame is the same page.
 
    window.vitFrames:
-     arrived(frame)  whether the frame's drawing is in the document
+     arrived(frame)  whether the frame's drawing has been parsed
+     retain(frames)  keep these drawings mounted, save the rest for put()
      put(frame)      puts the frame's drawing in now if its file has come; if
                      not, asks for the file at once and puts the drawing in
                      as soon as it comes. Whether it is in now
@@ -76,6 +77,27 @@
      files have been asked for; which drawings are needed (`put`, `need`), and
      so go in the moment their files come; and which are in */
   const files = [], asked = [], wanted = [], inserted = [];
+  /* A hidden SVG still participates in Chromium's accessibility updates
+     during a view transition. Keep the parsed nodes, including their
+     animations and lifted marks, outside the document until needed again. */
+  const mounted = new Set(), saved = new Map();
+  const mount = frame => {
+    const nodes = saved.get(frame);
+    if (!nodes) return;
+    saved.delete(frame);
+    pages[frame].append(...nodes);
+    mounted.add(frame);
+  };
+  const retain = frames => {
+    for (const frame of mounted) {
+      if (frames.has(frame)) continue;
+      const page = pages[frame];
+      saved.set(frame, [...page.childNodes]);
+      page.replaceChildren();
+      mounted.delete(frame);
+    }
+    for (const frame of frames) mount(frame);
+  };
   /* drawings not in yet, and files come that wait to be put in */
   let missing = pages.length, held = 0;
   /* need() and all(), waiting: resolvers by frame, and for every frame */
@@ -125,6 +147,7 @@
     page.insertAdjacentHTML("afterbegin", rename(files[frame], `f${frame}-`));
     files[frame] = undefined;
     inserted[frame] = true;
+    mounted.add(frame);
     held--;
     missing--;
     if (!sized) size(page);
@@ -236,7 +259,7 @@
 
   const put = frame => {
     if (!pages[frame]) return false;
-    if (inserted[frame]) return true;
+    if (inserted[frame]) { mount(frame); return true; }
     if (files[frame] != null) { insert(frame); return true; }
     wanted[frame] = true;
     ask(frame, true);
@@ -247,12 +270,15 @@
 
   window.vitFrames = {
     arrived: frame => !!inserted[frame],
-    put,
+    put, retain,
     need: frame => put(frame) ? Promise.resolve() : new Promise(resolve => {
       if (!waiting.has(frame)) waiting.set(frame, []);
       waiting.get(frame).push(resolve);
     }),
-    all: () => missing ? new Promise(resolve => everyone.push(resolve)) : Promise.resolve(),
+    async all() {
+      if (missing) await new Promise(resolve => everyone.push(resolve));
+      for (const frame of saved.keys()) mount(frame);
+    },
     rename,
     picture: name => loaded.get(name),
   };
