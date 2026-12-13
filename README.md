@@ -543,7 +543,7 @@ browser bundle. Compile with the same Typst command as usual.
 ```
 
 The default (`false`) omits the pairing code, toolbar button, shortcut and
-`controller/` directory, saving about 197 KiB per bundle. The setting has
+`controller/` directory, saving about 198 KiB per bundle. The setting has
 no effect on the PDF. When switching it off for an existing deck, compile
 to a fresh directory for distribution. Typst can leave older files in place.
 
@@ -585,8 +585,11 @@ change line width.
 On a phone with motion sensors, tap **Enable tilt** if shown and grant access.
 Keep the phone roughly flat with its top edge facing the screen. Press
 **Hold to aim** and turn or lift that edge to steer the laser. Release to
-hide it. Each press starts at the centre. The phone sends the position of
-the dot and keeps the sensor readings local.
+hide it. Each press starts at the centre. The phone steadies the dot for
+fine pointing and responds faster during a sweep. When the browser also
+provides angular velocity, the phone uses it for a short prediction. If
+only orientation is available, aiming still works. Only the final dot
+position and the slide label travel over WebRTC while aiming.
 
 The remote shows still previews, plain-text notes and a round-trip time in
 milliseconds. This measures a ping through the data channel and excludes
@@ -664,7 +667,8 @@ For maintainers changing the browser code, run `npm install` and
 regenerates `docs/api.pdf`. Use `npm run watch` while editing.
 Recompile the tutorial with the commands above to update the live demo.
 
-`npm run test:remote` compiles the tutorial in an isolated directory
+`npm run test:remote` first replays synthetic motion at 30, 60 and 120 Hz.
+It then compiles the tutorial in an isolated directory
 with an empty PATH, opens the output directly in two Chromium profiles
 and tests QR pairing, pen and orientation input, static hosting and
 offline relaunch. Add `-- --shots` for screenshots under `dist/remote/`.

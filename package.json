@@ -4,7 +4,7 @@
   "scripts": {
     "build": "node build.mjs",
     "remote": "node remote/pack.mjs",
-    "test:remote": "node tests/remote.mjs",
+    "test:remote": "node tests/aim.mjs && node tests/remote.mjs",
     "watch": "node build.mjs --watch",
     "test": "node tests/hoist.mjs && node tests/transition-settings.mjs && node tests/invariants.mjs && node tests/links.mjs",
     "test:hoist": "node tests/hoist.mjs",

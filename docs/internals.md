@@ -724,6 +724,22 @@ same ink layer used by local input. The phone displays its own stroke until
 the stage returns the completed polylines and acknowledges the lift.
 Changing pages or reconnecting restores that page's ink from the stage.
 
+**Aiming from the phone.** Each press creates a fresh filter in
+`remote/aim.js`. The first valid orientation centres the dot. Turning the
+screen between portrait and landscape also resets the reference. A
+two-dimensional [One Euro filter](https://gery.casiez.net/1euro/) uses
+the speed of the measured point to select a shared cutoff for both axes.
+It ranges from 1.6 Hz at rest to 24 Hz during fast movement.
+
+When available, `devicemotion.rotationRate` supplies rates about the
+device's X, Y and Z axes. The controller projects them into the direction
+and elevation of the screen's top edge. It ignores rates older than 40 ms
+or pointing away from the observed movement. The forecast shifts the
+filter input by up to 12 ms of motion and at most 0.018 in normalized
+coordinates. Its horizon shortens as the cutoff rises. This keeps the
+dot steady on a stop, and orientation alone always determines the centre.
+The controller drops both listeners and discards the filter on release.
+
 The speaker's two previews load this same document in windows named
 `vit-mirror` and `vit-mirror-ahead`. That is how each knows to present and
 to drop the rail and the toolbar, and how one of them knows it is not a mirror.
