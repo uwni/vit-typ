@@ -92,7 +92,7 @@ async function localCode(pc, description, id) {
 
 // A single session owns the camera, peer and channel. A late permission
 // response or SDP operation must never resume a cancelled pairing.
-export function pair(panel, { host, controllerURL, onOpen, onClose, onCode, onDemo }) {
+export function pair(panel, { host, controllerURL, onOpen, onClose }) {
   const document = panel.ownerDocument;
   applyTheme(document);
   panel.classList.add("vit-pair");
@@ -103,9 +103,6 @@ export function pair(panel, { host, controllerURL, onOpen, onClose, onCode, onDe
       host, scan, start, accept,
       dismiss: () => panel.close(),
       disconnect: () => { close(); panel.close(); },
-      demo: () => {
-        if (ui.code && !onDemo(ui.code, accept)) ui.notice = "Allow pop-ups to try the remote on this Mac.";
-      },
     },
   });
   const code = panel.querySelector(".code"), video = panel.querySelector("video");
@@ -144,7 +141,6 @@ export function pair(panel, { host, controllerURL, onOpen, onClose, onCode, onDe
     draw(code, value);
     ui.code = value;
     ui.phase = "code";
-    onCode?.(text);
   }
 
   async function start() {

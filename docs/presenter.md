@@ -155,8 +155,10 @@ The preview extends at most 12 CSS pixels and never enters the data channel.
 The touch guard ignores taps during writing. On the slide it also ignores
 contacts at least 32 CSS pixels across and touches for 250 ms after lift.
 
-**Aiming from the phone.** Each press creates a fresh filter in
-`web/remote/aim.js`. The first valid orientation centres the dot. Turning the
+**Aiming from the phone.** The **Tilt** toggle requests motion access and arms
+tilt aiming. Holding a finger on the current slide preview starts a fresh
+filter in `web/remote/aim.js`; releasing the hold, or turning the toggle off,
+releases the dot. The first valid orientation centres the dot. Turning the
 screen between portrait and landscape also resets the reference. A
 two-dimensional [One Euro filter](https://gery.casiez.net/1euro/) uses
 the speed of the measured point to select a shared cutoff for both axes.
@@ -169,7 +171,8 @@ or pointing away from the observed movement. The forecast shifts the
 filter input by up to 12 ms of motion and at most 0.018 in normalized
 coordinates. Its horizon shortens as the cutoff rises. This keeps the
 dot steady on a stop, and orientation alone always determines the centre.
-The controller drops both listeners and discards the filter on release.
+The controller drops both listeners and discards the filter when the hold
+ends or the toggle is turned off.
 
 The speaker's two previews load this same document in windows named
 `vit-mirror` and `vit-mirror-ahead`. That is how each knows to present and

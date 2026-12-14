@@ -12,14 +12,21 @@ function mount(root, port, end) {
   const doc = root.ownerDocument;
   const $ = selector => root.querySelector(selector);
   const view = doc.defaultView;
-  let state, pointer, draft, keepPoint, lastPoint, stroke = 0;
+  let state, pointer, draft, keepPoint, lastPoint, stroke = 0, aiming = false, aim;
   const pending = new Map();
-  const dispose = presenter(root, port, { end, render });
+  const dispose = presenter(root, port, {
+    end,
+    render,
+    onTilt: pressed => {
+      if (!pressed) stopAiming();
+      return aim.setEnabled(pressed);
+    },
+  });
   function render(message) {
     switch (message.type) {
       case "state":
-        if (message.label !== state?.label || state.mode !== message.mode || message.black) {
-          stopAim();
+        if (message.label !== state?.label || message.mode !== state.mode || message.black) {
+          stopAiming();
           release();
         }
         if (message.label !== state?.label) {
@@ -60,8 +67,8 @@ function mount(root, port, end) {
   const ping = () => { if (!doc.hidden) port.send({ type: "ping", value: performance.now() }); };
   const heartbeat = setInterval(ping, 2000);
   ping();
-  const stopAim = tilt(view, $("#aim"), (x, y) => {
-    if (pointer != null || !state) return;
+  aim = tilt(view, (x, y) => {
+    if (!state) return;
     dot.hidden = false;
     dot.style.left = x * 100 + "%";
     dot.style.top = y * 100 + "%";
@@ -70,6 +77,7 @@ function mount(root, port, end) {
     dot.hidden = true;
     port.send({ type: "release" });
   }, $("#motion-hint"));
+  if (!aim.supported) $("#aim").hidden = true;
   const pen = $("#pen");
   const lineWidth = width => Math.min(24, Math.max(.1, Number(width) || 3));
   function line({ color, width }, parent = ink) {
@@ -120,11 +128,23 @@ function mount(root, port, end) {
     clearTimeout(draft.timer);
     draft.timer = setTimeout(clearPrediction, 40);
   }
+  function stopAiming() {
+    if (!aiming) return;
+    aiming = false;
+    pointer = null;
+    dot.hidden = true;
+    aim.stop();
+  }
   function release() {
     if (pointer == null) return;
     pointer = null;
-    dot.hidden = true;
     clearInterval(keepPoint);
+    dot.hidden = true;
+    if (aiming) {
+      aiming = false;
+      aim.stop();
+      return;
+    }
     clearPrediction();
     if (draft?.pen) palm.end();
     // Leave the local stroke visible until its authoritative copy arrives.
@@ -138,7 +158,6 @@ function mount(root, port, end) {
     const pencil = event.pointerType === "pen";
     if (!pencil && (pointer != null || !event.isPrimary)) return;
     event.preventDefault();
-    stopAim();
     release();
     pointer = event.pointerId;
     current.setPointerCapture(pointer);
@@ -148,12 +167,16 @@ function mount(root, port, end) {
       ink.append(group);
       const { color, width } = state;
       draft = { group, color, pen: pencil, add: strokeWriter(width, w => line({ color, width: w }, group)) };
+      point(event, current.getBoundingClientRect(), true);
+    } else if (aim.press()) {
+      aiming = true;
+    } else {
+      point(event, current.getBoundingClientRect(), true);
+      keepPoint = setInterval(() => port.send(lastPoint), 750);
     }
-    point(event, current.getBoundingClientRect(), true);
-    if (!draft) keepPoint = setInterval(() => port.send(lastPoint), 750);
   };
   current.onpointermove = event => {
-    if (pointer !== event.pointerId) return;
+    if (pointer !== event.pointerId || aiming) return;
     const rect = current.getBoundingClientRect();
     const samples = draft && event.getCoalescedEvents?.();
     for (const sample of samples?.length ? samples : [event]) point(sample, rect);
@@ -164,11 +187,11 @@ function mount(root, port, end) {
     if (draft && event.type === "pointerup") point(event, current.getBoundingClientRect());
     release();
   };
-  const hide = () => { if (doc.hidden) { stopAim(); release(); } };
+  const hide = () => { if (doc.hidden) { stopAiming(); release(); } };
   doc.addEventListener("visibilitychange", hide);
   return () => {
     clearInterval(heartbeat);
-    stopAim();
+    stopAiming();
     release();
     palm.dispose();
     doc.removeEventListener("visibilitychange", hide);
@@ -176,16 +199,15 @@ function mount(root, port, end) {
   };
 }
 
-export async function controller(view, local) {
+export async function controller(view) {
   const { document } = view;
   document.head.appendChild(document.createElement("style")).textContent = styles;
   const setup = document.querySelector("#setup"), remote = document.querySelector("#remote");
   let dispose;
   const link = pair(document.querySelector("#pair"), {
     host: false,
-    onCode: local?.reply,
     onOpen(peer) {
-      dispose = mount(remote, rtcPort(peer), () => local ? view.close() : link.start());
+      dispose = mount(remote, rtcPort(peer), () => link.start());
       setup.hidden = true;
       remote.hidden = false;
     },
@@ -194,22 +216,18 @@ export async function controller(view, local) {
       dispose = null;
       setup.hidden = false;
       remote.hidden = true;
-      if (local) view.close();
     },
   });
   view.addEventListener("pageshow", event => { if (event.persisted) link.start(); });
   await link.start();
-  if (local) await link.accept(local.offer);
-  else {
-    // A system camera opens the controller with the offer in its fragment.
-    // Remove it before pairing so reload and bookmarking cannot replay it.
-    const join = () => {
-      const offer = view.location.hash.slice(1);
-      if (!offer.startsWith("vit1:offer:")) return;
-      view.history.replaceState(null, "", view.location.pathname + view.location.search);
-      if (!dispose) link.accept(offer);
-    };
-    view.addEventListener("hashchange", join);
-    join();
-  }
+  // A system camera opens the controller with the offer in its fragment.
+  // Remove it before pairing so reload and bookmarking cannot replay it.
+  const join = () => {
+    const offer = view.location.hash.slice(1);
+    if (!offer.startsWith("vit1:offer:")) return;
+    view.history.replaceState(null, "", view.location.pathname + view.location.search);
+    if (!dispose) link.accept(offer);
+  };
+  view.addEventListener("hashchange", join);
+  join();
 }

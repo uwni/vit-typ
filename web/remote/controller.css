@@ -25,8 +25,6 @@ button, img { -webkit-user-select: none; user-select: none; -webkit-touch-callou
   fill: none; stroke-linecap: round; stroke-linejoin: round; opacity: .8;
 }
 #ink[hidden] { display: none; }
-#aim { touch-action: none; -webkit-touch-callout: none; }
-#aim[aria-pressed=true] { background: var(--muted); }
 #motion-hint { color: var(--muted-foreground); font-size: 13px; padding-top: 6px; }
 #latency { font-size: 12px; color: var(--muted-foreground); font-variant-numeric: tabular-nums; }
 @media (max-width: 450px) { .vit-presenter .brand span { display: none; } }

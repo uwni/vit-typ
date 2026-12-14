@@ -7,21 +7,19 @@ async function permission(sensor) {
   try { return await sensor.requestPermission() === "granted"; } catch { return false; }
 }
 
-export function tilt(view, button, move, release, notice) {
+// The toggle arms tilt aiming; a press on the preview supplies the hold.
+export function tilt(view, move, release, notice) {
   const orientation = view.DeviceOrientationEvent, motion = view.DeviceMotionEvent;
-  if (!orientation || !view.isSecureContext) {
-    button.hidden = true;
-    return () => {};
-  }
-  let granted = !orientation.requestPermission && !motion?.requestPermission;
-  let useRate = !!motion && !motion.requestPermission;
-  let held, aim, timeout;
-  const label = () => { button.textContent = granted ? "Hold to aim" : "Enable tilt"; };
-  label();
+  const supported = !!orientation && !!view.isSecureContext;
+  let granted = supported && !orientation.requestPermission && !motion?.requestPermission;
+  let useRate = supported && !!motion && !motion.requestPermission;
+  let enabled = false, held = false, aim, timeout, request = 0;
+
   function rotate(event) {
     aim.motion(event.rotationRate, event.timeStamp);
   }
   function sample(event) {
+    if (!held) return;
     const angle = view.screen.orientation?.angle ?? view.orientation ?? 0;
     const point = aim.point(event, angle, event.timeStamp);
     if (!point) return;
@@ -29,37 +27,48 @@ export function tilt(view, button, move, release, notice) {
     move(point.x, point.y);
   }
   function stop() {
-    if (held == null) return;
-    held = aim = null;
+    if (!held) return;
+    held = false;
+    aim = null;
     clearTimeout(timeout);
     view.removeEventListener("deviceorientation", sample);
     view.removeEventListener("devicemotion", rotate);
-    button.setAttribute("aria-pressed", "false");
     release();
   }
-  button.onclick = async () => {
-    if (granted) return;
-    [granted, useRate] = await Promise.all([permission(orientation), permission(motion)]);
-    notice.textContent = granted ? "Hold to aim with the top edge of your phone." : "Motion access unavailable. Drag on the slide to point.";
-    label();
-  };
-  button.onpointerdown = event => {
-    if (!granted || held != null || !event.isPrimary) return;
-    event.preventDefault();
-    button.setPointerCapture(event.pointerId);
-    held = event.pointerId;
-    button.setAttribute("aria-pressed", "true");
+  async function setEnabled(on) {
+    if (!on) {
+      request++;
+      enabled = false;
+      stop();
+      notice.textContent = "";
+      return true;
+    }
+    if (enabled) return true;
+    if (!supported) return false;
+    const current = ++request;
+    if (!granted) {
+      [granted, useRate] = await Promise.all([permission(orientation), permission(motion)]);
+      if (current !== request) return false;
+    }
+    if (!granted) {
+      notice.textContent = "Motion access unavailable. Drag on the slide to point.";
+      return false;
+    }
+    enabled = true;
+    notice.textContent = "Hold on the slide and tilt your phone to aim.";
+    return true;
+  }
+  function press() {
+    if (!enabled || held) return false;
+    held = true;
     notice.textContent = "";
     aim = createAim();
     if (useRate) view.addEventListener("devicemotion", rotate);
     view.addEventListener("deviceorientation", sample);
     timeout = setTimeout(() => {
-      notice.textContent = "Keep the device nearly flat or drag on the slide to point.";
-      stop();
+      notice.textContent = "Keep the device nearly flat, or touch and drag on the slide to point.";
     }, 1500);
-  };
-  button.onlostpointercapture = button.onpointerup = button.onpointercancel = event => {
-    if (held === event.pointerId) stop();
-  };
-  return stop;
+    return true;
+  }
+  return { supported, press, stop, setEnabled, get enabled() { return enabled; } };
 }

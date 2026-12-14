@@ -1,5 +1,5 @@
-// Maintainer step. Ship one classic script for the phone, the desktop
-// rehearsal window and the deck's on-demand WebRTC host.
+// Maintainer step. Ship one classic script for the phone and the deck's
+// on-demand WebRTC host.
 import { build } from "esbuild";
 import sveltePlugin from "esbuild-svelte";
 import postcss from "postcss";
@@ -59,7 +59,7 @@ export async function buildController(web, ui) {
     ...ui,
     absWorkingDir: root, entryPoints: ["web/remote/install.js"],
     define: { ...ui.define, __VIT_QR_WASM__: JSON.stringify(reader.toString("base64")) },
-    loader: { ".html": "text", ".css": "text" },
+    loader: { ".css": "text" },
     bundle: true, minify: true, write: false, format: "iife", globalName: "vitRemote", target: "es2022",
   });
   const licenses = [

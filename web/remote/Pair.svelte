@@ -13,7 +13,7 @@
   import CardTitle from "../ui/CardTitle.svelte";
   import Textarea from "../ui/Textarea.svelte";
 
-  let { host, scan, accept, start, disconnect, dismiss, demo } = $props();
+  let { host, scan, accept, start, disconnect, dismiss } = $props();
   export const ui = $state({
     phase: "start", camera: null, notice: "", manual: false, input: "", code: "", copied: false,
   });
@@ -65,7 +65,6 @@
       {ui.camera ? "Cancel scan" : host ? "Scan reply" : "Scan Mac code"}
     </Button>
     {#if host}
-      <Button variant="outline" class="demo" hidden={!showing || !!ui.camera} onclick={demo}>Try on this Mac</Button>
       <Button variant="destructive" class="disconnect" hidden={ui.phase !== "connected"} onclick={disconnect}>Disconnect remote</Button>
     {/if}
     <Button class="retry" hidden={ui.phase !== "failed"} onclick={start}>Try again</Button>

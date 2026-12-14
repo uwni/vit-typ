@@ -229,22 +229,15 @@ try {
   assert.deepEqual(requests, []);
   console.log("Re-pair by hand, disconnect either way. Zero HTTP or WebSocket requests.");
 
-  await mac.evaluate(`const open = window.open;
-    window.open = (...args) => (window.popup = open(...args));
-    const remote = document.querySelector("[data-act=remote]");
+  await mac.evaluate(`const remote = document.querySelector("[data-act=remote]");
     remote.click();
     // Reopen before the old dialog's queued close event fires.
     document.querySelector(".vit-pair .dismiss").click();
     remote.click();`);
-  await wait(mac, 'document.querySelector(".demo").offsetWidth > 0');
-  await click(mac, ".demo");
-  await wait(mac, 'window.popup?.document.querySelector("#position")?.textContent');
-  await mac.evaluate('popup.document.querySelector("#prev").click()');
-  await wait(mac, 'vit.after() && !vit.moving');
-  await mac.evaluate('popup.close()');
-  await wait(mac, 'document.querySelector("[data-act=remote]").ariaPressed === "false"');
+  await wait(mac, 'document.querySelector(".vit-pair").open && document.querySelector(".code:not([hidden])")');
+  await click(mac, ".vit-pair .dismiss");
   assert.deepEqual(requests, []);
-  console.log("Rehearsal window controls the deck.");
+  console.log("Reopening the pairing dialog handles the queued close event.");
 
   // A hosted bundle uses the same entry point, and downloads the QR code
   // library on first use only. The handout link must remain intact.
@@ -253,7 +246,7 @@ try {
   await wait(mac, 'window.vit && document.querySelector(".vit-dl")');
   assert.ok(!requests.includes(server.url("controller/app.js")));
   await click(mac, "[data-act=remote]");
-  await wait(mac, 'document.querySelector(".demo")?.offsetWidth > 0');
+  await wait(mac, 'document.querySelector(".vit-pair")?.open && document.querySelector(".code:not([hidden])")');
   assert.equal(requests.filter(url => url === server.url("controller/app.js")).length, 1);
   await server.close();
   server = null;

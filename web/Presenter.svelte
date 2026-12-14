@@ -8,12 +8,19 @@
   import Progress from "./ui/Progress.svelte";
   import Toggle from "./ui/Toggle.svelte";
 
-  let { view, port, speaker, end } = $props();
+  let { view, port, speaker, end, onTilt } = $props();
   let state = $state.raw({ speed: 1, first: true });
   let showing = $derived(state.mode === "present");
   let inactive = $derived(!showing || state.black);
   let drawing = $state(false);
+  let tilting = $state(false);
   let latency = $state("");
+  $effect(() => {
+    if (inactive && tilting) {
+      tilting = false;
+      onTilt?.(false);
+    }
+  });
   let clock = $state("00:00");
   let start, timer;
   const speeds = [0.5, 0.75, 1, 1.25, 1.5, 2];
@@ -55,7 +62,12 @@
     {#if !speaker}<span id="latency" title="Round trip to the deck">{latency}</span>{/if}
   </div>
   {#if !speaker}
-    <Button id="aim" variant="outline" disabled={inactive} />
+    <Toggle id="aim" variant="outline" disabled={inactive} bind:pressed={tilting}
+      title="Aim by tilting your phone. Hold on the slide to aim."
+      onPressedChange={async pressed => {
+        if (pressed && drawing) drawing = false;
+        if (await onTilt?.(pressed) === false) tilting = false;
+      }}>Tilt</Toggle>
   {/if}
   <Button id="timer" variant="ghost" aria-label="Reset timer" title="Time the talk from now"
     onclick={() => send("timer")}><time>{clock}</time></Button>
@@ -85,7 +97,10 @@
     <div class="actions">
       <Toggle id="pen" variant="outline" disabled={inactive} bind:pressed={drawing}
         title={speaker ? "Draw on the slide" : "Draw with a finger or mouse. Apple Pencil always draws."}
-        onPressedChange={() => { if (speaker) send("draw"); }}>Draw</Toggle>
+        onPressedChange={pressed => {
+          if (pressed && tilting) { tilting = false; onTilt?.(false); }
+          if (speaker) send("draw");
+        }}>Draw</Toggle>
       <Button id="clear" variant="outline" disabled={inactive}
         onclick={() => port.send({ type: "clear", label: state.label })}>Clear</Button>
       <Button id="blank" variant={state.black ? "default" : "outline"} aria-pressed={!!state.black}

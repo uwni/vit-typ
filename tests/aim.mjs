@@ -94,7 +94,7 @@ for (const speed of [20, 48, 80, 120]) {
 }
 
 // Exercise permissions without requiring an iPhone. Both calls must start
-// in the button gesture, and denial of the optional rate must leave aim usable.
+// when the toggle turns on, and denial of the optional rate leaves aim usable.
 for (const access of ["granted", "denied", "unavailable", "error"]) {
   const listeners = new Map(), requests = [], points = [];
   const view = {
@@ -108,27 +108,31 @@ for (const access of ["granted", "denied", "unavailable", "error"]) {
     addEventListener(name, callback) { listeners.set(name, callback); },
     removeEventListener(name) { listeners.delete(name); },
   };
-  const button = { setAttribute() {}, setPointerCapture() {} };
-  const press = { pointerId: 1, isPrimary: true, preventDefault() {} };
+  const notice = { textContent: "" };
   let lifts = 0;
-  const stop = tilt(view, button, (x, y) => points.push({ x, y }), () => lifts++, {});
-  const request = button.onclick();
+  const tilting = tilt(view, (x, y) => points.push({ x, y }), () => lifts++, notice);
+  assert.equal(tilting.supported, true);
+  const request = tilting.setEnabled(true);
   assert.deepEqual(requests, access === "unavailable" ? ["pose"] : ["pose", "motion"]);
-  await request;
-  button.onpointerdown(press);
+  assert.equal(await request, true);
+  assert.equal(tilting.press(), true);
   assert.equal(listeners.has("devicemotion"), access === "granted");
+  assert.equal(listeners.has("deviceorientation"), true);
   listeners.get("deviceorientation")({ ...flat, timeStamp: 0 });
   listeners.get("devicemotion")?.({ rotationRate: angles(0, 0, -20), timeStamp: 50 });
   listeners.get("deviceorientation")({ ...right, timeStamp: 50 });
   assert.deepEqual(points, [centre, access === "granted" ? fast : base]);
-  button.onpointercancel(press);
-  button.onlostpointercapture(press);
+  tilting.stop();
   assert.equal(listeners.size, 0);
   assert.equal(lifts, 1);
-  button.onpointerdown(press);
+  assert.equal(tilting.enabled, true);
+  assert.equal(tilting.press(), true);
   listeners.get("deviceorientation")({ ...right, timeStamp: 60 });
   assert.deepEqual(points.at(-1), centre);
-  stop();
+  assert.equal(await tilting.setEnabled(false), true);
   assert.equal(listeners.size, 0);
+  assert.equal(tilting.enabled, false);
 }
-console.log("Aim projection, fallback, hold, release and reversal passed.");
+assert.equal(tilt({ isSecureContext: true }, () => {}, () => {}, {}).supported, false);
+assert.equal(tilt({ isSecureContext: false, DeviceOrientationEvent: {} }, () => {}, () => {}, {}).supported, false);
+console.log("Aim projection, fallback, toggle, release and reversal passed.");

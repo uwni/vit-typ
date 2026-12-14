@@ -27,7 +27,7 @@ export function windowPorts(view) {
 
 // Both front ends use this layout and command protocol. Only the preview
 // renderer differs: two live iframes locally, two still images over WebRTC.
-export function presenter(root, port, { speaker = false, render, end }) {
+export function presenter(root, port, { speaker = false, render, end, onTilt }) {
   const doc = root.ownerDocument;
   applyTheme(doc);
   if (!doc.getElementById("vit-presenter-style")) {
@@ -36,7 +36,7 @@ export function presenter(root, port, { speaker = false, render, end }) {
     sheet.textContent = styles;
   }
   root.classList.add("vit-presenter");
-  const ui = mount(Presenter, { target: root, props: { port, view: doc.defaultView, speaker, end } });
+  const ui = mount(Presenter, { target: root, props: { port, view: doc.defaultView, speaker, end, onTilt } });
   port.receive(message => {
     if (message.type === "state" || message.type === "pong") ui.update(message);
     render?.(message);

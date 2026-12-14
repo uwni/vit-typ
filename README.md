@@ -256,9 +256,6 @@ The default (`false`) omits the pairing code, toolbar button, shortcut and
 no effect on the PDF. When switching it off for an existing deck, compile
 to a fresh directory for distribution. Typst can leave older files in place.
 
-With remote control enabled, press **R** and choose **Try on this Mac**.
-A second window runs the phone UI over a real WebRTC data channel.
-The windows exchange pairing codes automatically for this rehearsal.
 **S** opens the live speaker view, which can stay open alongside the
 remote. Open it before you start drawing so its previews have time to load.
 
@@ -307,10 +304,11 @@ Select **Draw** to draw with a finger or mouse at a fixed width.
 **Clear** removes the current page's ink. Strokes stay on the Mac for this
 session and come back when you revisit the page.
 
-On a phone with motion sensors, tap **Enable tilt** if shown and grant access.
-Keep the phone roughly flat with its top edge facing the screen. Press
-**Hold to aim** and turn or lift that edge to steer the laser. Release to
-hide it. Each press starts at the centre. The phone steadies the dot for
+On a phone with motion sensors, tap **Tilt** and grant motion access.
+Keep the phone roughly flat with its top edge facing the screen. Hold a finger
+anywhere on the current slide preview and turn or lift that edge to steer the
+laser. Lift your finger to hide it. Each press starts at the centre. Tap
+**Tilt** again to stop aiming by tilt. The phone steadies the dot for
 fine pointing and responds faster during a sweep. When the browser also
 provides angular velocity, the phone uses it for a short prediction. If
 only orientation is available, aiming still works. Only the final dot

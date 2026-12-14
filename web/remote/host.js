@@ -1,8 +1,6 @@
 import { rtcPort } from "./transport.js";
 import { pair } from "./link.js";
 import { preview } from "./preview.js";
-import { controller } from "./controller.js";
-import shell from "./index.html";
 
 export function pairing(vit, status) {
   const panel = document.createElement("dialog");
@@ -55,16 +53,6 @@ export function pairing(vit, status) {
       detach?.();
       channel = detach = null;
       status("idle");
-    },
-    // Rehearsal uses two WebRTC peers with an automatic code exchange.
-    onDemo(offer, reply) {
-      const popup = window.open("", "_blank", "popup,width=390,height=844");
-      if (!popup) return false;
-      popup.document.open();
-      popup.document.write(shell);
-      popup.document.close();
-      controller(popup, { offer, reply });
-      return true;
     },
   });
   // The close event is queued. A new pairing can already own the dialog.
