@@ -135,4 +135,47 @@ for (const access of ["granted", "denied", "unavailable", "error"]) {
 }
 assert.equal(tilt({ isSecureContext: true }, () => {}, () => {}, {}).supported, false);
 assert.equal(tilt({ isSecureContext: false, DeviceOrientationEvent: {} }, () => {}, () => {}, {}).supported, false);
-console.log("Aim projection, fallback, toggle, release and reversal passed.");
+
+// A phone gesture begins aiming directly, without the tablet toggle. Releasing
+// before permission resolves must cancel the delayed start.
+{
+  const listeners = new Map(), requests = [], points = [];
+  const view = {
+    isSecureContext: true, screen: {},
+    DeviceOrientationEvent: { requestPermission() { requests.push("pose"); return Promise.resolve("granted"); } },
+    DeviceMotionEvent: { requestPermission() { requests.push("motion"); return Promise.resolve("granted"); } },
+    addEventListener(name, callback) { listeners.set(name, callback); },
+    removeEventListener(name) { listeners.delete(name); },
+  };
+  const notice = { textContent: "" };
+  let lifts = 0;
+  const tilting = tilt(view, (x, y) => points.push({ x, y }), () => lifts++, notice);
+  const begun = tilting.begin();
+  assert.deepEqual(requests, ["pose", "motion"]);
+  assert.equal(await begun, true);
+  assert.equal(listeners.has("devicemotion"), true);
+  listeners.get("deviceorientation")({ ...flat, timeStamp: 0 });
+  listeners.get("devicemotion")({ rotationRate: angles(0, 0, -20), timeStamp: 50 });
+  listeners.get("deviceorientation")({ ...right, timeStamp: 50 });
+  assert.deepEqual(points, [centre, fast]);
+  tilting.stop();
+  assert.equal(listeners.size, 0);
+  assert.equal(lifts, 1);
+
+  let allow;
+  const blockedListeners = new Map();
+  const blocked = tilt({
+    isSecureContext: true, screen: {},
+    DeviceOrientationEvent: { requestPermission: () => new Promise(resolve => { allow = resolve; }) },
+    addEventListener(name, callback) { blockedListeners.set(name, callback); },
+    removeEventListener(name) { blockedListeners.delete(name); },
+  }, () => {}, () => { throw new Error("must not release"); }, { textContent: "" });
+  const pending = blocked.begin();
+  blocked.stop();
+  allow("granted");
+  assert.equal(await pending, false);
+  assert.equal(blockedListeners.size, 0);
+  assert.equal(await tilt({ isSecureContext: true }, () => {}, () => {}, notice).begin(), false);
+  assert.match(notice.textContent, /Motion access unavailable/);
+}
+console.log("Aim projection, fallback, toggle, gesture, release and reversal passed.");

@@ -2,27 +2,40 @@ import assert from "node:assert/strict";
 import { wait } from "./browser.mjs";
 
 export async function checkMotion(mac, phone) {
-  await phone.evaluate(`const button = document.querySelector("#aim");
-    if (button.getAttribute("aria-pressed") === "true") return;
+  assert.equal(await phone.evaluate('return getComputedStyle(document.querySelector("#aim")).display'), "none");
+  // Observe what actually leaves the phone during one double-tap-hold.
+  const afterFirstTap = await phone.evaluate(`
     if (window.DeviceOrientationEvent?.requestPermission)
       DeviceOrientationEvent.requestPermission = async () => "granted";
     if (window.DeviceMotionEvent?.requestPermission)
       DeviceMotionEvent.requestPermission = async () => "granted";
-    button.click();`);
-  await wait(phone, 'document.querySelector("#aim").getAttribute("aria-pressed") === "true"');
-  const aim = await phone.evaluate(`const box = document.querySelector("#current").getBoundingClientRect();
-    return { x: box.left + box.width / 2, y: box.top + box.height / 2 };`);
-  // The toggle arms tilt aiming; holding the preview supplies the press.
-  await phone.send("Input.dispatchMouseEvent", { type: "mousePressed", ...aim, button: "left", clickCount: 1 });
-  // Observe what actually leaves the phone during one press.
-  await phone.evaluate(`const send = RTCDataChannel.prototype.send;
+    const send = RTCDataChannel.prototype.send;
     const packets = [];
     RTCDataChannel.prototype.send = function (data) {
       const message = JSON.parse(new TextDecoder().decode(data.subarray(1)));
       if (message.type !== "ping") packets.push(message);
       return send.call(this, data);
     };
-    window.finishAim = () => { RTCDataChannel.prototype.send = send; return packets; };`);
+    window.finishAim = () => { RTCDataChannel.prototype.send = send; return packets; };
+    window.testTouch = (type, x, y, id = 77) => {
+      const target = document.querySelector(".vit-presenter") || document.body;
+      const touch = new Touch({ identifier: id, target, clientX: x, clientY: y });
+      target.dispatchEvent(new TouchEvent(type, {
+        bubbles: true, cancelable: true,
+        touches: type === "touchend" ? [] : [touch], changedTouches: [touch],
+      }));
+    };
+    testTouch("touchstart", 120, 110);
+    testTouch("touchend", 120, 110);
+    await new Promise(resolve => setTimeout(resolve, 80));
+    const state = { packets: packets.length, dotHidden: document.querySelector("#dot").hidden };
+    // The second tap within the double-tap interval starts the laser and holds it.
+    testTouch("touchstart", 120, 110);
+    testTouch("touchmove", 320, 320);
+    await new Promise(resolve => setTimeout(resolve, 20));
+    return state;
+  `);
+  assert.deepEqual(afterFirstTap, { packets: 0, dotHidden: true });
   // Sweep through north with matching angular velocity. Fix the two
   // timestamps so a slow test runner cannot change the predicted position.
   await phone.evaluate(`const fire = (event, time) =>
@@ -39,14 +52,11 @@ export async function checkMotion(mac, phone) {
     [...document.querySelectorAll(".vit-trail path[d]")].some(path => path.getTotalLength() > 1)`);
   const left = await phone.evaluate('return parseFloat(document.querySelector("#dot").style.left)');
   assert.ok(Math.abs(left - 56.25) < .15, "motion prediction tracks across north: " + left);
-  await phone.send("Input.dispatchMouseEvent", { type: "mouseReleased", ...aim, button: "left", clickCount: 1 });
+  await phone.evaluate('testTouch("touchend", 120, 110)');
   await wait(mac, '!document.querySelector(".vit-laser").classList.contains("is-on")');
-  assert.equal(await phone.evaluate('return document.querySelector("#aim").getAttribute("aria-pressed")'), "true");
   const packets = await phone.evaluate("return finishAim()");
   assert.deepEqual(packets.map(m => m.type), ["point", "point", "release"]);
   for (const packet of packets.slice(0, 2)) assert.deepEqual(Object.keys(packet).sort(), ["label", "type", "x", "y"]);
   assert.ok(Math.abs(packets[1].x * 100 - left) < .01);
-  await phone.evaluate('document.querySelector("#aim").click()');
-  await wait(phone, 'document.querySelector("#aim").getAttribute("aria-pressed") === "false"');
-  console.log("Motion prediction sent only normalized positions and release.");
+  console.log("Double-tap-hold motion prediction sent only normalized positions and release.");
 }

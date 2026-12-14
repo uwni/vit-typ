@@ -55,7 +55,7 @@ async function exercise() {
   RTCDataChannel.prototype.send = send;
   await new Promise(resolve => setTimeout(resolve, 280));
   touch("pointerdown", slide);
-  const finger = !document.querySelector("#dot").hidden;
+  const finger = document.querySelector("#dot").hidden;
   touch("pointerup", slide);
   slide.setPointerCapture = capture;
   return { packets, draft, predicted, fallback, expired, stationary, removed, lifted, broad, guarded, lateClick, afterLift, finger };

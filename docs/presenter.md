@@ -155,13 +155,26 @@ The preview extends at most 12 CSS pixels and never enters the data channel.
 The touch guard ignores taps during writing. On the slide it also ignores
 contacts at least 32 CSS pixels across and touches for 250 ms after lift.
 
-**Aiming from the phone.** The **Tilt** toggle requests motion access and arms
-tilt aiming. Holding a finger on the current slide preview starts a fresh
-filter in `web/remote/aim.js`; releasing the hold, or turning the toggle off,
-releases the dot. The first valid orientation centres the dot. Turning the
-screen between portrait and landscape also resets the reference. A
-two-dimensional [One Euro filter](https://gery.casiez.net/1euro/) uses
-the speed of the measured point to select a shared cutoff for both axes.
+**Phone touch and layout.** In the narrow phone layout (`max-width: 740px`
+or portrait) the page listens to Touch Events on the document. `touchstart`
+records one start point and `touchend` compares it with the single end point;
+horizontal gestures of at least 48 px and more than 1.5 times their vertical
+travel send `next` on a left swipe and `prev` on a right swipe. Vertical
+movement is left to native scrolling, touches on controls or while drawing
+are ignored, and dragging during a laser hold does nothing. A short tap keeps
+only its position and `timeStamp`; a second touch within 300 ms and 24 px
+starts tilt aiming and holds it until release. The page sets
+`touch-action: pan-y` so horizontal gestures reach the handlers while the
+lower notes still scroll natively. The same narrow layout hides the next-slide
+preview, previous/next buttons and tablet tilt switch, with the notes filling
+the width and the mode button filling the footer.
+
+**Aiming from the phone.** On a phone a double-tap-hold starts a fresh filter
+in `web/remote/aim.js`; releasing the hold stops it. A tablet uses the **Tilt**
+toggle and holds on the slide instead. The first valid orientation centres the
+dot. Turning the screen between portrait and landscape also resets the
+reference. A two-dimensional [One Euro filter](https://gery.casiez.net/1euro/)
+uses the speed of the measured point to select a shared cutoff for both axes.
 It ranges from 1.6 Hz at rest to 24 Hz during fast movement.
 
 When available, `devicemotion.rotationRate` supplies rates about the
@@ -172,7 +185,7 @@ filter input by up to 12 ms of motion and at most 0.018 in normalized
 coordinates. Its horizon shortens as the cutoff rises. This keeps the
 dot steady on a stop, and orientation alone always determines the centre.
 The controller drops both listeners and discards the filter when the hold
-ends or the toggle is turned off.
+ends or the tablet toggle is turned off.
 
 The speaker's two previews load this same document in windows named
 `vit-mirror` and `vit-mirror-ahead`. That is how each knows to present and

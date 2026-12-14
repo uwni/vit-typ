@@ -7,13 +7,13 @@ async function permission(sensor) {
   try { return await sensor.requestPermission() === "granted"; } catch { return false; }
 }
 
-// The toggle arms tilt aiming; a press on the preview supplies the hold.
+// A gesture or the tablet toggle arms tilt aiming; holding supplies the press.
 export function tilt(view, move, release, notice) {
   const orientation = view.DeviceOrientationEvent, motion = view.DeviceMotionEvent;
   const supported = !!orientation && !!view.isSecureContext;
   let granted = supported && !orientation.requestPermission && !motion?.requestPermission;
   let useRate = supported && !!motion && !motion.requestPermission;
-  let enabled = false, held = false, aim, timeout, request = 0;
+  let enabled = false, held = false, aim, timeout, request = 0, holdRequest = 0;
 
   function rotate(event) {
     aim.motion(event.rotationRate, event.timeStamp);
@@ -26,14 +26,50 @@ export function tilt(view, move, release, notice) {
     clearTimeout(timeout);
     move(point.x, point.y);
   }
-  function stop() {
-    if (!held) return;
+  function detach() {
     held = false;
     aim = null;
     clearTimeout(timeout);
     view.removeEventListener("deviceorientation", sample);
     view.removeEventListener("devicemotion", rotate);
+  }
+  function stop() {
+    holdRequest++;
+    if (!held) return;
+    detach();
     release();
+  }
+  function start() {
+    held = true;
+    notice.textContent = "";
+    aim = createAim();
+    if (useRate) view.addEventListener("devicemotion", rotate);
+    view.addEventListener("deviceorientation", sample);
+    timeout = setTimeout(() => {
+      notice.textContent = "Keep the device nearly flat.";
+    }, 1500);
+    return true;
+  }
+  async function begin() {
+    if (!supported) {
+      notice.textContent = "Motion access unavailable.";
+      return false;
+    }
+    const current = ++holdRequest;
+    if (held) {
+      detach();
+      release();
+    }
+    if (!granted) {
+      [granted, useRate] = await Promise.all([permission(orientation), permission(motion)]);
+      if (current !== holdRequest) return false;
+    }
+    if (!granted) {
+      notice.textContent = "Motion access unavailable.";
+      return false;
+    }
+    if (current !== holdRequest) return false;
+    return start();
   }
   async function setEnabled(on) {
     if (!on) {
@@ -51,7 +87,7 @@ export function tilt(view, move, release, notice) {
       if (current !== request) return false;
     }
     if (!granted) {
-      notice.textContent = "Motion access unavailable. Drag on the slide to point.";
+      notice.textContent = "Motion access unavailable.";
       return false;
     }
     enabled = true;
@@ -60,15 +96,7 @@ export function tilt(view, move, release, notice) {
   }
   function press() {
     if (!enabled || held) return false;
-    held = true;
-    notice.textContent = "";
-    aim = createAim();
-    if (useRate) view.addEventListener("devicemotion", rotate);
-    view.addEventListener("deviceorientation", sample);
-    timeout = setTimeout(() => {
-      notice.textContent = "Keep the device nearly flat, or touch and drag on the slide to point.";
-    }, 1500);
-    return true;
+    return start();
   }
-  return { supported, press, stop, setEnabled, get enabled() { return enabled; } };
+  return { supported, press, begin, stop, setEnabled, get enabled() { return enabled; } };
 }

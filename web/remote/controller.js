@@ -7,12 +7,16 @@ import { tilt } from "./tilt.js";
 import styles from "./controller.css";
 
 // Render only text, JPEGs and normalized ink from the Mac. The Pencil draws
-// by default. Fingers and the mouse point until Draw is selected.
+// by default. On tablets, fingers and the mouse point until Draw is selected.
+// On phones, horizontal swipes turn pages and a double-tap-hold aims by tilt.
 function mount(root, port, end) {
   const doc = root.ownerDocument;
   const $ = selector => root.querySelector(selector);
   const view = doc.defaultView;
+  const compact = view.matchMedia("(max-width: 740px), (orientation: portrait)");
   let state, pointer, draft, keepPoint, lastPoint, stroke = 0, aiming = false, aim;
+  let swipeTouch = null, aimTouch = null, lastTap = null;
+  const DOUBLE_TAP_MS = 300, TAP_SLOP = 12, DOUBLE_TAP_SLOP = 24, SWIPE_MIN = 48;
   const pending = new Map();
   const dispose = presenter(root, port, {
     end,
@@ -28,6 +32,8 @@ function mount(root, port, end) {
         if (message.label !== state?.label || message.mode !== state.mode || message.black) {
           stopAiming();
           release();
+          swipeTouch = null;
+          lastTap = null;
         }
         if (message.label !== state?.label) {
           for (const image of Object.values(images)) {
@@ -129,12 +135,114 @@ function mount(root, port, end) {
     draft.timer = setTimeout(clearPrediction, 40);
   }
   function stopAiming() {
-    if (!aiming) return;
+    if (aimTouch == null && !aiming) return;
+    if (aimTouch != null) {
+      aimTouch = null;
+      swipeTouch = null;
+    }
     aiming = false;
     pointer = null;
     dot.hidden = true;
     aim.stop();
   }
+  function blockedTouch(event, touch) {
+    if (touch.touchType === "stylus" || pointer != null || draft) return true;
+    const target = event.target;
+    if (target?.closest?.("button, select, input, textarea, a, [contenteditable]")) return true;
+    return !!(target?.closest?.("#current") && pen.getAttribute("aria-pressed") === "true");
+  }
+  function canAim() {
+    return !!state && state.mode === "present" && !state.black;
+  }
+  function onTouchStart(event) {
+    if (!compact.matches) return;
+    if (event.touches.length !== 1 || aimTouch != null) {
+      stopAiming();
+      swipeTouch = null;
+      lastTap = null;
+      return;
+    }
+    const touch = event.changedTouches[0];
+    if (!touch) return;
+    if (blockedTouch(event, touch)) {
+      swipeTouch = null;
+      lastTap = null;
+      return;
+    }
+    if (canAim() && lastTap && event.timeStamp - lastTap.time <= DOUBLE_TAP_MS &&
+        Math.hypot(touch.clientX - lastTap.x, touch.clientY - lastTap.y) <= DOUBLE_TAP_SLOP) {
+      lastTap = null;
+      swipeTouch = null;
+      aimTouch = touch.identifier;
+      event.preventDefault();
+      aim.begin();
+      return;
+    }
+    lastTap = null;
+    swipeTouch = { id: touch.identifier, x: touch.clientX, y: touch.clientY, time: event.timeStamp };
+  }
+  function onTouchMove(event) {
+    if (aimTouch == null) return;
+    for (const touch of Array.from(event.changedTouches)) {
+      if (touch.identifier === aimTouch) {
+        event.preventDefault();
+        return;
+      }
+    }
+  }
+  function onTouchEnd(event) {
+    if (!compact.matches) return;
+    const changed = Array.from(event.changedTouches);
+    if (aimTouch != null) {
+      const touch = changed.find(item => item.identifier === aimTouch);
+      if (touch) {
+        aimTouch = null;
+        aim.stop();
+        return;
+      }
+    }
+    if (!swipeTouch) return;
+    const start = swipeTouch;
+    const touch = changed.find(item => item.identifier === start.id);
+    if (!touch) return;
+    swipeTouch = null;
+    const dx = touch.clientX - start.x, dy = touch.clientY - start.y;
+    if (Math.abs(dx) >= SWIPE_MIN && Math.abs(dx) > Math.abs(dy) * 1.5) {
+      lastTap = null;
+      if (!state || state.black) return;
+      if (dx < 0) {
+        if (state.next) port.send({ type: "next" });
+      } else if (!state.first) {
+        port.send({ type: "prev" });
+      }
+      return;
+    }
+    if (canAim() && Math.hypot(dx, dy) <= TAP_SLOP && event.timeStamp - start.time <= DOUBLE_TAP_MS) {
+      lastTap = { x: touch.clientX, y: touch.clientY, time: event.timeStamp };
+    } else {
+      lastTap = null;
+    }
+  }
+  function onTouchCancel(event) {
+    const changed = Array.from(event.changedTouches);
+    if (aimTouch != null && changed.some(touch => touch.identifier === aimTouch)) {
+      aimTouch = null;
+      aim.stop();
+    }
+    if (swipeTouch && changed.some(touch => touch.identifier === swipeTouch.id)) swipeTouch = null;
+    lastTap = null;
+  }
+  const layoutChange = () => {
+    if (compact.matches) return;
+    stopAiming();
+    swipeTouch = null;
+    lastTap = null;
+  };
+  compact.addEventListener?.("change", layoutChange);
+  doc.addEventListener("touchstart", onTouchStart, { passive: false });
+  doc.addEventListener("touchmove", onTouchMove, { passive: false });
+  doc.addEventListener("touchend", onTouchEnd);
+  doc.addEventListener("touchcancel", onTouchCancel);
   function release() {
     if (pointer == null) return;
     pointer = null;
@@ -156,13 +264,15 @@ function mount(root, port, end) {
   current.onpointerdown = event => {
     if (!state || state.mode !== "present" || state.black || images.now.hidden || event.button !== 0) return;
     const pencil = event.pointerType === "pen";
+    const draw = pencil || pen.getAttribute("aria-pressed") === "true";
+    if (compact.matches && !draw) return;
     if (!pencil && (pointer != null || !event.isPrimary)) return;
     event.preventDefault();
     release();
     pointer = event.pointerId;
     current.setPointerCapture(pointer);
     if (pencil) palm.start();
-    if (pencil || pen.getAttribute("aria-pressed") === "true") {
+    if (draw) {
       const group = doc.createElementNS(ink.namespaceURI, "g");
       ink.append(group);
       const { color, width } = state;
@@ -187,13 +297,24 @@ function mount(root, port, end) {
     if (draft && event.type === "pointerup") point(event, current.getBoundingClientRect());
     release();
   };
-  const hide = () => { if (doc.hidden) { stopAiming(); release(); } };
+  const hide = () => {
+    if (!doc.hidden) return;
+    stopAiming();
+    release();
+    swipeTouch = null;
+    lastTap = null;
+  };
   doc.addEventListener("visibilitychange", hide);
   return () => {
     clearInterval(heartbeat);
     stopAiming();
     release();
     palm.dispose();
+    compact.removeEventListener?.("change", layoutChange);
+    doc.removeEventListener("touchstart", onTouchStart);
+    doc.removeEventListener("touchmove", onTouchMove);
+    doc.removeEventListener("touchend", onTouchEnd);
+    doc.removeEventListener("touchcancel", onTouchCancel);
     doc.removeEventListener("visibilitychange", hide);
     dispose();
   };

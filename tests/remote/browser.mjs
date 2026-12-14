@@ -167,5 +167,38 @@ async function paste(from, to) {
   const text = await from.evaluate('return document.querySelector(".sent textarea").value');
   await enterCode(to, text);
 }
+async function touchSlide(page, target, dx, dy) {
+  await page.evaluate(`
+    const target = document.querySelector(${JSON.stringify(target)}) || document.body;
+    const box = target.getBoundingClientRect();
+    const x = box.left + box.width / 2, y = box.top + box.height / 2;
+    const touch = (clientX, clientY) => new Touch({ identifier: 500, target, clientX, clientY });
+    const fire = (type, clientX, clientY) => {
+      const item = touch(clientX, clientY);
+      target.dispatchEvent(new TouchEvent(type, {
+        bubbles: true, cancelable: true,
+        touches: type === "touchend" ? [] : [item], changedTouches: [item],
+      }));
+    };
+    fire("touchstart", x, y);
+    fire("touchend", x + ${dx}, y + ${dy});
+  `);
+}
+const swipe = (page, direction, target = "body") =>
+  touchSlide(page, target, direction === "left" ? -120 : 120, 0);
+async function tap(page, target = "body") {
+  await page.evaluate(`
+    const target = document.querySelector(${JSON.stringify(target)}) || document.body;
+    const box = target.getBoundingClientRect();
+    const item = new Touch({ identifier: 501, target,
+      clientX: box.left + box.width / 2, clientY: box.top + box.height / 2 });
+    for (const type of ["touchstart", "touchend"]) {
+      target.dispatchEvent(new TouchEvent(type, {
+        bubbles: true, cancelable: true,
+        touches: type === "touchstart" ? [item] : [], changedTouches: [item],
+      }));
+    }
+  `);
+}
 
-export { monitor, requests, wait, click, chooseFolder, shot, speakerShot, scan, scannerFallback, enterCode, checkChrome, paste };
+export { monitor, requests, wait, click, chooseFolder, shot, speakerShot, scan, scannerFallback, enterCode, checkChrome, paste, touchSlide, swipe, tap };

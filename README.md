@@ -293,26 +293,33 @@ app and choose **Scan Mac code** for the first scan. The installed app
 also reads the combined QR directly without visiting the link. The same
 controller works across decks.
 
-Drag on the current slide to point. An Apple Pencil or other stylus draws
-as soon as the browser reports a pen contact. Press harder for a wider line
-on pens that report pressure. The tablet smooths the stroke and previews a
-short extension at the tip. Only measured points reach the Mac. While you
-write, the controller ignores touches on the slide and controls. It also
-ignores broad contacts and briefly ignores touches on the slide after lift.
+On a phone, swipe left or right anywhere on the screen to turn the page;
+vertical swipes stay with native scrolling so the speaker notes scroll.
+The small-screen layout hides the previous/next buttons and the next-slide
+preview, letting the speaker notes fill the width below the slide and the
+Present/Desk button fill the footer. On a tablet, drag on the current slide to
+point. An Apple Pencil or other stylus draws as soon as the browser reports a
+pen contact. Press harder for a wider line on pens that report pressure. The
+tablet smooths the stroke and previews a short extension at the tip. Only
+measured points reach the Mac. While you write, the controller ignores touches
+on the slide and controls. It also ignores broad contacts and briefly ignores
+touches on the slide after lift.
 
-Select **Draw** to draw with a finger or mouse at a fixed width.
+Select **Draw** to draw with a finger or mouse at a fixed width. While Draw is
+selected, touching the slide draws instead of swiping.
 **Clear** removes the current page's ink. Strokes stay on the Mac for this
 session and come back when you revisit the page.
 
-On a phone with motion sensors, tap **Tilt** and grant motion access.
-Keep the phone roughly flat with its top edge facing the screen. Hold a finger
-anywhere on the current slide preview and turn or lift that edge to steer the
-laser. Lift your finger to hide it. Each press starts at the centre. Tap
-**Tilt** again to stop aiming by tilt. The phone steadies the dot for
-fine pointing and responds faster during a sweep. When the browser also
-provides angular velocity, the phone uses it for a short prediction. If
-only orientation is available, aiming still works. Only the final dot
-position and the slide label travel over WebRTC while aiming.
+On a phone with motion sensors, double-tap and hold anywhere on the screen,
+then grant motion access if asked. Keep the phone roughly flat with its top
+edge facing the screen and turn or lift that edge to steer the laser. Lift
+your finger to hide it; moving the finger while holding does nothing. Each
+double-tap starts at the centre. On a tablet, use the **Tilt** switch and hold
+on the slide in the same way. The phone steadies the dot for fine pointing
+and responds faster during a sweep. When the browser also provides angular
+velocity, the phone uses it for a short prediction. If only orientation is
+available, aiming still works. Only the final dot position and the slide label
+travel over WebRTC while aiming.
 
 The remote shows still previews, plain-text notes and a round-trip time in
 milliseconds. This measures a ping through the data channel and excludes

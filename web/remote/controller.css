@@ -2,6 +2,9 @@
 [hidden] { display: none !important; }
 html { color-scheme: dark; }
 body, p { margin: 0; }
+@media (max-width: 740px), (orientation: portrait) {
+  body { touch-action: pan-y; overscroll-behavior-x: none; }
+}
 body {
   padding: env(safe-area-inset-top) max(16px, env(safe-area-inset-right)) 0 max(16px, env(safe-area-inset-left));
 }

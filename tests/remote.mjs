@@ -7,7 +7,7 @@ import { open } from "./cdp.mjs";
 import { serve } from "./serve.mjs";
 import { checkPen } from "./pen.mjs";
 import { scratch, out, address, compile } from "./remote/package.mjs";
-import { monitor, requests, wait, click, chooseFolder, shot, speakerShot, scan, scannerFallback, enterCode, checkChrome, paste } from "./remote/browser.mjs";
+import { monitor, requests, wait, click, chooseFolder, shot, speakerShot, scan, scannerFallback, enterCode, checkChrome, paste, touchSlide, swipe, tap } from "./remote/browser.mjs";
 import { checkMotion } from "./remote/motion.mjs";
 
 const file = path => pathToFileURL(join(out, path)).href;
@@ -61,17 +61,33 @@ try {
     document.querySelector("[data-slot=progress]")?.getAttribute("role"),
     document.querySelector("[data-slot=progress]")?.getAttribute("aria-valuenow"),
     document.querySelector("#pen").disabled, document.querySelector("#speed").value,
-  ]`), ["progressbar", "0", true, "1"]);
+    getComputedStyle(document.querySelector("#prev")).display,
+    getComputedStyle(document.querySelector("#next")).display,
+    getComputedStyle(document.querySelector(".upcoming")).display,
+    getComputedStyle(document.querySelector("#aim")).display,
+  ]`), ["progressbar", "0", true, "1", "none", "none", "none", "none"]);
+  const phoneLayout = await phone.evaluate(`return [
+    document.querySelector("#mode").getBoundingClientRect().width / document.querySelector("footer").getBoundingClientRect().width,
+    document.querySelector("#notes").getBoundingClientRect().width / document.querySelector("aside").getBoundingClientRect().width,
+  ]`);
+  assert.ok(phoneLayout[0] > .9 && phoneLayout[1] > .9, "phone layout fills the footer and notes: " + phoneLayout);
   await shot(phone, "paired");
   console.log("Paired through QR. Notes and both thumbnails arrived.");
   await click(phone, "#mode");
   await wait(mac, 'vit.mode === "present" && !vit.moving');
   await wait(phone, 'document.querySelector("#mode").textContent === "Desk" && document.querySelector("#current img").naturalWidth > 0');
-  const hit = await phone.evaluate('const r=document.querySelector("#current").getBoundingClientRect(); return {x:r.left+r.width/2,y:r.top+r.height/2}');
-  await phone.send("Input.dispatchMouseEvent", { type: "mousePressed", ...hit, button: "left", clickCount: 1 });
-  await wait(mac, 'document.querySelector(".vit-laser").classList.contains("is-on")');
-  await phone.send("Input.dispatchMouseEvent", { type: "mouseReleased", ...hit, button: "left", clickCount: 1 });
-  await wait(mac, '!document.querySelector(".vit-laser").classList.contains("is-on")');
+  await touchSlide(phone, ".vit-presenter", 0, 120);
+  await new Promise(resolve => setTimeout(resolve, 80));
+  assert.equal(await mac.evaluate('return vit.label()'), "1");
+  await swipe(phone, "left", "#notes");
+  await wait(mac, 'vit.label() === "2.1" && !vit.moving');
+  await wait(phone, `document.querySelector("#position").textContent.startsWith("2.1 / ")`);
+  await swipe(phone, "right", "#current");
+  await wait(mac, 'vit.label() === "1" && !vit.moving');
+  await wait(phone, `document.querySelector("#position").textContent.startsWith("1 / ")`);
+  await tap(phone);
+  await new Promise(resolve => setTimeout(resolve, 80));
+  assert.equal(await mac.evaluate('return document.querySelector(".vit-laser").classList.contains("is-on")'), false);
   await wait(phone, 'document.querySelector("#latency").textContent.includes("ms")');
   console.log("First idle WebRTC round trip:", await phone.evaluate('return document.querySelector("#latency").textContent'));
   await checkMotion(mac, phone);
@@ -171,6 +187,7 @@ try {
   // A new contact must not continue the previous stroke.
   await click(phone, "#pen");
   await wait(phone, 'document.querySelector("#pen").ariaPressed === "true"');
+  const hit = await phone.evaluate('const r=document.querySelector("#current").getBoundingClientRect(); return {x:r.left+r.width/2,y:r.top+r.height/2}');
   for (const [type, x] of [["mousePressed", 56], ["mouseMoved", 96], ["mouseReleased", 96]]) {
     await phone.send("Input.dispatchMouseEvent", { type, x, y: hit.y + 70, button: "left", buttons: type === "mouseReleased" ? 0 : 1, clickCount: 1 });
   }
@@ -181,12 +198,13 @@ try {
   await mac.evaluate('talk.document.querySelector("[data-act=settings]").click()');
   const clearDisabled = () => mac.evaluate('return talk.document.querySelector(".vit-settings[open] [data-act=clear-strokes]").disabled');
   assert.equal(await clearDisabled(), false);
-  await click(phone, "#next");
+  await swipe(phone, "left");
   await wait(mac, 'vit.label() === "2.1" && !vit.moving');
   assert.equal(await clearDisabled(), true, "no strokes on the second page");
   await wait(phone, `document.querySelector("#position").textContent === "2.1 / ${pages}" && [...document.images].every(img => img.naturalWidth > 0)`);
   await shot(phone, "next");
   await phone.send("Emulation.setDeviceMetricsOverride", { width: 1024, height: 768, mobile: true, deviceScaleFactor: 1 });
+  await wait(phone, 'document.querySelector("#prev").offsetWidth > 0 && document.querySelector("#next").offsetWidth > 0 && document.querySelector("#aim").offsetWidth > 0 && document.querySelector(".upcoming").offsetWidth > 0');
   await shot(phone, "tablet");
   await click(phone, "#prev");
   await wait(mac, 'vit.label() === "1" && !vit.moving');

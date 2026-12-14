@@ -23,6 +23,12 @@ footer {
   #slides { grid-template-columns: minmax(0, 1fr); gap: 4px; }
   aside { display: grid; grid-template-columns: minmax(0, 36%) minmax(0, 1fr); gap: 18px; }
   aside:has(.upcoming[hidden]) { grid-template-columns: 1fr; }
+  .vit-controller aside { grid-template-columns: 1fr; }
+  .vit-controller .upcoming { display: none; }
+  .vit-controller #aim,
+  .vit-controller #prev,
+  .vit-controller #next { display: none; }
+  .vit-controller footer #mode { flex: 1; }
   .caption { min-height: 46px; }
 }
 @media (max-height: 500px) and (orientation: landscape) {
