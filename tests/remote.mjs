@@ -299,7 +299,7 @@ try {
   // Only the origin/path differs from the link on the Mac.
   await click(mac, "[data-act=remote]");
   await wait(mac, 'document.querySelector(".code:not([hidden])")');
-  const invitation = new URL(await mac.evaluate('return document.querySelector(".sent textarea").value'));
+  const invitation = new URL(await mac.evaluate('return document.querySelector(".sent pre").textContent'));
   assert.equal(invitation.href.split("#")[0], address);
   assert.match(invitation.hash, /^#vit1:offer:[a-f\d]{16}:[\w-]+$/);
   await phone.goto("about:blank");

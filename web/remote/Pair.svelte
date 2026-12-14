@@ -38,7 +38,11 @@
       await navigator.clipboard.writeText(ui.code);
       ui.copied = true;
     } catch {
-      output.select();
+      const range = document.createRange();
+      range.selectNodeContents(output);
+      const selection = document.getSelection();
+      selection.removeAllRanges();
+      selection.addRange(range);
       ui.notice = "Copy the selected text.";
     }
   }
@@ -78,7 +82,7 @@
         </summary>
         <div class="sent mt-4 grid gap-2" hidden={!showing}>
           <label for="vit-sent">My code</label>
-          <Textarea id="vit-sent" class="max-h-24" bind:ref={output} readonly rows={2} value={ui.code} />
+          <pre id="vit-sent" class="max-h-24 min-h-16 overflow-auto whitespace-pre-wrap break-all rounded-lg border border-input bg-transparent px-2.5 py-2 text-base md:text-sm" bind:this={output}>{ui.code}</pre>
           <Button variant="outline" class="copy" onclick={copy}>{ui.copied ? "Copied" : "Copy code"}</Button>
         </div>
         <div class="received mt-4 grid gap-2" hidden={!receiving}>

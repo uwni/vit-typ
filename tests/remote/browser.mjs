@@ -163,8 +163,8 @@ async function checkChrome(page) {
   console.log("Neutral focus rings, light/dark themes and keyboard slider controls passed.");
 }
 async function paste(from, to) {
-  await wait(from, "document.querySelector('.sent textarea')?.value.length > 0");
-  const text = await from.evaluate('return document.querySelector(".sent textarea").value');
+  await wait(from, "document.querySelector('.sent pre')?.textContent.length > 0");
+  const text = await from.evaluate('return document.querySelector(".sent pre").textContent');
   await enterCode(to, text);
 }
 async function touchSlide(page, target, dx, dy) {
