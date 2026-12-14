@@ -1,19 +1,21 @@
 import { createAim } from "./aim.js";
 
-// Start both requests inside the click gesture. Rotation rates are optional.
+// Start both requests inside the user's click gesture. Rotation rates are
+// optional. A rejected request (no gesture) is not a permission denial.
 async function permission(sensor) {
   if (!sensor) return false;
   if (!sensor.requestPermission) return true;
-  try { return await sensor.requestPermission() === "granted"; } catch { return false; }
+  try { return await sensor.requestPermission() === "granted"; } catch { return null; }
 }
 
-// A gesture or the tablet toggle arms tilt aiming; holding supplies the press.
+// A tap's click (phone) or the toggle (tablet) requests access; holding
+// supplies the press.
 export function tilt(view, move, release, notice) {
   const orientation = view.DeviceOrientationEvent, motion = view.DeviceMotionEvent;
   const supported = !!orientation && !!view.isSecureContext;
   let granted = supported && !orientation.requestPermission && !motion?.requestPermission;
   let useRate = supported && !!motion && !motion.requestPermission;
-  let enabled = false, held = false, aim, timeout, request = 0, holdRequest = 0;
+  let enabled = false, held = false, aim, timeout, request = 0, holdRequest = 0, pending = null;
 
   function rotate(event) {
     aim.motion(event.rotationRate, event.timeStamp);
@@ -50,9 +52,25 @@ export function tilt(view, move, release, notice) {
     }, 1500);
     return true;
   }
+  function requestAccess() {
+    if (granted) return Promise.resolve(true);
+    if (!supported) return Promise.resolve(false);
+    pending ??= Promise.all([permission(orientation), permission(motion)])
+      .then(([pose, rate]) => {
+        granted = pose === true;
+        if (granted) useRate = rate === true;
+        else if (pose === false)
+          notice.textContent = "Allow motion access for this site in your browser settings.";
+        return granted;
+      })
+      .finally(() => { pending = null; });
+    return pending;
+  }
   async function begin() {
     if (!supported) {
-      notice.textContent = "Motion access unavailable.";
+      notice.textContent = view.isSecureContext
+        ? "Motion sensors unavailable in this browser."
+        : "Motion access requires HTTPS.";
       return false;
     }
     const current = ++holdRequest;
@@ -61,14 +79,10 @@ export function tilt(view, move, release, notice) {
       release();
     }
     if (!granted) {
-      [granted, useRate] = await Promise.all([permission(orientation), permission(motion)]);
-      if (current !== holdRequest) return false;
+      if (!pending) return false;
+      await pending;
+      if (current !== holdRequest || !granted) return false;
     }
-    if (!granted) {
-      notice.textContent = "Motion access unavailable.";
-      return false;
-    }
-    if (current !== holdRequest) return false;
     return start();
   }
   async function setEnabled(on) {
@@ -80,16 +94,18 @@ export function tilt(view, move, release, notice) {
       return true;
     }
     if (enabled) return true;
-    if (!supported) return false;
-    const current = ++request;
-    if (!granted) {
-      [granted, useRate] = await Promise.all([permission(orientation), permission(motion)]);
-      if (current !== request) return false;
-    }
-    if (!granted) {
-      notice.textContent = "Motion access unavailable.";
+    if (!supported) {
+      notice.textContent = view.isSecureContext
+        ? "Motion sensors unavailable in this browser."
+        : "Motion access requires HTTPS.";
       return false;
     }
+    const current = ++request;
+    if (!granted) {
+      await requestAccess();
+      if (current !== request) return false;
+    }
+    if (!granted) return false;
     enabled = true;
     notice.textContent = "Hold on the slide and tilt your phone to aim.";
     return true;
@@ -98,5 +114,10 @@ export function tilt(view, move, release, notice) {
     if (!enabled || held) return false;
     return start();
   }
-  return { supported, press, begin, stop, setEnabled, get enabled() { return enabled; } };
+  return {
+    supported, press, begin, stop, setEnabled,
+    request: requestAccess,
+    get granted() { return granted; },
+    get enabled() { return enabled; },
+  };
 }

@@ -15,7 +15,7 @@ function mount(root, port, end) {
   const view = doc.defaultView;
   const compact = view.matchMedia("(max-width: 740px), (orientation: portrait)");
   let state, pointer, draft, keepPoint, lastPoint, stroke = 0, aiming = false, aim;
-  let swipeTouch = null, aimTouch = null, lastTap = null;
+  let swipeTouch = null, aimTouch = null, lastTap = null, permissionClickAt = 0;
   const DOUBLE_TAP_MS = 300, TAP_SLOP = 12, DOUBLE_TAP_SLOP = 24, SWIPE_MIN = 48;
   const pending = new Map();
   const dispose = presenter(root, port, {
@@ -34,6 +34,7 @@ function mount(root, port, end) {
           release();
           swipeTouch = null;
           lastTap = null;
+          permissionClickAt = 0;
         }
         if (message.label !== state?.label) {
           for (const image of Object.values(images)) {
@@ -197,7 +198,12 @@ function mount(root, port, end) {
       const touch = changed.find(item => item.identifier === aimTouch);
       if (touch) {
         aimTouch = null;
+        const waiting = !aim.granted;
         aim.stop();
+        if (waiting) {
+          permissionClickAt = performance.now();
+          requestMotion();
+        }
         return;
       }
     }
@@ -232,6 +238,22 @@ function mount(root, port, end) {
     if (swipeTouch && changed.some(touch => touch.identifier === swipeTouch.id)) swipeTouch = null;
     lastTap = null;
   }
+  // iOS only prompts from a completed tap/click, never from touchstart.
+  function requestMotion() {
+    if (!compact.matches || !canAim() || aim.granted || !aim.supported) return;
+    aim.request().then(ok => {
+      if (ok && canAim() && aimTouch == null)
+        $("#motion-hint").textContent = "Motion access enabled. Double-tap and hold to aim.";
+    });
+  }
+  function onTapClick(event) {
+    const target = event.target;
+    if (target?.closest?.("button, select, input, textarea, a, [contenteditable]")) return;
+    if (target?.closest?.("#current") && pen.getAttribute("aria-pressed") === "true") return;
+    if (!permissionClickAt || performance.now() - permissionClickAt > 500) return;
+    permissionClickAt = 0;
+    requestMotion();
+  }
   const layoutChange = () => {
     if (compact.matches) return;
     stopAiming();
@@ -243,6 +265,7 @@ function mount(root, port, end) {
   doc.addEventListener("touchmove", onTouchMove, { passive: false });
   doc.addEventListener("touchend", onTouchEnd);
   doc.addEventListener("touchcancel", onTouchCancel);
+  doc.addEventListener("click", onTapClick, true);
   function release() {
     if (pointer == null) return;
     pointer = null;
@@ -315,6 +338,7 @@ function mount(root, port, end) {
     doc.removeEventListener("touchmove", onTouchMove);
     doc.removeEventListener("touchend", onTouchEnd);
     doc.removeEventListener("touchcancel", onTouchCancel);
+    doc.removeEventListener("click", onTapClick, true);
     doc.removeEventListener("visibilitychange", hide);
     dispose();
   };

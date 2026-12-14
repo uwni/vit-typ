@@ -27,7 +27,7 @@
       ? ["Pair a remote", ui.code.startsWith("https://")
           ? "Scan with your phone’s camera to open " + new URL(ui.code).host + ". Then scan its reply here."
           : "Open vit remote on your phone or tablet. Scan this code there, then scan its reply here."]
-      : ["Show this to your Mac", "Choose Scan reply on the Mac and hold this code in front of its camera."],
+      : ["Show this to your Mac", "Choose Scan reply on the PC and hold this code in front of its camera."],
     connecting: [host ? "Connecting…" : "Preparing your reply…", ""],
     connected: ["Remote connected", "This device can change slides and see the current and next slide, and your notes."],
     failed: ["Pair again", "Keep both devices on the same network with the remote open."],
@@ -62,7 +62,7 @@
     <p class="notice text-destructive text-sm empty:hidden" role="status">{ui.notice}</p>
     <Button class="scan" hidden={!receiving} onclick={scan}>
       <ScanQrCode />
-      {ui.camera ? "Cancel scan" : host ? "Scan reply" : "Scan Mac code"}
+      {ui.camera ? "Cancel scan" : host ? "Scan reply" : "Scan PC code"}
     </Button>
     {#if host}
       <Button variant="destructive" class="disconnect" hidden={ui.phase !== "connected"} onclick={disconnect}>Disconnect remote</Button>

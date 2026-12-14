@@ -1,14 +1,29 @@
 import assert from "node:assert/strict";
-import { wait } from "./browser.mjs";
+import { wait, tap } from "./browser.mjs";
+
+export async function checkTapPermission(mac, phone) {
+  await phone.evaluate(`window.motionRequests = 0;
+    const original = DeviceOrientationEvent.requestPermission;
+    DeviceOrientationEvent.requestPermission = async () => {
+      window.motionRequests++;
+      return original ? original() : "granted";
+    };`);
+  await tap(phone);
+  await new Promise(resolve => setTimeout(resolve, 80));
+  assert.equal(await phone.evaluate("return window.motionRequests"), 0, "a single tap must not ask for motion access");
+  await new Promise(resolve => setTimeout(resolve, 400));
+  await tap(phone);
+  await new Promise(resolve => setTimeout(resolve, 50));
+  await tap(phone);
+  await wait(phone, 'document.querySelector("#motion-hint").textContent.includes("Double-tap and hold")');
+  assert.ok(await phone.evaluate("return window.motionRequests") >= 1);
+  assert.equal(await mac.evaluate('return document.querySelector(".vit-laser").classList.contains("is-on")'), false);
+}
 
 export async function checkMotion(mac, phone) {
   assert.equal(await phone.evaluate('return getComputedStyle(document.querySelector("#aim")).display'), "none");
   // Observe what actually leaves the phone during one double-tap-hold.
   const afterFirstTap = await phone.evaluate(`
-    if (window.DeviceOrientationEvent?.requestPermission)
-      DeviceOrientationEvent.requestPermission = async () => "granted";
-    if (window.DeviceMotionEvent?.requestPermission)
-      DeviceMotionEvent.requestPermission = async () => "granted";
     const send = RTCDataChannel.prototype.send;
     const packets = [];
     RTCDataChannel.prototype.send = function (data) {
@@ -28,14 +43,18 @@ export async function checkMotion(mac, phone) {
     testTouch("touchstart", 120, 110);
     testTouch("touchend", 120, 110);
     await new Promise(resolve => setTimeout(resolve, 80));
-    const state = { packets: packets.length, dotHidden: document.querySelector("#dot").hidden };
-    // The second tap within the double-tap interval starts the laser and holds it.
+    const beforeClick = { packets: packets.length, dotHidden: document.querySelector("#dot").hidden };
+    // A tap's click is also a completed gesture; neither tap starts the laser.
+    document.querySelector(".vit-presenter").dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true }));
+    await new Promise(resolve => setTimeout(resolve, 20));
+    const afterClick = { packets: packets.length, dotHidden: document.querySelector("#dot").hidden };
     testTouch("touchstart", 120, 110);
     testTouch("touchmove", 320, 320);
     await new Promise(resolve => setTimeout(resolve, 20));
-    return state;
+    return { beforeClick, afterClick };
   `);
-  assert.deepEqual(afterFirstTap, { packets: 0, dotHidden: true });
+  assert.deepEqual(afterFirstTap.beforeClick, { packets: 0, dotHidden: true });
+  assert.deepEqual(afterFirstTap.afterClick, { packets: 0, dotHidden: true });
   // Sweep through north with matching angular velocity. Fix the two
   // timestamps so a slow test runner cannot change the predicted position.
   await phone.evaluate(`const fire = (event, time) =>

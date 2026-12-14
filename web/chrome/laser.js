@@ -55,7 +55,7 @@ const endStroke = () => {
   stroke = null; inkGesture = null;
   if (changed) inkChanged();
 };
-// A hover or focus change on the Mac must not lift a paired pen.
+// A hover or focus change on the PC must not lift a paired pen.
 const endMainStroke = () => { if (inkGesture) endStroke(); };
 const inkIdentity = (event, source) => `${source}:${event.pointerId}:${event.pointerType}`;
 // A drawing press owns its eventual click even if a key switches tools or
@@ -98,16 +98,20 @@ const endPointerStroke = (event, source) => {
 const pageOf = index => vit.label(index, 0).split(".")[0];
 const positionStrokes = (svg, bounds) => {
   if (!svg || !bounds) return;
-  Object.assign(svg.style, { left: `${bounds.left}px`, top: `${bounds.top}px`,
-    width: `${bounds.width}px`, height: `${bounds.height}px` });
+  Object.assign(svg.style, {
+    left: `${bounds.left}px`, top: `${bounds.top}px`,
+    width: `${bounds.width}px`, height: `${bounds.height}px`
+  });
 };
 const fitStrokes = () => {
   strokeBounds = deck.getBoundingClientRect();
   positionStrokes(strokes, strokeBounds);
   if (session.parts && !session.speaker.closed) {
     const frame = session.parts.now, bounds = frame.getBoundingClientRect();
-    session.parts.strokeBounds = { left: bounds.left + frame.clientLeft, top: bounds.top + frame.clientTop,
-      width: frame.clientWidth, height: frame.clientHeight };
+    session.parts.strokeBounds = {
+      left: bounds.left + frame.clientLeft, top: bounds.top + frame.clientTop,
+      width: frame.clientWidth, height: frame.clientHeight
+    };
     positionStrokes(session.parts.strokes, session.parts.strokeBounds);
     positionStrokes(session.parts.inkHit, session.parts.strokeBounds);
   }

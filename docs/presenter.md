@@ -109,7 +109,7 @@ both and leaves the local speaker port in place. The stage requests
 `controller/app.js` only on the first pairing action. The controller service worker caches the app within that directory,
 leaving the deck and speaker notes outside its scope.
 
-**QR pairing.** The Mac uses the configured HTTPS controller address
+**QR pairing.** The PC uses the configured HTTPS controller address
 or resolves `./controller/` beside an HTTPS deck. It appends the session
 ID and the deflated WebRTC offer as a URL-safe Base64 fragment. Opening
 that URL launches the controller directly into the reply step. The
@@ -117,7 +117,7 @@ fragment is removed before decoding. A previously installed controller
 can also scan the QR and process the fragment without visiting the URL.
 Replies and offers without a controller address use a smaller binary
 QR with an ASCII header and raw compressed bytes. If a link exceeds
-the QR byte limit, the Mac falls back to the binary offer.
+the QR byte limit, the PC falls back to the binary offer.
 The controller script embeds the compressed [ZXing-C++ QR reader](../web/remote/qr/README.md).
 Starting a camera scan inflates and instantiates it locally, including
 when the deck is opened from a file. Each scan reuses one WebAssembly
@@ -163,8 +163,13 @@ travel send `next` on a left swipe and `prev` on a right swipe. Vertical
 movement is left to native scrolling, touches on controls or while drawing
 are ignored, and dragging during a laser hold does nothing. A short tap keeps
 only its position and `timeStamp`; a second touch within 300 ms and 24 px
-starts tilt aiming and holds it until release. The page sets
-`touch-action: pan-y` so horizontal gestures reach the handlers while the
+starts tilt aiming and holds it until release. Only after the double-tap is
+recognized is the permission request made, from the second tap's completed
+gesture (`touchend`, with the following `click` as fallback), because Safari
+rejects `requestPermission()` from `touchstart`; a single tap never requests
+permission. The request is shared through `requestAccess()` in
+`web/remote/tilt.js` and `begin()` only awaits one already in flight. The page
+sets `touch-action: pan-y` so horizontal gestures reach the handlers while the
 lower notes still scroll natively. The same narrow layout hides the next-slide
 preview, previous/next buttons and tablet tilt switch, with the notes filling
 the width and the mode button filling the footer.

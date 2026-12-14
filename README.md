@@ -279,7 +279,7 @@ give its address to Typst. Keep the trailing slash for a directory.
    **R** on the Mac. Scan the QR with the phone's camera and open the
    link. The controller reads the invitation from the URL fragment,
    clears it from the address bar and displays the reply automatically.
-2. Choose **Scan reply** on the Mac and show it the phone screen.
+2. Choose **Scan reply** on the PC and show it the phone screen.
    Pair before projecting and only accept a reply from your own device.
 3. Choose **Present**. Use the arrows to move by step or tap the page number
    to jump. Tap the timer to restart it. **Blackout** and **Restore** affect
@@ -289,7 +289,7 @@ give its address to Typst. Keep the trailing slash for a directory.
 **Offline use.** In Safari, open the controller and add it to the Home
 Screen. Launch it once while online, wait for **Ready offline** and check
 that it reopens offline. For a local file with `remote: true`, open that
-app and choose **Scan Mac code** for the first scan. The installed app
+app and choose **Scan PC code** for the first scan. The installed app
 also reads the combined QR directly without visiting the link. The same
 controller works across decks.
 
@@ -307,19 +307,19 @@ touches on the slide after lift.
 
 Select **Draw** to draw with a finger or mouse at a fixed width. While Draw is
 selected, touching the slide draws instead of swiping.
-**Clear** removes the current page's ink. Strokes stay on the Mac for this
+**Clear** removes the current page's ink. Strokes stay on the PC for this
 session and come back when you revisit the page.
 
-On a phone with motion sensors, double-tap and hold anywhere on the screen,
-then grant motion access if asked. Keep the phone roughly flat with its top
-edge facing the screen and turn or lift that edge to steer the laser. Lift
-your finger to hide it; moving the finger while holding does nothing. Each
-double-tap starts at the centre. On a tablet, use the **Tilt** switch and hold
-on the slide in the same way. The phone steadies the dot for fine pointing
-and responds faster during a sweep. When the browser also provides angular
-velocity, the phone uses it for a short prediction. If only orientation is
-available, aiming still works. Only the final dot position and the slide label
-travel over WebRTC while aiming.
+On a phone with motion sensors, double-tap the screen and allow motion access
+when the browser prompts you. After that, double-tap and hold anywhere on the
+screen. Keep the phone roughly flat with its top edge facing the screen and
+turn or lift that edge to steer the laser. Lift your finger to hide it;
+moving the finger while holding does nothing. Each double-tap starts at the
+centre. On a tablet, use the **Tilt** switch and hold on the slide in the same
+way. The phone steadies the dot for fine pointing and responds faster during a
+sweep. When the browser also provides angular velocity, the phone uses it for
+a short prediction. If only orientation is available, aiming still works. Only
+the final dot position and the slide label travel over WebRTC while aiming.
 
 The remote shows still previews, plain-text notes and a round-trip time in
 milliseconds. This measures a ping through the data channel and excludes

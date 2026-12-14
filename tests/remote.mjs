@@ -7,8 +7,8 @@ import { open } from "./cdp.mjs";
 import { serve } from "./serve.mjs";
 import { checkPen } from "./pen.mjs";
 import { scratch, out, address, compile } from "./remote/package.mjs";
-import { monitor, requests, wait, click, chooseFolder, shot, speakerShot, scan, scannerFallback, enterCode, checkChrome, paste, touchSlide, swipe, tap } from "./remote/browser.mjs";
-import { checkMotion } from "./remote/motion.mjs";
+import { monitor, requests, wait, click, chooseFolder, shot, speakerShot, scan, scannerFallback, enterCode, checkChrome, paste, touchSlide, swipe } from "./remote/browser.mjs";
+import { checkMotion, checkTapPermission } from "./remote/motion.mjs";
 
 const file = path => pathToFileURL(join(out, path)).href;
 const mac = await open({ port: 9551, args: ["--disable-popup-blocking"] });
@@ -85,9 +85,7 @@ try {
   await swipe(phone, "right", "#current");
   await wait(mac, 'vit.label() === "1" && !vit.moving');
   await wait(phone, `document.querySelector("#position").textContent.startsWith("1 / ")`);
-  await tap(phone);
-  await new Promise(resolve => setTimeout(resolve, 80));
-  assert.equal(await mac.evaluate('return document.querySelector(".vit-laser").classList.contains("is-on")'), false);
+  await checkTapPermission(mac, phone);
   await wait(phone, 'document.querySelector("#latency").textContent.includes("ms")');
   console.log("First idle WebRTC round trip:", await phone.evaluate('return document.querySelector("#latency").textContent'));
   await checkMotion(mac, phone);
@@ -163,8 +161,8 @@ try {
       });`), "successive polyline chunks must share a vertex");
     const samples = new Map(ink.times);
     assert.deepEqual([...samples.keys()], sent.map(([x]) => x));
-    const delay = sent.map(([x, time]) => samples.get(x) - time).sort((a,b) => a-b);
-    console.log(phase, "300 pen samples before lift, event to stage SVG in ms (median, p95, max):", [delay[150],delay[285],delay[299]].map(x => x.toFixed(2)));
+    const delay = sent.map(([x, time]) => samples.get(x) - time).sort((a, b) => a - b);
+    console.log(phase, "300 pen samples before lift, event to stage SVG in ms (median, p95, max):", [delay[150], delay[285], delay[299]].map(x => x.toFixed(2)));
     // A browser can batch samples in one event or move again on lift.
     await phone.evaluate('stylus("pointermove", 302, [300, 301, 302]); stylus("pointerup", 303)');
     await wait(phone, '!document.querySelector("#ink g") && document.querySelectorAll("#ink polyline").length === 3');
