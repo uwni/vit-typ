@@ -1,11 +1,13 @@
 import assert from "node:assert/strict";
-import { wait, tap } from "./browser.mjs";
+import { wait, click, tap } from "./browser.mjs";
 
 export async function checkTapPermission(mac, phone) {
   await phone.evaluate(`window.motionRequests = 0;
+    window.motionAccess = "denied";
     const original = DeviceOrientationEvent.requestPermission;
     DeviceOrientationEvent.requestPermission = async () => {
       window.motionRequests++;
+      if (window.motionAccess !== "granted") return window.motionAccess;
       return original ? original() : "granted";
     };`);
   await tap(phone);
@@ -15,8 +17,26 @@ export async function checkTapPermission(mac, phone) {
   await tap(phone);
   await new Promise(resolve => setTimeout(resolve, 50));
   await tap(phone);
-  await wait(phone, 'document.querySelector("#motion-hint").textContent.includes("Double-tap and hold")');
-  assert.ok(await phone.evaluate("return window.motionRequests") >= 1);
+  await wait(phone, 'document.querySelector("#motion-hint a")');
+  const deniedRequests = await phone.evaluate("return window.motionRequests");
+  assert.ok(deniedRequests >= 1);
+  assert.match(await phone.evaluate('return document.querySelector("#motion-hint").textContent'), /Allow motion access/);
+  assert.equal(await phone.evaluate('return document.querySelector("#motion-hint a").getAttribute("href")'), "#");
+  // Tapping and clicking the retry link while still denied re-requests access without changing the URL hash.
+  await tap(phone, "#motion-hint a");
+  await click(phone, "#motion-hint a");
+  await wait(phone, `window.motionRequests > ${deniedRequests}`);
+  const afterDeniedRetry = await phone.evaluate("return window.motionRequests");
+  assert.equal(afterDeniedRetry, deniedRequests + 1, "tapping the retry link should trigger one new request");
+  assert.equal(await phone.evaluate('return location.hash'), "");
+  assert.ok(await phone.evaluate('return !!document.querySelector("#motion-hint a")'));
+  // Clicking the retry link once allowed grants access and clears the link.
+  await phone.evaluate('window.motionAccess = "granted"');
+  await tap(phone, "#motion-hint a");
+  await click(phone, "#motion-hint a");
+  await wait(phone, 'document.querySelector("#motion-hint").textContent.includes("Double-tap and hold") && !document.querySelector("#motion-hint a")');
+  assert.equal(await phone.evaluate("return window.motionRequests"), afterDeniedRetry + 1);
+  assert.equal(await phone.evaluate('return location.hash'), "");
   assert.equal(await mac.evaluate('return document.querySelector(".vit-laser").classList.contains("is-on")'), false);
 }
 

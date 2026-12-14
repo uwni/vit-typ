@@ -74,6 +74,7 @@ function mount(root, port, end) {
   const ping = () => { if (!doc.hidden) port.send({ type: "ping", value: performance.now() }); };
   const heartbeat = setInterval(ping, 2000);
   ping();
+  const motionHint = $("#motion-hint");
   aim = tilt(view, (x, y) => {
     if (!state) return;
     dot.hidden = false;
@@ -83,7 +84,12 @@ function mount(root, port, end) {
   }, () => {
     dot.hidden = true;
     port.send({ type: "release" });
-  }, $("#motion-hint"));
+  }, motionHint, () => {
+    if (aimTouch != null) return;
+    motionHint.textContent = compact.matches
+      ? "Motion access enabled. Double-tap and hold to aim."
+      : "Motion access enabled.";
+  });
   if (!aim.supported) $("#aim").hidden = true;
   const pen = $("#pen");
   const lineWidth = width => Math.min(24, Math.max(.1, Number(width) || 3));
@@ -148,7 +154,7 @@ function mount(root, port, end) {
   }
   function blockedTouch(event, touch) {
     if (touch.touchType === "stylus" || pointer != null || draft) return true;
-    const target = event.target;
+    const target = event.target?.nodeType === 1 ? event.target : event.target?.parentElement;
     if (target?.closest?.("button, select, input, textarea, a, [contenteditable]")) return true;
     return !!(target?.closest?.("#current") && pen.getAttribute("aria-pressed") === "true");
   }
@@ -243,11 +249,11 @@ function mount(root, port, end) {
     if (!compact.matches || !canAim() || aim.granted || !aim.supported) return;
     aim.request().then(ok => {
       if (ok && canAim() && aimTouch == null)
-        $("#motion-hint").textContent = "Motion access enabled. Double-tap and hold to aim.";
+        motionHint.textContent = "Motion access enabled. Double-tap and hold to aim.";
     });
   }
   function onTapClick(event) {
-    const target = event.target;
+    const target = event.target?.nodeType === 1 ? event.target : event.target?.parentElement;
     if (target?.closest?.("button, select, input, textarea, a, [contenteditable]")) return;
     if (target?.closest?.("#current") && pen.getAttribute("aria-pressed") === "true") return;
     if (!permissionClickAt || performance.now() - permissionClickAt > 500) return;

@@ -191,6 +191,67 @@ assert.equal(tilt({ isSecureContext: false, DeviceOrientationEvent: {} }, () => 
   assert.equal(await denied.begin(), false);
   assert.match(deniedNotice.textContent, /Allow motion access/);
 
+  // A DOM notice exposes a retry link when permission is denied, and clicking
+  // it synchronously starts a new request inside the click gesture.
+  let retryResult = "denied", grants = 0;
+  const retryRequests = [], retryListeners = new Map();
+  let retryChildren = [];
+  const retryNotice = {
+    ownerDocument: {
+      createElement(tag) {
+        const listeners = new Map();
+        return {
+          tagName: tag.toUpperCase(),
+          href: "",
+          textContent: "",
+          get isConnected() { return retryChildren.includes(this); },
+          addEventListener(type, fn) { listeners.set(type, fn); },
+          click() {
+            const event = { defaultPrevented: false, preventDefault() { this.defaultPrevented = true; } };
+            listeners.get("click")?.(event);
+            return event;
+          },
+        };
+      },
+    },
+    replaceChildren(...nodes) { retryChildren = nodes; },
+    contains(node) { return retryChildren.includes(node); },
+    get textContent() { return retryChildren.map(node => typeof node === "string" ? node : node.textContent).join(""); },
+    set textContent(value) { retryChildren = value ? [value] : []; },
+  };
+  const retry = tilt({
+    isSecureContext: true, screen: {},
+    DeviceOrientationEvent: { requestPermission() { retryRequests.push("pose"); return Promise.resolve(retryResult); } },
+    DeviceMotionEvent: { requestPermission() { retryRequests.push("motion"); return Promise.resolve(retryResult); } },
+    addEventListener(name, callback) { retryListeners.set(name, callback); },
+    removeEventListener(name) { retryListeners.delete(name); },
+  }, () => {}, () => {}, retryNotice, () => grants++);
+  assert.equal(await retry.request(), false);
+  assert.match(retryNotice.textContent, /Allow motion access/);
+  const retryLink = retryChildren.find(node => node?.tagName === "A");
+  assert.ok(retryLink, "denied notice should contain a retry hyperlink");
+  assert.equal(retryLink.href, "#");
+  retryRequests.length = 0;
+  const deniedClick = retryLink.click();
+  assert.equal(deniedClick.defaultPrevented, true);
+  assert.deepEqual(retryRequests, ["pose", "motion"], "clicking retry link must request synchronously");
+  await new Promise(resolve => setTimeout(resolve, 0));
+  assert.equal(retry.granted, false);
+  assert.equal(grants, 0);
+  assert.equal(retryLink.isConnected, true, "link stays present while still denied");
+  retryResult = "granted";
+  retryRequests.length = 0;
+  const grantedClick = retryLink.click();
+  assert.equal(grantedClick.defaultPrevented, true);
+  assert.deepEqual(retryRequests, ["pose", "motion"]);
+  await new Promise(resolve => setTimeout(resolve, 0));
+  assert.equal(retry.granted, true);
+  assert.equal(grants, 1);
+  assert.equal(retryLink.isConnected, false, "granting removes the denied retry link");
+  assert.equal(await retry.begin(), true);
+  retry.stop();
+  assert.equal(retryListeners.size, 0);
+
   const missingNotice = { textContent: "" };
   const missing = tilt({ isSecureContext: true }, () => {}, () => {}, missingNotice);
   assert.equal(await missing.request(), false);

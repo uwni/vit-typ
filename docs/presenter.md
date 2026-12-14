@@ -168,7 +168,9 @@ recognized is the permission request made, from the second tap's completed
 gesture (`touchend`, with the following `click` as fallback), because Safari
 rejects `requestPermission()` from `touchstart`; a single tap never requests
 permission. The request is shared through `requestAccess()` in
-`web/remote/tilt.js` and `begin()` only awaits one already in flight. The page
+`web/remote/tilt.js` and `begin()` only awaits one already in flight. When
+permission is denied, the motion notice includes a link that triggers
+`requestAccess()` again directly from its click event. The page
 sets `touch-action: pan-y` so horizontal gestures reach the handlers while the
 lower notes still scroll natively. The same narrow layout hides the next-slide
 preview, previous/next buttons and tablet tilt switch, with the notes filling

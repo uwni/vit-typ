@@ -10,12 +10,12 @@ async function permission(sensor) {
 
 // A tap's click (phone) or the toggle (tablet) requests access; holding
 // supplies the press.
-export function tilt(view, move, release, notice) {
+export function tilt(view, move, release, notice, onGrant) {
   const orientation = view.DeviceOrientationEvent, motion = view.DeviceMotionEvent;
   const supported = !!orientation && !!view.isSecureContext;
   let granted = supported && !orientation.requestPermission && !motion?.requestPermission;
   let useRate = supported && !!motion && !motion.requestPermission;
-  let enabled = false, held = false, aim, timeout, request = 0, holdRequest = 0, pending = null;
+  let enabled = false, held = false, aim, timeout, request = 0, holdRequest = 0, pending = null, retryLink = null;
 
   function rotate(event) {
     aim.motion(event.rotationRate, event.timeStamp);
@@ -52,15 +52,35 @@ export function tilt(view, move, release, notice) {
     }, 1500);
     return true;
   }
+  function showDenied() {
+    if (!notice?.ownerDocument || !notice.replaceChildren) {
+      notice.textContent = "Allow motion access for this site in your browser settings.";
+      return;
+    }
+    if (retryLink?.isConnected && notice.contains?.(retryLink)) return;
+    retryLink = notice.ownerDocument.createElement("a");
+    retryLink.href = "#";
+    retryLink.textContent = "request access again";
+    retryLink.addEventListener("click", event => {
+      event.preventDefault();
+      requestAccess().then(ok => {
+        if (ok && !held && !enabled) onGrant?.();
+      });
+    });
+    notice.replaceChildren("Allow motion access for this site in your browser settings, or ", retryLink, ".");
+  }
   function requestAccess() {
     if (granted) return Promise.resolve(true);
     if (!supported) return Promise.resolve(false);
     pending ??= Promise.all([permission(orientation), permission(motion)])
       .then(([pose, rate]) => {
         granted = pose === true;
-        if (granted) useRate = rate === true;
-        else if (pose === false)
-          notice.textContent = "Allow motion access for this site in your browser settings.";
+        if (granted) {
+          useRate = rate === true;
+          notice.textContent = "";
+        } else if (pose === false) {
+          showDenied();
+        }
         return granted;
       })
       .finally(() => { pending = null; });
