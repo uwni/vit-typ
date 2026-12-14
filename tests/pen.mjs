@@ -84,6 +84,11 @@ export async function checkPen(mac, phone, wait) {
     assert.deepEqual(vertices(draft[i]).slice(0, 2), vertices(draft[i - 1]).slice(-2), "no gap at width changes");
 
   await wait(phone, '!document.querySelector("#ink g") && document.querySelector("#ink polyline")');
+  const inkLayer = await phone.evaluate(`const ink = document.querySelector("#ink"), box = ink.getBoundingClientRect();
+    return { hidden: ink.hasAttribute("hidden"), display: getComputedStyle(ink).display,
+      width: box.width, height: box.height };`);
+  assert.ok(!inkLayer.hidden && inkLayer.display !== "none" && inkLayer.width > 0 && inkLayer.height > 0,
+    "remote ink layer is visible while presenting: " + JSON.stringify(inkLayer));
   const lines = 'line => [line.getAttribute("points"), +line.getAttribute("stroke-width")]';
   assert.deepEqual(await phone.evaluate(`return [...document.querySelectorAll("#ink polyline")].map(${lines})`), draft);
   assert.deepEqual(await mac.evaluate(`return [document, talk.document].map(doc =>

@@ -89,7 +89,8 @@
           <iframe class="vit-mirror" name="vit-mirror" title="Current slide"></iframe>
         {:else}
           <img alt="Current slide" draggable="false" hidden />
-          <svg id="ink" viewBox="0 0 1000 1000" preserveAspectRatio="none" hidden={!showing}></svg>
+          <!-- SVGElement has no hidden setter; undefined removes the attribute, false would set hidden="false". -->
+          <svg id="ink" viewBox="0 0 1000 1000" preserveAspectRatio="none" hidden={showing ? undefined : ""}></svg>
           <i id="dot" hidden></i>
         {/if}
       </div>
