@@ -11,8 +11,7 @@
      node build.mjs            both, once
      node build.mjs --watch    both, again on every save (the reference by
                                `typst watch`, which knows what it read) */
-import * as esbuild from "esbuild";
-import { buildController, uiOptions } from "./web/build.mjs";
+import { buildController, buildScript, buildStylesheet, uiOptions } from "./web/build.mjs";
 import { execFileSync, spawn } from "node:child_process";
 import { cpSync, readFileSync, rmSync, watch, writeFileSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
@@ -41,26 +40,15 @@ const copy = directory => {
     readme.replaceAll("](docs/", "](https://github.com/uwni/vit-typ/blob/main/docs/"));
 };
 
-const options = directory => ({
-  absWorkingDir: ROOT,
-  entryPoints: ["web/frames.js", "web/hoist.js", "web/runtime.js", { in: "web/remote/entry.js", out: "web/remote" }, "web/deck.css"],
-  bundle: true,
-  outbase: ".",
-  outdir: directory,
-  outExtension: { ".js": ".min.js" },
-  minify: true,
-  charset: "utf8",
-  legalComments: "none",
-  logLevel: "warning",
-});
-
 const browser = async directory => {
   const ui = await uiOptions();
-  await Promise.all([
-    esbuild.build(options(directory)),
-    esbuild.build({ ...options(directory), ...ui, entryPoints: ["web/chrome.js"] }),
-    buildController(join(directory, "web"), ui),
-  ]);
+  await buildScript(directory, "web/frames.js", "web/frames.min.js");
+  await buildScript(directory, "web/hoist.js", "web/hoist.min.js");
+  await buildScript(directory, "web/runtime.js", "web/runtime.min.js");
+  await buildScript(directory, "web/remote/entry.js", "web/remote.min.js");
+  await buildStylesheet(directory);
+  await buildScript(directory, "web/chrome.js", "web/chrome.min.js", ui);
+  await buildController(join(directory, "web"), ui);
 };
 
 // Tests can build in a fresh temporary directory without touching dist or typst/web.

@@ -1,6 +1,6 @@
 import { mount, unmount } from "svelte";
 import Presenter from "./Presenter.svelte";
-import styles from "./presenter.css" with { type: "text" };
+import styles from "./presenter.css?raw";
 
 export function applyTheme(doc) {
   if (doc.getElementById("vit-ui-style")) return;

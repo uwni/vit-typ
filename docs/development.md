@@ -4,6 +4,8 @@ For maintainers changing the browser code, run `npm install` and
 `npm run build` in the checkout. This refreshes the shipped assets in
 `typst/web/`, builds the release package under `dist/<version>/`, and
 regenerates `docs/api.pdf`. Use `npm run watch` while editing.
+Typst users only run `typst compile`; the frontend toolchain stays a
+maintainer build step and ships nothing into the package but `typst/web/`.
 Recompile the tutorial with the [commands in the README](../README.md#use) to update the live demo.
 The package build uses the precompiled QR reader. Only rebuilding that
 reader requires a C++ toolchain. See `web/remote/qr/README.md` in the checkout.
@@ -50,7 +52,9 @@ web/runtime.js      navigation, rendering, transitions and window.vit
 web/runtime/        model, marks, steps, input and thumbnails
 web/chrome.js       per-window controls, preferences and shortcuts
 web/chrome/         session, laser, speaker, presenter connections and desk grips
-build.mjs           builds the package (typst/, README and LICENSE copied, web/ minified with esbuild into web/ beside them) and docs/api.pdf (--watch to rebuild on save)
+build.mjs           builds the package (typst/, README and LICENSE copied, web/ minified with Vite into web/ beside them) and docs/api.pdf (--watch to rebuild on save)
+vite.config.ts      Vite scaffold config used by web/build.mjs
+components.json     shadcn-svelte CLI config for installing UI components
 dist/<version>/     the package as built, ready to import; not committed
 examples/tutorial.typ  the tutorial deck: the API, page by page, code beside result
 examples/lessons/   shared layout and five chapters of the tutorial

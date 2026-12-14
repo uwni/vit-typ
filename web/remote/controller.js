@@ -4,7 +4,7 @@ import { presenter } from "../presenter.js";
 import { strokeWriter } from "../ink.js";
 import { palmGuard, prediction } from "./pen.js";
 import { tilt } from "./tilt.js";
-import styles from "./controller.css";
+import styles from "./controller.css?raw";
 
 // Render only text, JPEGs and normalized ink from the Mac. The Pencil draws
 // by default. On tablets, fingers and the mouse point until Draw is selected.

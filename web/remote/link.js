@@ -3,7 +3,7 @@ import { createReader } from "./qr/reader.js";
 import { mount } from "svelte";
 import Pair from "./Pair.svelte";
 import { applyTheme } from "../presenter.js";
-import styles from "./pair.css";
+import styles from "./pair.css?raw";
 
 // Both directions carry the complete local description, including ICE
 // candidates. Deflate keeps the QR code legible on a small phone screen.

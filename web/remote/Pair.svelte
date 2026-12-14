@@ -12,12 +12,12 @@
   import CardHeader from "../ui/CardHeader.svelte";
   import CardTitle from "../ui/CardTitle.svelte";
   import Textarea from "../ui/Textarea.svelte";
+  import * as CodeBlock from "../ui/code-block/index.js";
 
   let { host, scan, accept, start, disconnect, dismiss } = $props();
   export const ui = $state({
-    phase: "start", camera: null, notice: "", manual: false, input: "", code: "", copied: false,
+    phase: "start", camera: null, notice: "", manual: false, input: "", code: "",
   });
-  let output = $state(null);
   let showing = $derived(ui.phase === "code");
   let receiving = $derived(host ? showing : ui.phase === "start");
   let instructions = $derived({
@@ -33,19 +33,6 @@
     failed: ["Pair again", "Keep both devices on the same network with the remote open."],
   }[ui.phase]);
 
-  async function copy() {
-    try {
-      await navigator.clipboard.writeText(ui.code);
-      ui.copied = true;
-    } catch {
-      const range = document.createRange();
-      range.selectNodeContents(output);
-      const selection = document.getSelection();
-      selection.removeAllRanges();
-      selection.addRange(range);
-      ui.notice = "Copy the selected text.";
-    }
-  }
 </script>
 
 <Card>
@@ -81,9 +68,15 @@
           Pair without a camera <ChevronDown size={16} />
         </summary>
         <div class="sent mt-4 grid gap-2" hidden={!showing}>
-          <label for="vit-sent">My code</label>
-          <pre id="vit-sent" class="max-h-24 min-h-16 overflow-auto whitespace-pre-wrap break-all rounded-lg border border-input bg-transparent px-2.5 py-2 text-base md:text-sm" bind:this={output}>{ui.code}</pre>
-          <Button variant="outline" class="copy" onclick={copy}>{ui.copied ? "Copied" : "Copy code"}</Button>
+          <CodeBlock.Root>
+            <CodeBlock.Header>
+              <CodeBlock.Title>My code</CodeBlock.Title>
+              <CodeBlock.Actions>
+                <CodeBlock.CopyButton value={ui.code} />
+              </CodeBlock.Actions>
+            </CodeBlock.Header>
+            <CodeBlock.Content id="vit-sent" wrap code={ui.code} class="max-h-24 min-h-16" />
+          </CodeBlock.Root>
         </div>
         <div class="received mt-4 grid gap-2" hidden={!receiving}>
           <label for="vit-received">Code from the other device</label>

@@ -4,7 +4,7 @@ The controller bundles `reader.wasm`. Ordinary package builds use the
 checked-in binary, and a deck author only needs Typst.
 
 To update the reader, install CMake 3.24 or later and unpack
-[WASI SDK 33](https://github.com/WebAssembly/wasi-sdk/releases/tag/wasi-sdk-33).
+[WASI SDK 35](https://github.com/WebAssembly/wasi-sdk/releases/tag/wasi-sdk-35).
 Set `WASI_SDK_PATH` to the absolute SDK directory. From the repository root run
 
 ```sh
@@ -26,3 +26,6 @@ The build enables the QR reader and omits writers, other barcode formats
 and Unicode conversion. The camera loop already tries several crop sizes,
 so the reader processes just one resolution per call. It returns raw bytes
 to preserve embedded zeros and non-UTF-8 data in the compressed payload.
+LTO needs both `-wasm-enable-eh` and `-wasm-use-legacy-eh=true` at link
+time so ZXing's catch handlers survive and browsers without exnref can
+load the module.
