@@ -1,6 +1,22 @@
 import { open } from "../cdp.mjs";
 import { check, unavailable } from "./context.mjs";
 
+/* Hold the other frames until the test disables interception. Fetch.disable
+   releases pending requests and prevents a late continueRequest from racing
+   with shutdown. */
+const holdOtherFrames = async (browser, page = 1) => {
+  const held = [];
+  browser.on(message => {
+    if (message.method !== "Fetch.requestPaused") return;
+    const { requestId, request } = message.params;
+    if (request.url.endsWith(`/frames/${page}.1.svg`)) {
+      browser.send("Fetch.continueRequest", { requestId }).catch(error => browser.errors.push(String(error)));
+    } else held.push(request.url);
+  });
+  await browser.send("Fetch.enable", { patterns: [{ urlPattern: "*/frames/*" }] });
+  return held;
+};
+
 export async function checkLoading({ page, address }) {
   /* The deck is up as soon as the frame it opens on is in, and the others come
      in behind it. Held back at the network, they are not in when it lands; a
@@ -13,15 +29,7 @@ export async function checkLoading({ page, address }) {
       /* Only a few files are asked for at a time, and the next as one comes,
          so once the move is asked for, every file is let through, including
          those asked for after the held ones are. */
-      const held = [];
-      let releasing = false;
-      fresh.on(message => {
-        if (message.method !== "Fetch.requestPaused") return;
-        const { requestId, request } = message.params;
-        if (releasing || /\/frames\/1\.1\.svg$/.test(request.url)) fresh.send("Fetch.continueRequest", { requestId });
-        else held.push(requestId);
-      });
-      await fresh.send("Fetch.enable", { patterns: [{ urlPattern: "*/frames/*" }] });
+      await holdOtherFrames(fresh);
       await fresh.goto(address, ".vit-deck[data-ready]");
       /* the frame after the first with the most marks, as the table lists them */
       const landed = await fresh.evaluate(`
@@ -39,8 +47,7 @@ export async function checkLoading({ page, address }) {
         }) };
         vit.go(target);
         return { applicable: true, arrived: arrived(), index: vit.index, target };`);
-      releasing = true;
-      for (const requestId of held.splice(0)) await fresh.send("Fetch.continueRequest", { requestId });
+      await fresh.send("Fetch.disable");
       const moved = !landed.applicable ? null : await fresh.evaluate(`
         await window.__held.done;
         const slide = [...vit.deck.querySelectorAll('.vit-slide')][window.__held.target];
@@ -73,19 +80,13 @@ export async function checkLoading({ page, address }) {
     const fresh = await open({ width: 1280, height: 800, port: 9471 });
     let result;
     try {
-      const held = [], warnings = [];
-      let releasing = false;
-      const opening = new RegExp(`/frames/${last}\\.1\\.svg$`);
+      const warnings = [];
       fresh.on(message => {
         if (message.method === "Runtime.consoleAPICalled" && message.params.type === "warning") {
           warnings.push(message.params.args.map(argument => argument.value ?? "").join(" "));
         }
-        if (message.method !== "Fetch.requestPaused") return;
-        const { requestId, request } = message.params;
-        if (releasing || opening.test(request.url)) fresh.send("Fetch.continueRequest", { requestId });
-        else held.push({ requestId, url: request.url });
       });
-      await fresh.send("Fetch.enable", { patterns: [{ urlPattern: "*/frames/*" }] });
+      const held = await holdOtherFrames(fresh, last);
       await fresh.goto(`${address}#${last}`, ".vit-deck[data-ready]");
       /* what has been asked for behind it, while nothing else is let through */
       await new Promise(resolve => setTimeout(resolve, 300));
@@ -94,9 +95,8 @@ export async function checkLoading({ page, address }) {
         return { frames: files.length, index: vit.index,
           arrived: files.filter((_, frame) => vitFrames.arrived(frame)).length,
           opened: files.indexOf(new URL('frames/${last}.1.svg', document.baseURI).href),
-          asked: ${JSON.stringify(held.map(request => request.url))}.map(url => files.indexOf(url)) };`);
-      releasing = true;
-      for (const { requestId } of held.splice(0)) await fresh.send("Fetch.continueRequest", { requestId });
+          asked: ${JSON.stringify(held)}.map(url => files.indexOf(url)) };`);
+      await fresh.send("Fetch.disable");
       const played = await fresh.evaluate(`
         await vitFrames.all();
         return [...document.querySelectorAll('[data-typst-label="tween-play"]')].map(group => ({
@@ -134,23 +134,14 @@ export async function checkLoading({ page, address }) {
     const fresh = await open({ width: 1280, height: 800, port: 9476 });
     let result;
     try {
-      const held = [];
-      let releasing = false;
-      fresh.on(message => {
-        if (message.method !== "Fetch.requestPaused") return;
-        const { requestId, request } = message.params;
-        if (releasing || /\/frames\/1\.1\.svg$/.test(request.url)) fresh.send("Fetch.continueRequest", { requestId });
-        else held.push(requestId);
-      });
       const never = await fresh.send("Page.addScriptToEvaluateOnNewDocument",
         { source: "window.requestIdleCallback = () => 0;" });
-      await fresh.send("Fetch.enable", { patterns: [{ urlPattern: "*/frames/*" }] });
+      await holdOtherFrames(fresh);
       await fresh.goto(address, ".vit-deck[data-ready]");
       const asked = await fresh.evaluate(`
         window.__wanted = vit.total - 1;
         return { frame: window.__wanted, put: vitFrames.put(window.__wanted), arrived: vitFrames.arrived(window.__wanted) };`);
-      releasing = true;
-      for (const requestId of held.splice(0)) await fresh.send("Fetch.continueRequest", { requestId });
+      await fresh.send("Fetch.disable");
       const came = await fresh.evaluate(`
         const start = performance.now();
         while (!vitFrames.arrived(window.__wanted) && performance.now() - start < 5000) {
@@ -158,7 +149,6 @@ export async function checkLoading({ page, address }) {
         }
         return { arrived: vitFrames.arrived(window.__wanted),
           inAll: Array.from({ length: vit.total }, (_, frame) => frame).filter(vitFrames.arrived).length };`);
-      await fresh.send("Fetch.disable");
       await fresh.send("Page.removeScriptToEvaluateOnNewDocument", { identifier: never.identifier });
       await fresh.send("Page.addScriptToEvaluateOnNewDocument", { source: `window.requestIdleCallback = (callback, options) =>
         options?.timeout >= 0 ? setTimeout(() => callback({ didTimeout: true, timeRemaining: () => 0 }), options.timeout) : 0;` });

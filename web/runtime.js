@@ -1,7 +1,7 @@
 import {
   root, state, slides, plate, deck, at, label, clamp, groupOfFrame, canTransition, reduced,
   ahead, inOverview, POSITIONS, positionIndex, speed, frameCount, arrived, mirror, groupCount,
-  stepCount, setSpeed, groups, noteOf, progress, initializeModel
+  stepCount, setSpeed, groups, noteOf, progress, initializeModel, presenting, prepareNeighbours
 } from "./runtime/model.js";
 
 /* ── vit · runtime ─────────────────────────────────────────────────
@@ -50,6 +50,7 @@ const render = (scroll = false) => {
     renderedFrame = state.current;
   }
   runAnimations(state.current);
+  prepareNeighbours();
   syncRail(scroll);
   /* and the ground under the deck, which is the same page by another route:
      what it shows is what the deck shows, so a frame in which the deck is
@@ -77,10 +78,7 @@ const render = (scroll = false) => {
    transition but not a move. */
 const announce = (scroll = false) => {
   render(scroll);
-  /* A followed path is a string of pixels, so it is measured again whenever
-     the layout has moved. Only a frame that is on screen has a box to
-     measure it against, which is why this comes after render and not before. */
-  waapi.refit();
+  refit();
   try { history.replaceState(null, "", `#${label(state.current)}`); } catch { }
   deck.dispatchEvent(new CustomEvent("vit:move-here", { detail: { index: state.current, step: at(state.current) } }));
 };
@@ -138,7 +136,7 @@ const transition = (types, update, setup, done) => {
 /* The update half of a transition, and the only place the state changes:
    what this leaves behind is what the browser captures. */
 const apply = to => {
-  const moved = to !== state.current, changing = root.dataset.mode !== state.mode;
+  const moved = to !== state.current;
   if (moved) {
     /* A page we are not on shows its work finished, like a handout, so the
        frame being left goes to its last step. Once per move, here, rather
@@ -258,7 +256,7 @@ const advance = direction => {
 const next = () => advance(1);
 const previous = () => advance(-1);
 
-const { stepTo, settle, halt, runAnimations, runs, liveOfFrame } = createSteps({ announce, moveDone });
+const { stepTo, settle, halt, runAnimations, registerAnimations, refit } = createSteps({ announce, moveDone });
 const { face, unpeek, syncRail, point, readDots, initializeThumbnails, invalidatePoint } = createRail(stepTo);
 const { nameMarks, balance, soloize, pin } = createMarks(invalidatePoint);
 const { initializeInput, fromHash, follow, tap, wheel, locate } = createInput({ move, go, goto, next, previous });
@@ -273,12 +271,12 @@ let landed = false, resync = false;
 const arrive = frame => {
   tween.tag(slides[frame]);
   nameMarks(slides[frame]);
-  runs[frame] = !!slides[frame].querySelector('[data-typst-label="tween-play"], waapi-anim');
+  registerAnimations(frame);
   if (!landed) return;
   if (frame !== state.current) settle(frame);
-  liveOfFrame[frame] = undefined;
   runAnimations(frame);
   invalidatePoint(frame);
+  if (presenting()) prepareNeighbours();
   /* once, after whatever put drawings in, which may be the rail itself */
   if (resync) return;
   resync = true;
@@ -303,12 +301,11 @@ const land = landing => {
   state.mode = mirror ? "present" : "desk";
   apply(state.want = landing.frame);
   moveDone(landing.frame);
-  /* The deck's box changes without a window resize: desk ⇄ presenting, and
-     the presenter moving the desk's boundaries. What follows a path is a
-     string of pixels, so it is measured again against the box it is in. */
+  /* Entering the desk or dragging its boundaries can resize the deck
+     without resizing the window. */
   new ResizeObserver(([entry]) => {
     boxDirty = Math.round(entry.contentRect.width) !== deckWidth;
-    waapi.refit();
+    refit();
   }).observe(deck);
   /* The deck, for anything that shows it or drives it, including the
      player's own chrome, which is written against this and nothing else. */

@@ -139,10 +139,11 @@ checked in `tests/invariants.mjs`.
 | `<html data-theme>`                                                | CSS              | the chrome's light or dark, resolved from `deck(theme:)` and the system                                   |
 | `.vit-deck[data-ready]`                                            | CSS              | the scripts have run; before that nothing is shown                                                        |
 | `:root{--vit-width,--vit-height}` in `#vit-style` (frames.js)      | CSS              | the stage's proportions, the first drawing's `viewBox`                                                    |
-| `vit:frame` on `document` (frames.js)                              | hoist.js, runtime | a frame's drawing is in: `detail.frame` is its place in the deck                                          |
+| `vit:frame` on `document` (frames.js)                              | hoist.js, runtime | first insertion of a parsed drawing at `detail.frame`                                                      |
 | `.vit-page > .vit-mark[data-vit-key][data-vit-at][data-vit-box]` (hoist.js) | runtime, CSS | one marked region: its own element, and the boxes the page drew it in                               |
 | `style.viewTransitionName` on `.vit-mark`                          | CSS, the browser | what pairs with what; the element itself is the Typst side's                                              |
 | `.vit-stand[data-shows]`                                           | itself           | which frame the thumbnail is pointing at, and its region version                                         |
+| `is-near` on `.vit-slide`                                           | CSS              | frames prepared for the next page turn                                                                  |
 | `is-active`, `is-here`, `is-reached`, `is-on`, `is-now`, `is-peek` | CSS              | the frame on stage, the page we are on, the toolbar being reached for, a dot passed / current / previewed |
 
 The browser tests open settings and inspect the mounted Svelte controls.

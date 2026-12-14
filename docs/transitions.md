@@ -52,17 +52,18 @@ Three things elembic's normal mode decides, all read from `element.typ`:
   itself, and runs out around twenty; `turning(…)[…]` and `transition:` do
   not.
 - Normal mode reads and writes no state, so an element costs no layout pass;
-  the numbers in the previous section were measured again after the
-  conversion and are unchanged.
+  the [introspection budget](introspection.md) is unchanged.
 
 **The browser does the pairing.** On every page turn the runtime calls
 `document.startViewTransition({ update, types })`; the browser pairs
 `::view-transition-old(name)` and `::view-transition-new(name)` by string
 equality and interpolates the box. There is no diff and no content matching.
-Names only need to be unique among elements rendered _together_ (other pages are
-`display: none`), so the same key on every page is fine, and the same key across
-N consecutive pages is one object moving N−1 times, each transition starting
-where the previous one ended. Names carry an occurrence index (`m-title-1`,
+Only captured elements need unique names. In `web/layout.css`, neighbouring
+slides use `visibility: hidden` to keep their layout, and their marks use
+`view-transition-name: none` so a repeated key cannot collide with the
+active frame's name. Other inactive slides use `display: none`. The same key
+across N consecutive pages is one object moving N−1 times, each transition
+starting where the previous one ended. Names carry an occurrence index (`m-title-1`,
 `m-cell-2`), so a key may appear several times on one page.
 
 **Split and merge.** A key that appears once on this frame and three times on
@@ -119,18 +120,17 @@ element whether or not they exist, and an animation given to an image that does
 not exist is never torn down. It comes back, already finished, the next time
 the name is used.
 
-**The three modes.** The document holds the deck (every page, with one frame of
-one page rendered) and the rail (one thumbnail per page) side by side, and never
-moves anything between them. Presenting shows the deck alone, the overview
+**The three modes.** The document holds the deck (a slot for every frame)
+and the rail (one thumbnail per page) side by side. Presenting shows the deck alone, the overview
 shows the rail alone laid out as a grid, and the desk shows both, with the
 page's notes under the deck. A thumbnail's picture is an SVG `<use>` of the
 page's own drawing, so a page is rendered once however many places it is shown.
-Two properties of `<use>` make that work, both measured rather than assumed: it
-renders a source whose _ancestor_ is `display: none` (which every page but one
-is), and it follows the source's attributes and inline styles, so a thumbnail
-shows the step the page is on without the page being on screen. It does not
-follow animation, because style does not compute in a `display: none` subtree,
-and a thumbnail does not want animation anyway.
+An SVG `<use>` can reference a drawing whose ancestor has `display: none`.
+It follows the drawing's attributes and inline styles, so a thumbnail
+shows the current step even for an offstage page. The source must still be
+in the document. When the rail opens, `web/runtime/rail.js` calls
+`vitFrames.put` before checking the thumbnail cache to restore detached
+drawings.
 
 **Whose transition it is.** A page's own effect (slide, zoom, a wipe) is written
 on `root`, which is only right while the page _is_ the screen. So the page's
@@ -178,8 +178,7 @@ filters. It does not apply in the overview, where the rail grows with the page
 and its thumbnails participate in the mode zoom.
 `point()` checks its frame and region-version cache before querying SVG nodes;
 temporary split/merge clones invalidate the affected frame on insertion and
-removal. The source SVG remains available to every thumbnail that references
-it.
+removal.
 
 The chrome's names are dropped along with root's, for the opposite reason.
 `vit-bar`, `vit-laser` and `vit-trail` exist so that the toolbar and the pointer

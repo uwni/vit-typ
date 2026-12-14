@@ -124,7 +124,17 @@ export function createSteps({ announce, moveDone }) {
      came in, that was most of what putting the deck's drawings in cost; most
      frames have neither, and nothing to hold or let run. */
 
-  const runs = [], liveOfFrame = [];
+  const runs = [], tracks = [], liveOfFrame = [];
+  const registerAnimations = frame => {
+    const slide = slides[frame];
+    runs[frame] = !!slide.querySelector('[data-typst-label="tween-play"], waapi-anim');
+    tracks[frame] = runs[frame] && !!slide.querySelector('[data-typst-label^="waapi-track:"]');
+    liveOfFrame[frame] = undefined;
+  };
+  /* Only the active frame has a visible path to measure after layout. */
+  const refit = () => {
+    if (tracks[state.current]) waapi.refit();
+  };
   const runAnimations = frame => {
     const live = frame === state.current && !state.busy && state.mode !== "overview" && !reduced.matches;
     if (liveOfFrame[frame] === live) return;
@@ -138,5 +148,5 @@ export function createSteps({ announce, moveDone }) {
   /* A frame at rest is at its last step: a page we are not on shows its work
      finished, like a handout. Free for a frame with no steps, which is most. */
   const settle = frame => { if (stepCount(frame)) stepTo(frame, stepCount(frame), true); };
-  return { stepTo, settle, halt, runAnimations, runs, liveOfFrame };
+  return { stepTo, settle, halt, runAnimations, registerAnimations, refit };
 }

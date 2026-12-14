@@ -243,8 +243,6 @@ try {
       JSON.stringify(size.computed) === JSON.stringify(size.box) && size.sheet, JSON.stringify(size));
   }
 
-  /* Read while presenting: at the desk one frame is not in the deck at all
-     (see "every frame is in the deck", below). */
   model = await page.evaluate("window.vit.mode = 'present'; await window.__settle(400); return window.__model();");
   labels = model.flatMap(group => group.labels);
   const frameCount = model.reduce((total, group) => total + group.frames, 0);

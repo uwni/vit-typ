@@ -1,7 +1,7 @@
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { open } from "../cdp.mjs";
-import { ROOT, check, same, unavailable, applicable } from "./context.mjs";
+import { ROOT, check, same, unavailable, applicable, WAIT_FOR_DRAWINGS } from "./context.mjs";
 
 export async function checkDrawings({ page, address, model, frameCount, drawings, file }) {
   /* Choosing the step currently being previewed must commit it before the
@@ -118,8 +118,8 @@ export async function checkDrawings({ page, address, model, frameCount, drawings
         && together.errors.length === 0, JSON.stringify(together));
 
     const placed = await page.evaluate(`
-      await vitFrames.all();
       window.vit.mode = 'present'; await window.__settle(300);
+      await vitFrames.all();
       const slides = [...vit.deck.querySelectorAll('.vit-slide')];
       const passed = slides.findIndex(slide => slide.querySelector('[data-typst-label="vit-asset:fixture-picture.svg"]'));
       const embedded = slides.findIndex(slide => slide.querySelector('.vit-page > svg image'));
@@ -175,5 +175,49 @@ export async function checkDrawings({ page, address, model, frameCount, drawings
       JSON.stringify(result));
     check("and none between frames where nothing runs by itself",
       !still ? unavailable() : still.calls === 0, JSON.stringify(result));
+  }
+
+  /* A jump restores the same nodes before capture. Only the current
+     drawing and its neighbours should remain after the idle callback. */
+  const retention = "presentation keeps only adjacent drawings and restores the same SVG on a jump";
+  const names = "hidden neighbours do not claim transition names";
+  if (applicable(frameCount >= 5, [retention, names], "requires at least five frames")) {
+    const result = await page.evaluate(`
+      ${WAIT_FOR_DRAWINGS}
+      vit.mode = 'present';
+      await vitFrames.all();
+      const pages = [...vit.deck.querySelectorAll('.vit-page')];
+      const drawings = pages.map(page => page.querySelector(':scope > svg'));
+      const ends = [1, pages.length - 2];
+      if (vit.index === ends[0]) ends.reverse();
+      const checks = [];
+      let repeated = 0;
+      const onFrame = () => repeated++;
+      document.addEventListener('vit:frame', onFrame);
+      try {
+        for (const target of [...ends, ends[0]]) {
+          let beforeCapture = false;
+          vit.deck.addEventListener('vit:move-begin', event => {
+            beforeCapture = event.detail.index === target && drawings[target]?.parentNode === pages[target];
+          }, { once: true });
+          await window.__done(() => vit.go(target, 0));
+          const attached = await attachedFrames(3);
+          const neighbours = [target - 1, target + 1].map(i => pages[i].closest('.vit-slide'));
+          const marks = neighbours.flatMap(slide => [...slide.querySelectorAll('.vit-mark')]);
+          checks.push({ target, attached, beforeCapture,
+            same: vit.deck.querySelector('.vit-slide.is-active .vit-page > svg') === drawings[target],
+            hidden: neighbours.every(slide => getComputedStyle(slide).visibility === 'hidden'),
+            marks: marks.length,
+            named: marks.filter(mark => getComputedStyle(mark).viewTransitionName !== 'none').length });
+        }
+        await vitFrames.all();
+        return { checks, repeated, restored: drawings.every((svg, i) => svg && svg.parentNode === pages[i]) };
+      } finally { document.removeEventListener('vit:frame', onFrame); }`);
+    check(retention, !result.repeated && result.restored && result.checks.every(
+      ({ attached, target, same, beforeCapture, hidden }) =>
+        beforeCapture && same && hidden && attached.join() === [target - 1, target, target + 1].join()
+    ), JSON.stringify(result));
+    check(names, result.checks.some(item => item.marks) ? result.checks.every(item => !item.named) : unavailable(),
+      JSON.stringify(result.checks));
   }
 }

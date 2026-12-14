@@ -32,6 +32,7 @@ export async function checkMotion({ page, model, labels }) {
      changes. Wrong, and the thing sits in a corner of the page. */
   {
     const groupIndex = await page.evaluate(`
+      await vitFrames.all();
       const groups = [...document.querySelectorAll('.vit-deck .vit-group')];
       const track = document.querySelector('[data-typst-label^="waapi-track:"]');
       return track ? groups.findIndex(group => group.contains(track)) : -1;`);
@@ -63,6 +64,7 @@ export async function checkMotion({ page, model, labels }) {
   {
     /* A frame with states and no steps is one that plays them itself. */
     const groupIndex = await page.evaluate(`
+      await vitFrames.all();
       const groups = [...document.querySelectorAll('.vit-deck .vit-group')];
       for (const [index, group] of groups.entries())
         for (const slide of group.querySelectorAll('.vit-slide'))

@@ -63,9 +63,18 @@ body {
 .vit-deck[data-ready] .vit-slide.is-active {
   display: block;
 }
-/* A group always fills the deck and always stays in the layout: everything in
-   it but the current frame is display:none, so while presenting it is an empty
-   box with no visual effect. But it **has a box**, so the overview's whole-page
+/* Lay out the neighbours before the next capture. Their marks must not
+   claim the same transition names as the visible slide. */
+.vit-deck[data-ready] .vit-slide.is-near:not(.is-active) {
+  display: block;
+  visibility: hidden;
+  pointer-events: none;
+}
+.vit-slide.is-near:not(.is-active) .vit-mark {
+  view-transition-name: none !important;
+}
+/* Each group keeps a box even when its drawings are detached or hidden.
+   The box fills the deck, so the overview's whole-page
    zoom can be named on the group, independent of which frame is opened. Nor
    does it stand in the pointer's way: the page on stage lies under the boxes
    of every page after it, and only the frame on stage is hit, so that a link

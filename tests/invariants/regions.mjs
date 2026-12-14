@@ -12,7 +12,7 @@ export async function checkRegions({ page, html, drawings }) {
     const result = await page.evaluate(`
       window.vit.mode = 'present'; await window.__settle(400);
       const out = { marks: 0, noAt: 0, off: [], at: [], ink: [], empty: [] };
-      // Only the frame on stage has a size, so walk them, and wait for each
+      // Check every drawing on stage. Wait for each
       // move to finish: a page in the middle of a view transition is out of the
       // live rendering and measures as nothing.
       for (let frame = 0; frame < window.vit.total; frame++) {
@@ -103,6 +103,7 @@ export async function checkRegions({ page, html, drawings }) {
     const glide = async arriving => {
       const drawn = await page.evaluate(`
         window.vit.mode = 'present'; await window.__settle(200);
+        await vitFrames.all();
         const slides = [...document.querySelectorAll('.vit-deck .vit-slide')];
         const second = slides.findIndex(slide => slide.querySelector('[data-vit-key="${arriving}"]'));
         if (second < 1) return null;
@@ -159,6 +160,7 @@ export async function checkRegions({ page, html, drawings }) {
     {
       const result = await page.evaluate(`
         window.vit.mode = 'present'; await window.__settle(200);
+        await vitFrames.all();
         return [...document.querySelectorAll('.vit-page')]
           .map(pageElement => pageElement.querySelectorAll(':scope > [data-vit-key=later]').length);`);
       check("a veiled mark is not drawn", result.length > 0 && result.includes(0) && result.includes(1),
@@ -174,6 +176,7 @@ export async function checkRegions({ page, html, drawings }) {
       let marks = {};
       try { marks = JSON.parse(table?.[1] ?? "{}"); } catch { }
       const classes = await page.evaluate(`
+        await vitFrames.all();
         return [...document.querySelectorAll('.vit-mark[data-vit-key=ruled]')].map(mark => mark.style.viewTransitionClass);`);
       check("a field set for a scope holds for the marks under it",
         marks.ruled?.transition === "enter-zoom leave-zoom" && classes.length === 1 && /enter-zoom/.test(classes[0]),

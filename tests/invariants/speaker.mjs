@@ -1,5 +1,5 @@
 import { open } from "../cdp.mjs";
-import { check, PATHMODE, unavailable } from "./context.mjs";
+import { check, PATHMODE, unavailable, WAIT_FOR_DRAWINGS } from "./context.mjs";
 
 /* A speaker view's two previews are this deck in two frames of the
    presenter's window, in its process, and put their drawings in while it is
@@ -169,7 +169,8 @@ export async function checkSpeaker({ page, address, labels, frameCount }) {
         await preview.evaluate(`window.name = ${JSON.stringify(name)}; return 1;`);
         await preview.goto(address, ".vit-deck[data-ready]");
         return await preview.evaluate(`
-          await new Promise(resolve => setTimeout(resolve, 500));
+          ${WAIT_FOR_DRAWINGS}
+          await vitFrames.all();
           const deck = document.querySelector('.vit-deck');
           const done = action => new Promise(resolve => { let finished = false;
             const finish = () => { if (finished) return; finished = true; deck.removeEventListener('vit:move-done', finish); resolve(); };
@@ -182,6 +183,7 @@ export async function checkSpeaker({ page, address, labels, frameCount }) {
           const out = { started, from, to: window.vit.index, mode: window.vit.mode,
                         rail: !!document.querySelector('.vit-rail'),
                         bar: !!document.querySelector('.vit-bar') };
+          if (window.name === "vit-mirror-ahead") out.attached = await attachedFrames(1);
           /* a frame that plays itself: states of its own, no steps, looked for
              once every frame's drawing is in (they come in behind the first) */
           await vitFrames.all();
@@ -217,6 +219,8 @@ export async function checkSpeaker({ page, address, labels, frameCount }) {
       frameCount < 2 ? unavailable() : mirror.started >= 1 && mirror.to === mirror.from + 1, JSON.stringify(mirror));
     check("and the one that runs ahead of them lands at once",
       frameCount < 2 ? unavailable() : ahead.started === 0 && ahead.to === ahead.from + 1, JSON.stringify(ahead));
+    check("the next-slide preview keeps only its current drawing",
+      ahead.attached?.length === 1 && ahead.attached[0] === ahead.to, JSON.stringify(ahead));
     check("a page that draws itself draws in either",
       mirror.plays === null ? unavailable() : mirror.plays === true && ahead.plays === true,
       mirror.plays === null ? "no frame in this deck plays itself"

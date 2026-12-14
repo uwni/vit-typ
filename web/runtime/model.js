@@ -49,8 +49,7 @@ const ahead = window.name === "vit-mirror-ahead";
 
 const clamp = frame => (frame < 0 ? 0 : frame > frameCount - 1 ? frameCount - 1 : frame);
 
-/* Whether a frame's drawing is in the document yet. Until it is, the frame
-   has nothing to step, to name or to draw into a thumbnail. */
+/* Parsed drawings keep their state even when detached from the document. */
 const arrived = frame => vitFrames.arrived(frame);
 
 /* A frame's own state, by frame: which step it is on, what its drawings are
@@ -62,6 +61,31 @@ const at = frame => stepOfFrame[frame] || 0;
 const inOverview = () => state.mode === "overview";
 const atDesk = () => state.mode === "desk";
 const presenting = () => state.mode === "present";
+
+/* A jump or an interrupted turn can change the destination before idle.
+   Use the final position without requesting any drawings early. */
+let prepared = new Set(), queued = false;
+const prepareNeighbours = () => {
+  if (state.busy || queued) return;
+  queued = true;
+  const prepare = () => {
+    queued = false;
+    if (state.busy) return;
+    const { current } = state;
+    const nearby = new Set(ahead ? [current] : [current - 1, current, current + 1]);
+    if (presenting()) vitFrames.retain(nearby);
+    if (ahead) return;
+    for (const frame of prepared) {
+      if (!nearby.has(frame)) slides[frame]?.classList.remove("is-near");
+    }
+    for (const frame of nearby) {
+      if (!prepared.has(frame)) slides[frame]?.classList.add("is-near");
+    }
+    prepared = nearby;
+  };
+  if (window.requestIdleCallback) requestIdleCallback(prepare, { timeout: 150 });
+  else setTimeout(prepare, 0);
+};
 
 /* ── positions = frames × steps, flattened into one sequence ───────────
    To the audience a frame and a step are the same thing, "one more press", so
@@ -158,6 +182,6 @@ const initializeModel = () => {
 export {
   root, state, slides, plate, deck, at, label, clamp, groupOfFrame, canTransition, reduced,
   ahead, inOverview, POSITIONS, positionIndex, speed, frameCount, arrived, mirror, groupCount,
-  stepCount, setSpeed, groups, noteOf, progress, initializeModel, atDesk, rail, presenting,
+  stepCount, setSpeed, groups, noteOf, progress, initializeModel, atDesk, rail, presenting, prepareNeighbours,
   plans, owed, stepOfFrame, scaledDuration, defaultDuration, EASING
 };

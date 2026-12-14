@@ -35,6 +35,19 @@ export const applicable = (available, names, detail) => {
   return false;
 };
 
+/* The player detaches drawings in an idle callback after a move. Return
+   the actual indices even on timeout so a failure shows which were left. */
+export const WAIT_FOR_DRAWINGS = `
+  const attachedFrames = async count => {
+    const pages = [...vit.deck.querySelectorAll('.vit-page')];
+    const until = performance.now() + 3000;
+    while (true) {
+      const attached = pages.flatMap((page, i) => page.querySelector(':scope > svg') ? [i] : []);
+      if ((!vit.moving && attached.length === count) || performance.now() >= until) return attached;
+      await new Promise(resolve => setTimeout(resolve, 20));
+    }
+  };`;
+
 /* What the compiler's own trace (`--timings`) says: how many times it laid
    the document out (each pass is a span of its own, `iter (n)`, whatever the
    target), and how many function calls it evaluated, which is the work,

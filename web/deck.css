@@ -154,7 +154,7 @@ body.vit-keeping.vit-lasing .vit-deck {
   touch-action: none;
   user-select: none;
 }
-html[data-mode="present"]:active-view-transition:has(body.vit-keeping.vit-lasing) {
+html[data-mode="present"]:active-view-transition:has(> body.vit-keeping.vit-lasing) {
   touch-action: none;
 }
 .vit-ink-hit {
