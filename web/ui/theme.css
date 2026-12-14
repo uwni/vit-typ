@@ -1,0 +1,127 @@
+@layer theme, base, utilities;
+@import "tailwindcss/theme.css" layer(theme);
+@source "./*.svelte";
+@source "../*.svelte";
+@source "../remote/*.svelte";
+@custom-variant dark (&:where([data-theme="dark"] *));
+@custom-variant data-horizontal (&:where([data-orientation="horizontal"]));
+@custom-variant data-vertical (&:where([data-orientation="vertical"]));
+@custom-variant data-disabled (&:where([data-disabled]:not([data-disabled="false"])));
+
+/* shadcn-svelte Nova, neutral. Only namespaced colors reach the deck. */
+@theme inline {
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-destructive: var(--destructive);
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-ring: var(--ring);
+  --radius-sm: calc(var(--radius) - 4px);
+  --radius-md: calc(var(--radius) - 2px);
+  --radius-lg: var(--radius);
+  --radius-xl: calc(var(--radius) + 4px);
+  --radius-4xl: calc(var(--radius) + 16px);
+}
+
+:root {
+  --vit-radius: 0.625rem;
+  --vit-background: oklch(1 0 0);
+  --vit-foreground: oklch(0.145 0 0);
+  --vit-card: oklch(1 0 0);
+  --vit-card-foreground: oklch(0.145 0 0);
+  --vit-primary: oklch(0.205 0 0);
+  --vit-primary-foreground: oklch(0.985 0 0);
+  --vit-secondary: oklch(0.97 0 0);
+  --vit-secondary-foreground: oklch(0.205 0 0);
+  --vit-muted: oklch(0.97 0 0);
+  --vit-muted-foreground: oklch(0.556 0 0);
+  --vit-accent: oklch(0.97 0 0);
+  --vit-accent-foreground: oklch(0.205 0 0);
+  --vit-destructive: oklch(0.577 0.245 27.325);
+  --vit-border: oklch(0.922 0 0);
+  --vit-input: oklch(0.922 0 0);
+  --vit-ring: oklch(0.708 0 0);
+}
+
+:root:not([data-theme="light"]) {
+  --vit-background: oklch(0.145 0 0);
+  --vit-foreground: oklch(0.985 0 0);
+  --vit-card: oklch(0.205 0 0);
+  --vit-card-foreground: oklch(0.985 0 0);
+  --vit-primary: oklch(0.922 0 0);
+  --vit-primary-foreground: oklch(0.205 0 0);
+  --vit-secondary: oklch(0.269 0 0);
+  --vit-secondary-foreground: oklch(0.985 0 0);
+  --vit-muted: oklch(0.269 0 0);
+  --vit-muted-foreground: oklch(0.708 0 0);
+  --vit-accent: oklch(0.269 0 0);
+  --vit-accent-foreground: oklch(0.985 0 0);
+  --vit-destructive: oklch(0.704 0.191 22.216);
+  --vit-border: oklch(1 0 0 / 10%);
+  --vit-input: oklch(1 0 0 / 15%);
+  --vit-ring: oklch(0.556 0 0);
+}
+
+:where(html.vit-controller, .vit-ui, .vit-pair, .vit-presenter) {
+  --radius: var(--vit-radius);
+  --background: var(--vit-background);
+  --foreground: var(--vit-foreground);
+  --card: var(--vit-card);
+  --card-foreground: var(--vit-card-foreground);
+  --primary: var(--vit-primary);
+  --primary-foreground: var(--vit-primary-foreground);
+  --secondary: var(--vit-secondary);
+  --secondary-foreground: var(--vit-secondary-foreground);
+  --muted: var(--vit-muted);
+  --muted-foreground: var(--vit-muted-foreground);
+  --accent: var(--vit-accent);
+  --accent-foreground: var(--vit-accent-foreground);
+  --destructive: var(--vit-destructive);
+  --border: var(--vit-border);
+  --input: var(--vit-input);
+  --ring: var(--vit-ring);
+  font: 400 1rem/1.5 Geist, system-ui, sans-serif;
+  color: var(--foreground);
+  accent-color: var(--primary);
+  -webkit-tap-highlight-color: transparent;
+}
+:where(html.vit-controller, .vit-presenter) { background: var(--background); }
+
+@layer base {
+  :where(.vit-ui, .vit-pair, .vit-presenter) {
+    & *, & *::before, & *::after { box-sizing: border-box; border: 0 solid var(--border); }
+    & :where(button, select, textarea, input) {
+      font: inherit; color: inherit; letter-spacing: inherit; padding: 0; margin: 0; background: transparent;
+    }
+    & button { touch-action: manipulation; }
+    & :where(a[data-slot=button]) { color: inherit; text-decoration: none; }
+    & :where(button, summary):not(:disabled) { cursor: pointer; }
+    & :where(h1, h2, p, figure) { margin: 0; font: inherit; }
+    & :where(svg, video, canvas, img) { display: block; vertical-align: middle; }
+  }
+}
+:where(.vit-ui, .vit-pair, .vit-presenter) [hidden] { display: none !important; }
+@layer utilities {
+  :where(.vit-ui, .vit-pair, .vit-presenter) {
+    @tailwind utilities source(none);
+  }
+}
+
+/* Native controls, links and scroll regions use the same ring as Button. */
+:where(.vit-ui, .vit-pair, .vit-presenter, .vit-rail, .vit-notes) ::selection {
+  background: var(--vit-primary); color: var(--vit-primary-foreground);
+}
+:where(.vit-pair summary, .vit-notes a, .vit-notes, .vit-rail):focus-visible {
+  outline: 3px solid color-mix(in oklch, var(--vit-ring) 50%, transparent);
+  outline-offset: 2px;
+}

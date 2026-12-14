@@ -1,0 +1,14 @@
+.vit-pair {
+  width: min(24rem, 94vw);
+  background: transparent;
+  border: 0;
+  padding: 1px;
+}
+dialog.vit-pair { margin: auto; max-height: 96dvh; overflow-y: auto; }
+.vit-pair::backdrop { background: rgb(0 0 0 / 50%); }
+.vit-pair .code, .vit-pair video {
+  width: min(100%, 44svh); margin: auto; aspect-ratio: 1; object-fit: cover;
+}
+.vit-pair details[open] summary svg { transform: rotate(180deg); }
+.vit-pair summary::-webkit-details-marker { display: none; }
+.vit-pair .hint, .vit-pair .notice { overflow-wrap: anywhere; }

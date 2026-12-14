@@ -1,0 +1,207 @@
+# Player controls and remote presentation
+
+[Player internals](internals.md)
+
+**The deck and its chrome.** `web/runtime.js` drives transitions and exposes
+`window.vit`. Modules in `web/runtime/` handle the model, input, thumbnails,
+marks and animation steps. `web/chrome.js` wires the controls to the deck.
+Modules in `web/chrome/` handle the laser, desk grips, presenter connections
+and speaker window. The chrome reads
+`window.vit` and listens to `vit:ready`, `vit:drawn`, `vit:move-begin`,
+`vit:move-here` and `vit:move-done`; the deck calls nothing in the chrome and
+does not care whether it is there.
+
+There is one exception: the deck reads its own `window.name` and behaves
+differently when it is `vit-mirror`, a preview inside the speaker view. A
+preview that must present, drop the rail and (if it runs ahead) not play a page
+change out learns all three from something it can see by itself, before
+anything of it has run, rather than being reached into by the window that made
+it. That is one fact about the window it is in, read once at start; everything
+else still flows one way.
+
+What the presenter chooses (the pace, the theme, what the laser looks like)
+belongs to the chrome and is stored in their browser; the document sets the
+starting values, and the deck itself only has a speed. The deck and the chrome
+meet through `vit.hold(on)`, which the laser calls so a press on the page points
+instead of turning it, the cached hit test `vit.locate(x, y)`, and a
+capture-phase key listener, so that while something modal is open the deck
+never receives the keys. The hit test checks a cached dialog's live `open`
+flag, so closing Settings does not leave its old rectangle blocking ink.
+
+The laser starts with a fading trail. The `trail-mode` setting chooses `fade`
+or `keep` and remembers that preference as `vit-trail-mode` in `localStorage`.
+In `keep` mode, with the laser on, the left mouse button must be held while
+dragging, or a finger or pen must be in contact. Releasing ends the stroke;
+hover movements add no ink. Drawing gestures do not turn pages. The `fade` mode
+keeps its existing behavior, following pointer movement without a press.
+A drawing press owns its eventual click, consumed in document capture before
+navigation. Ending the stroke or changing tools does not discard that claim;
+a new primary press replaces it. This also protects a release after the laser
+was switched off, without delaying the next independent click.
+Persistent strokes are session content: the chrome creates their paths in the
+empty `.vit-strokes` SVG and keeps them by semantic page, one `.vit-group`,
+rather than by frame or step. Moving through that page's frames and steps keeps
+the same strokes, and returning to the page restores them. Turning the laser
+off restores normal click navigation and leaves the strokes visible while
+presenting; leaving presentation mode hides them without erasing them. The `c`
+key and `clear-strokes` button clear the current page. Refreshing the document
+discards all strokes; only the mode preference is stored in the browser.
+
+The SVG uses normalized page coordinates and short polyline chunks. Input
+appends directly to the current chunk; it never rewrites old strokes or waits
+for a scheduled redraw. An idle persistent page has no animation loop. In keep
+mode the empty layer is already present before a view transition captures it,
+so even a first stroke on an empty page can appear during that transition.
+`vit:move-begin` selects the requested page before the capture, avoiding the
+old `vit.index` during its pending update. The speaker window's parent SVG
+copies the same page's lines and receives the same point appends without
+accessing the iframe DOM. A transparent parent hit surface
+over the current preview supplies touch gestures while its iframe remains
+non-interactive; it is enabled only for the active persistent ink tool.
+
+**The stylesheet a deck carries.** `<style id="vit-style">` holds the page's
+size, which frames.js writes in front of the rest from the first drawing, then
+the deck's constants, then tween's rules, then `web/deck.css`, then the effects
+`transitions.typ` writes, then whatever settings this document's transitions
+and marks asked for.
+The comments in those files are for people reading the source, so they are
+stripped on the way out, saving about 16 kB per deck.
+
+**The chrome is redrawn from state.** Everything the player shows is derived
+from state, and only the deck writes that state: the toolbar's counter and
+pressed buttons, the notes beside the page, whether the toolbar is out, whether
+the laser's dot is shown. Each is redrawn on `vit:drawn` and when its own input
+changes, never only inside the handler of whichever event happened last. Drawn
+only in an event handler, a thing stays right only until something else
+changes. The toolbar drawn only on pointer moves disappeared for the whole of
+every transition, and the laser's dot drawn only on pointer moves was left on
+screen after the deck changed mode under it.
+
+`typst/chrome/` emits the desk, rail, notes and laser layers. The deck
+drives the rail and notes. The chrome drives the grips and laser.
+
+**The chrome is per window.** `web/chrome.js` mounts `web/Chrome.svelte`
+in each window. Each instance owns its toolbar, keyboard shortcuts and
+settings dialog. Opening settings mounts `web/Settings.svelte` on first use.
+The windows share the same deck and preferences. Changing a setting updates
+both windows, while the audience never sees a dialog opened in the speaker
+window. The speaker window handles its own chrome keys and forwards deck
+commands to the main window. When a local file needs folder access,
+`web/Folder.svelte` prompts for it before the deck starts.
+
+**Shared UI.** The package build compiles `web/Presenter.svelte` for
+the speaker and phone and `web/remote/Pair.svelte` for the pairing panel.
+All controls share the [shadcn-svelte Nova registry](https://github.com/huntabyte/shadcn-svelte/tree/7da90a37d6d55912dac175b6eac988e6830f0136/docs/static/registry/styles/nova)
+with the neutral theme, Lucide and an embedded Latin subset of Geist.
+The components in `web/ui/` use local imports and the lite build
+of tailwind-variants. The shared `cn` helper resolves conflicting utilities
+with tailwind-merge. Tailwind utilities are scoped to the controls.
+The rail and notes use the same neutral palette through `--vit-*` variables.
+The Svelte components receive state and timer updates.
+Ink and pointer samples go straight to the drawing surface.
+
+**Controller assets.** The package build produces a single browser script
+for the host and phone. The file map in `web/build.mjs` supplies the worker's
+precache list. Adding the worker itself completes `typst/web/controller.json`,
+the list of files Typst exports. With `remote: true` or a controller URL, Typst includes the pairing
+entry point and writes the reusable `controller/` files. Otherwise it skips
+both and leaves the local speaker port in place. The stage requests
+`controller/app.js` only on the first pairing action. The controller service worker caches the app within that directory,
+leaving the deck and speaker notes outside its scope.
+
+**QR pairing.** The Mac uses the configured HTTPS controller address
+or resolves `./controller/` beside an HTTPS deck. It appends the session
+ID and the deflated WebRTC offer as a URL-safe Base64 fragment. Opening
+that URL launches the controller directly into the reply step. The
+fragment is removed before decoding. A previously installed controller
+can also scan the QR and process the fragment without visiting the URL.
+Replies and offers without a controller address use a smaller binary
+QR with an ASCII header and raw compressed bytes. If a link exceeds
+the QR byte limit, the Mac falls back to the binary offer.
+The controller script embeds the compressed [ZXing-C++ QR reader](../web/remote/qr/README.md).
+Starting a camera scan inflates and instantiates it locally, including
+when the deck is opened from a file. Each scan reuses one WebAssembly
+buffer for the square RGBA crop and the decoded bytes. Both the camera
+and manual input accept the link or the original code format.
+The two paths share the same session and description checks.
+
+**Presenter connections.** The speaker popup and the phone share the
+presenter in `web/presenter.js`. Both ends implement `send(message)` and
+`receive(handler)`. Passing `null` removes the receiver. The stage attaches
+with `vit.connect(port)` and gets back a disconnect function. The popup
+uses two private event targets in the two windows. Its events arrive
+synchronously, so a pen point lands in both SVGs in one task. The remote's
+`rtcPort` encodes the same messages as UTF-8 JSON on an ordered, reliable
+data channel, splitting large messages into 12 KiB parts.
+
+The stage publishes the position, pace, elapsed time and tool state. The
+local window also drives its two live frames from the move events. The
+remote receives plain text and a JPEG for each of the current and next
+positions.
+
+**Pen input.** The controller streams normalized coordinates and pen
+pressure for each distinct sample, including coalesced events. The slide
+label lets the stage reject late input. The shared writer in `web/ink.js`
+places the tip immediately and smooths the preceding vertex when its next
+neighbour arrives. A change in filtered pressure starts a new polyline at
+the same vertex, so the stage can replay variable widths using the usual
+line messages. The tablet keeps the draft until the stage returns the
+completed lines and acknowledges the lift. Changing pages or reconnecting
+restores that page's ink from the stage.
+
+The tablet draws predicted events in a separate, short-lived preview.
+Without that API it extrapolates from the last two samples for up to 8 ms.
+The preview extends at most 12 CSS pixels and never enters the data channel.
+The touch guard ignores taps during writing. On the slide it also ignores
+contacts at least 32 CSS pixels across and touches for 250 ms after lift.
+
+**Aiming from the phone.** Each press creates a fresh filter in
+`web/remote/aim.js`. The first valid orientation centres the dot. Turning the
+screen between portrait and landscape also resets the reference. A
+two-dimensional [One Euro filter](https://gery.casiez.net/1euro/) uses
+the speed of the measured point to select a shared cutoff for both axes.
+It ranges from 1.6 Hz at rest to 24 Hz during fast movement.
+
+When available, `devicemotion.rotationRate` supplies rates about the
+device's X, Y and Z axes. The controller projects them into the direction
+and elevation of the screen's top edge. It ignores rates older than 40 ms
+or pointing away from the observed movement. The forecast shifts the
+filter input by up to 12 ms of motion and at most 0.018 in normalized
+coordinates. Its horizon shortens as the cutoff rises. This keeps the
+dot steady on a stop, and orientation alone always determines the centre.
+The controller drops both listeners and discards the filter on release.
+
+The speaker's two previews load this same document in windows named
+`vit-mirror` and `vit-mirror-ahead`. That is how each knows to present and
+to drop the rail and the toolbar, and how one of them knows it is not a mirror.
+
+The one showing the current page is a mirror: it plays the page change out,
+because it is the presenter's only view of the audience's screen. Because it is
+a copy of this same document rather than a second renderer, it stays accurate
+without extra work: a page's own drawings are held by the same `!busy` gate
+until the same transition ends, so they start together. Measured on the
+tutorial, a frame that draws itself starts 850 ms after the turn in the main
+window and 846 ms in the mirror; with the transition removed from the mirror it
+starts at 156 ms, about one whole transition early.
+
+The one showing what comes next is not a mirror and has nothing to stay in step
+with, since what it shows has not happened yet. Playing the change out there
+would only blur it during the seconds it is being read, so it lands at once.
+That also saves one full-document capture per page turn, measured at 24–38 ms,
+though that is a side benefit.
+
+The previews are updated on two events, which mean different things.
+`vit:move-begin` is where the deck is _going_, dispatched before it captures.
+Updating on it, the mirror begins its own move at the same time as the
+audience's instead of a tenth of a second later. That delay came from
+`vit:move-here` only arriving once the capture and the update are done, some
+37 ms in, with the preview's own capture after that. Measured on the tutorial, a
+frame that draws itself used to start 100 ms later in the mirror than in the
+main window, consistently; updated on `begin` it lands within about 50 ms either
+way, which is the noise of two windows sampled at different frames.
+`vit:move-here` is where the deck _is_, and it corrects the preview when a move
+was overtaken by the next one: `begin` is a prediction, `here` is the fact.
+
+The counter and progress bar in both controllers follow the position
+published by the stage on `vit:drawn`. This keeps the displayed number and
+the slide label attached to pen samples in sync.

@@ -3,7 +3,6 @@
   "type": "module",
   "scripts": {
     "build": "node build.mjs",
-    "remote": "node remote/pack.mjs",
     "test:remote": "node tests/aim.mjs && node tests/remote.mjs",
     "watch": "node build.mjs --watch",
     "test": "node tests/hoist.mjs && node tests/transition-settings.mjs && node tests/invariants.mjs && node tests/links.mjs",
@@ -13,7 +12,18 @@
     "test:links": "node tests/links.mjs"
   },
   "devDependencies": {
+    "@fontsource-variable/geist": "5.3.1",
+    "@lucide/svelte": "1.91.0",
+    "@tailwindcss/postcss": "4.3.3",
+    "bits-ui": "2.24.1",
+    "clsx": "2.1.1",
     "esbuild": "0.28.2",
-    "qrcode-generator": "1.4.4"
+    "esbuild-svelte": "0.9.5",
+    "postcss": "8.5.35",
+    "qrcode-generator": "1.4.4",
+    "svelte": "5.61.0",
+    "tailwind-merge": "3.7.1",
+    "tailwind-variants": "3.3.1",
+    "tailwindcss": "4.3.3"
   }
 }

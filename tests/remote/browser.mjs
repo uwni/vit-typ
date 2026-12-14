@@ -1,0 +1,171 @@
+import assert from "node:assert/strict";
+import { mkdirSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+
+if (process.argv.includes("--shots")) mkdirSync("dist/remote", { recursive: true });
+const requests = [];
+async function monitor(page) {
+  await page.send("Network.enable");
+  page.on(message => {
+    if (message.method === "Network.requestWillBeSent") {
+      const url = message.params.request.url;
+      if (/^(https?|wss?):/.test(url)) requests.push(url);
+    }
+    if (message.method === "Runtime.consoleAPICalled" && message.params.type === "warning")
+      console.warn(message.params.args.map(arg => arg.value ?? arg.description).join(" "));
+  });
+}
+async function wait(page, expression) {
+  const end = Date.now() + 15000;
+  do {
+    if (await page.evaluate("return !!(" + expression + ")")) return;
+    if (page.errors.length) throw new Error(page.errors.join("\n"));
+    await new Promise(resolve => setTimeout(resolve, 80));
+  } while (Date.now() < end);
+  const status = await page.evaluate('return [...document.querySelectorAll(".vit-pair h1,.notice,#position")].map(x=>x.textContent)');
+  throw new Error("Timed out: " + expression + " · " + status.join(" / "));
+}
+const click = (page, selector) => page.evaluate(`document.querySelector('${selector}').click()`);
+async function chooseFolder(page, directory) {
+  await wait(page, 'document.querySelector(".vit-local input")');
+  const { root } = await page.send("DOM.getDocument");
+  const { nodeId } = await page.send("DOM.querySelector", { nodeId: root.nodeId, selector: ".vit-local input" });
+  await page.send("DOM.setFileInputFiles", { files: [directory], nodeId });
+}
+async function shot(page, name) {
+  if (!process.argv.includes("--shots")) return;
+  const { data } = await page.send("Page.captureScreenshot", { format: "png" });
+  writeFileSync(join("dist/remote", name + ".png"), Buffer.from(data, "base64"));
+}
+async function speakerShot() {
+  if (!process.argv.includes("--shots")) return;
+  const targets = await (await fetch("http://127.0.0.1:9551/json/list")).json();
+  const target = targets.find(t => t.title.includes("Speaker view"));
+  if (!target) return;
+  const socket = new WebSocket(target.webSocketDebuggerUrl);
+  await new Promise((resolve, reject) => {
+    socket.onopen = () => socket.send(JSON.stringify({ id: 1, method: "Page.captureScreenshot" }));
+    socket.onmessage = ({ data }) => {
+      const msg = JSON.parse(data);
+      if (msg.id === 1) {
+        socket.close();
+        if (msg.error) { reject(new Error(msg.error.message)); return; }
+        writeFileSync("dist/remote/speaker.png", Buffer.from(msg.result.data, "base64"));
+        resolve();
+      }
+    };
+  });
+}
+async function startScan(from, to) {
+  await wait(from, "document.querySelector('.code')?.width > 0 && !document.querySelector('.code').hidden");
+  const png = await from.evaluate('return document.querySelector(".code").toDataURL()');
+  await to.evaluate(`
+    const image = new Image();
+    image.src = ${JSON.stringify(png)};
+    await image.decode();
+    const canvas = document.createElement("canvas");
+    canvas.width = canvas.height = 720;
+    const ctx = canvas.getContext("2d");
+    ctx.fillStyle = "white";
+    ctx.fillRect(0, 0, 720, 720);
+    ctx.translate(360, 360);
+    ctx.rotate(.15);
+    const draw = () => ctx.drawImage(image, -210, -240, 420, 480);
+    draw();
+    navigator.mediaDevices.getUserMedia = async () => {
+      const stream = canvas.captureStream(5);
+      window.testTrack = stream.getVideoTracks()[0];
+      requestAnimationFrame(draw);
+      return stream;
+    };
+    document.querySelector(".scan").click();
+  `);
+}
+async function scan(from, to) {
+  await startScan(from, to);
+  try {
+    await wait(to, 'window.testTrack?.readyState === "ended"');
+  } catch (error) {
+    console.error(await to.evaluate(`const v=document.querySelector("video");
+      return {width:v.videoWidth, height:v.videoHeight, currentTime:v.currentTime,
+        readyState:v.readyState, paused:v.paused, muted:v.muted, stream:window.testTrack?.readyState}`));
+    await shot(to, "scan-error");
+    throw error;
+  }
+}
+async function scannerFallback(from, to) {
+  // A delayed failure after Cancel must leave the next scan alone.
+  await to.evaluate(`
+    const instantiate = WebAssembly.instantiate;
+    window.restoreReader = () => { WebAssembly.instantiate = instantiate; };
+    window.pendingReaders = [];
+    WebAssembly.instantiate = () => new Promise((_, reject) => pendingReaders.push(reject));
+  `);
+  await startScan(from, to);
+  await wait(to, "pendingReaders.length === 1");
+  await click(to, ".scan");
+  assert.equal(await to.evaluate("return testTrack.readyState"), "ended");
+  await startScan(from, to);
+  await wait(to, "pendingReaders.length === 2");
+  await to.evaluate("pendingReaders[0](new Error('Cancelled'))");
+  assert.ok(await to.evaluate('return testTrack.readyState === "live" && !document.querySelector("details").open'));
+  await to.evaluate("pendingReaders[1](new Error('WASM blocked')); restoreReader()");
+  await wait(to, 'testTrack.readyState === "ended" && document.querySelector("details").open');
+  assert.match(await to.evaluate('return document.querySelector(".notice").textContent'), /Paste a code/);
+}
+async function enterCode(page, text) {
+  await page.evaluate(`
+    const field = document.querySelector(".received textarea");
+    field.value = ${JSON.stringify(text)};
+    field.dispatchEvent(new Event("input", { bubbles: true }));`);
+  await click(page, ".apply");
+}
+async function checkChrome(page) {
+  const key = key => page.send("Input.dispatchKeyEvent", { type: "keyDown", key, code: key });
+  await wait(page, 'document.querySelector(".vit-bar [data-act=settings]")');
+  await click(page, ".vit-bar [data-act=settings]");
+  await wait(page, 'document.querySelector(".vit-settings[open] [data-set=speed] [role=slider]")');
+  const before = await page.evaluate("return vit.label()");
+  for (const theme of ["light", "dark"]) {
+    await click(page, `[data-set=theme] [data-value=${theme}]`);
+    await wait(page, `document.documentElement.dataset.theme === "${theme}"`);
+    await key("Tab");
+    const style = await page.evaluate(`
+      const read = selector => getComputedStyle(document.querySelector(selector));
+      const chosen = document.querySelector('[data-set=theme] [aria-pressed=true]');
+      chosen.focus();
+      for (const animation of document.getAnimations()) {
+        if (animation instanceof CSSTransition) animation.finish();
+      }
+      return [chosen.dataset.value, read(".vit-thumb.is-here .vit-stand").borderTopColor,
+        getComputedStyle(chosen).backgroundColor, getComputedStyle(chosen).boxShadow,
+        read("[data-set=theme] [aria-pressed=false]").borderTopColor,
+        read(".vit-dl").color, read(".vit-bar").color];`);
+    await shot(page, "settings-" + theme);
+    assert.equal(style[0], theme);
+    assert.match(style[1], /^oklch\([\d.]+ 0 0\)/);
+    assert.equal(style[2], style[1]);
+    assert.match(style[4], /^oklch\([\d.]+ 0 0( \/ [\d.]+)?\)/, "visible neutral outline");
+    assert.equal(style[5], style[6], "the PDF link inherits the toolbar color");
+    assert.match(style[3], /okl(?:ch|ab)\([\d.]+ 0 0 \/ 0.5\) 0px 0px 0px 3px/);
+  }
+  await page.evaluate('document.querySelector("[data-set=speed] [role=slider]").focus()');
+  await key("ArrowRight");
+  await wait(page, "vit.speed === 1.05");
+  assert.equal(await page.evaluate("return vit.label()"), before);
+  await click(page, "[data-act=reset]");
+  await wait(page, "vit.speed === 1");
+  await page.evaluate('document.querySelector(".vit-settings").close()');
+  await page.evaluate('document.dispatchEvent(new KeyboardEvent("keydown", {key:"?"}))');
+  await wait(page, 'document.querySelector(".vit-help").open');
+  await shot(page, "help");
+  await page.evaluate('document.querySelector(".vit-help").close()');
+  console.log("Neutral focus rings, light/dark themes and keyboard slider controls passed.");
+}
+async function paste(from, to) {
+  await wait(from, "document.querySelector('.sent textarea')?.value.length > 0");
+  const text = await from.evaluate('return document.querySelector(".sent textarea").value');
+  await enterCode(to, text);
+}
+
+export { monitor, requests, wait, click, chooseFolder, shot, speakerShot, scan, scannerFallback, enterCode, checkChrome, paste };

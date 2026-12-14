@@ -1,0 +1,180 @@
+import { unmount } from "svelte";
+import { presenter, windowPorts } from "../presenter.js";
+import {
+  session, root, vit, deck, chromes, chromeIn, fractionOf
+} from "./session.js";
+import {
+  svgNamespace, copyStrokes, fitStrokes, strokeCopies, mayPoint, overControl, inkClicks,
+  lasing, trailMode
+} from "./laser.js";
+
+/* ── speaker view ────────────────────────────────────────────────────
+   A separate window for another screen. "Current" and "next" are two iframes
+   loading this very HTML, positioned by #hash, so there is no second renderer
+   and the real transitions play there too. The window is about:blank and
+   same-origin, so its own DOM is built directly; the iframes are never
+   touched, only their src changes. Sync is the vit:move-here events. */
+
+export function createSpeaker({ connect, wireChrome, guard, typing, KEYS, onKey, syncTools }) {
+  const openSpeaker = () => {
+    if (session.speaker && !session.speaker.closed) { session.speaker.focus(); return; }
+    session.speaker = open("", "vit-speaker", "popup,width=1040,height=640");
+    if (!session.speaker) { console.warn("[vit] the speaker view was blocked by the browser; allow pop-ups for this page."); return; }
+
+    /* Keep the deck's size, easing, toolbar and theme in the popup. */
+    const speakerDocument = session.speaker.document;
+    speakerDocument.head.innerHTML = `<style>${document.getElementById("vit-style").textContent}</style>`;
+    speakerDocument.documentElement.className = "vit-speaker";
+    speakerDocument.documentElement.dataset.theme = root.dataset.theme;
+    speakerDocument.title = `Speaker view · ${document.title}`;
+    const [stagePort, speakerPort] = windowPorts(session.speaker);
+    const rootView = speakerDocument.body.appendChild(speakerDocument.createElement("div"));
+    const dispose = presenter(rootView, speakerPort, { speaker: true });
+    const disconnect = connect(stagePort, { live: true });
+    session.parts = {
+      note: rootView.querySelector(".vit-notes"),
+      now: speakerDocument.querySelector("main iframe"), next: speakerDocument.querySelector("aside iframe"),
+      strokes: speakerDocument.createElementNS(svgNamespace, "svg"), strokeBounds: null,
+      inkHit: speakerDocument.createElement("div"),
+    };
+    session.parts.strokes.classList.add("vit-strokes");
+    session.parts.strokes.setAttribute("aria-hidden", "true");
+    session.parts.strokes.setAttribute("viewBox", "0 0 1000 1000");
+    session.parts.strokes.setAttribute("preserveAspectRatio", "none");
+    speakerDocument.body.appendChild(session.parts.strokes);
+    session.parts.inkHit.className = "vit-ink-hit";
+    session.parts.inkHit.setAttribute("aria-hidden", "true");
+    speakerDocument.body.appendChild(session.parts.inkHit);
+    copyStrokes(); fitStrokes();
+    session.parts.inkHit.classList.toggle("is-on", vit.mode === "present");
+    new session.speaker.ResizeObserver(fitStrokes).observe(session.parts.now);
+    session.speaker.addEventListener("resize", fitStrokes);
+    speakerDocument.addEventListener("scroll", fitStrokes, true);
+    for (const frame of [session.parts.now, session.parts.next]) frame.addEventListener("load", tellPace);
+    // Only the two live local previews may ask for the selected SVG files.
+    // The phone receives thumbnails through the separate presenter port.
+    const sendFiles = async event => {
+      if (event.data?.vit !== "files" || !event.ports[0]) return;
+      if (![session.parts.now, session.parts.next].some(frame => frame.contentWindow === event.source)) return;
+      event.ports[0].postMessage(await vitFrames.local);
+      event.ports[0].close();
+    };
+    if (vitFrames.local) window.addEventListener("message", sendFiles);
+
+    /* The speaker's tools stay in the header. */
+    const speakerChrome = wireChrome(speakerDocument, rootView.querySelector(".tools"));
+    session.speaker.addEventListener("pagehide", () => {
+      window.removeEventListener("message", sendFiles);
+      disconnect();
+      unmount(speakerChrome.ui);
+      dispose();
+      chromes.splice(chromes.indexOf(speakerChrome), 1);
+      strokeCopies.clear();
+    });
+
+    /* A key pressed here is a key pressed at the deck, so this window doubles
+       as a remote. The exception is the chrome's own keys, which act on the
+       window they were pressed in: the help and the settings belong where the
+       presenter is looking, not on the audience's screen. */
+    speakerDocument.addEventListener("keydown", guard, true);
+    speakerDocument.addEventListener("keydown", event => {
+      if (event.metaKey || event.ctrlKey || event.altKey || typing(event.target) || KEYS[event.key]) return;
+      event.preventDefault();
+      document.dispatchEvent(new KeyboardEvent("keydown", { key: event.key, cancelable: true }));
+    });
+    speakerDocument.addEventListener("keydown", onKey);
+
+    /* The "current" preview stands in for the main deck: clicking it is
+       clicking the deck (same fractionOf/tap), and moving over it with the laser on
+       points on the main window. That window has no mouse whose cursor could
+       change, so it gets the DOM dot; coordinates map preview box → main deck
+       box proportionally. */
+    speakerDocument.addEventListener("click", event => {
+      /* a link in the notes to an element of the deck takes the deck there */
+      if (vit.follow(event.target.closest("a[href]"))) { event.preventDefault(); return; }
+      if (!mayPoint(speakerDocument) || event.target.closest("a, button")) return;
+      if (lasing && event.pointerType !== "mouse") return;
+      const fraction = fractionOf(event, session.parts.now);
+      if (fraction) speakerPort.send({ type: "tap", x: fraction.x });
+    });
+    speakerDocument.addEventListener("wheel", event => {
+      if (mayPoint(speakerDocument) && !event.ctrlKey && fractionOf(event, session.parts.now)) speakerPort.send({ type: "wheel", value: event.deltaY, unit: event.deltaMode });
+    }, { passive: true });
+    let pen = null;
+    const lift = () => { pen = null; speakerPort.send({ type: "release" }); };
+    const pointFromSpeaker = event => {
+      if (event.isPrimary === false) return;
+      if (!lasing || vit.mode !== "present" || !mayPoint(speakerDocument) || overControl(event)) {
+        lift(); return;
+      }
+      const point = fractionOf(event, session.parts.now);
+      if (!point) { lift(); return; }
+      const send = type => speakerPort.send({ type, label: vit.label(), ...point });
+      send("point");
+      if (trailMode !== "keep") return;
+      if (event.type === "pointerdown" && event.button === 0 && (event.buttons & 1)) {
+        pen = event.pointerId;
+        inkClicks.set(speakerDocument, { pointerId: pen, pointerType: event.pointerType });
+        event.preventDefault();
+        send("down");
+      } else if (event.pointerId === pen) {
+        if (event.buttons & 1) send("move"); else lift();
+      }
+    };
+    for (const type of ["pointermove", "pointerdown"]) speakerDocument.addEventListener(type, pointFromSpeaker);
+    for (const type of ["pointerup", "pointercancel"]) speakerDocument.addEventListener(type, event => {
+      if (pen == null || pen === event.pointerId) lift();
+    });
+    session.speaker.addEventListener("blur", lift);
+    speakerDocument.documentElement.addEventListener("pointerleave", lift);
+
+    syncSpeaker();
+    syncTools();
+    /* The audience's screen wants nothing on it, and still believes the
+       pointer is on its toolbar. */
+    chromeIn(document).bar?.classList.remove("is-reached");
+  };
+
+  /* Only the src changes: a navigation that differs from the current URL by
+     the fragment alone does not reload, the deck inside gets hashchange and
+     follows. */
+  const show = (frame, hash) => {
+    const url = new URL(location.href);
+    url.hash = hash;
+    if (frame.getAttribute("src") !== url.href) frame.src = url.href;
+  };
+
+  /* The "next" preview shows what the audience will see next: still within
+     this page (next frame, or next step of an element animation) it is the
+     next step; only past the page is it the next page. */
+  /* Their src changes by fragment alone after the first, which is no reload,
+     so `load` is the once each preview is ready to listen. */
+  const tellPace = () => {
+    if (!session.parts || session.speaker.closed) return;
+    for (const frame of [session.parts.now, session.parts.next]) {
+      frame.contentWindow?.postMessage({ vit: "speed", speed: vit.speed }, "*");
+    }
+  };
+
+  const syncSpeaker = position => {
+    if (!session.parts || session.speaker.closed) return;
+    const index = position?.index, step = position?.step;
+    const upcoming = vit.after(index, step);
+    session.parts.note.innerHTML = vit.note(index);
+    show(session.parts.now, vit.label(index, step));
+    session.parts.next.hidden = !upcoming;
+    if (upcoming) show(session.parts.next, vit.label(upcoming.index, upcoming.step));
+  };
+
+  const initializeSpeaker = () => {
+    /* `begin` is where the deck is going, said before it captures: aimed at
+       then, the mirror starts alongside the audience rather than behind them.
+       `ready` is where it is, and corrects the aim when a move was overtaken. */
+    deck.addEventListener("vit:move-begin", event => syncSpeaker(event.detail));
+    deck.addEventListener("vit:move-here", () => syncSpeaker());
+    /* close it when the main window goes, so no window is left out of sync */
+    addEventListener("pagehide", () => { if (session.speaker && !session.speaker.closed) session.speaker.close(); });
+  };
+
+  return { openSpeaker, initializeSpeaker, tellPace };
+}

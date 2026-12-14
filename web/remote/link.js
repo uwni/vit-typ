@@ -1,0 +1,263 @@
+import qr from "qrcode-generator";
+import { createReader } from "./qr/reader.js";
+import { mount } from "svelte";
+import Pair from "./Pair.svelte";
+import { applyTheme } from "../presenter.js";
+import styles from "./pair.css";
+
+// Both directions carry the complete local description, including ICE
+// candidates. Deflate keeps the QR code legible on a small phone screen.
+async function encode(description, id) {
+  const input = new Blob([description.sdp]).stream();
+  const bytes = await new Response(input.pipeThrough(new CompressionStream("deflate"))).arrayBuffer();
+  return ["vit1", description.type, id, btoa(String.fromCharCode(...new Uint8Array(bytes)))].join(":");
+}
+
+async function decode(text, type, expectedId) {
+  text = text.trim();
+  // An installed controller reads the same QR as the system camera, but
+  // only consumes its fragment. Never navigate to a scanned or pasted URL.
+  if (type === "offer" && text.startsWith("https://")) text = new URL(text).hash.slice(1);
+  const [version, kind, id, data, extra] = text.split(":");
+  if (version !== "vit1" || kind !== type || !/^[a-f\d]{16}$/.test(id) || !data || data.length > 4096 || extra != null)
+    throw new Error("Use the " + type + " code from vit remote.");
+  if (expectedId && id !== expectedId) throw new Error("This reply belongs to an older session. Scan the new code.");
+  const bytes = Uint8Array.from(atob(data.replaceAll("-", "+").replaceAll("_", "/")), c => c.charCodeAt(0));
+  const stream = new Blob([bytes]).stream().pipeThrough(new DecompressionStream("deflate"));
+  const reader = stream.getReader();
+  let sdp = "";
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    sdp += new TextDecoder().decode(value);
+    if (sdp.length > 32768) {
+      await reader.cancel();
+      throw new Error("The pairing code is too long.");
+    }
+  }
+  if (!/^m=application /m.test(sdp) || /^m=(?!application )/m.test(sdp)
+      || !/^a=candidate:/m.test(sdp) || /^a=candidate:(?!.* typ host\b)/m.test(sdp))
+    throw new Error("Expected a direct, data-only connection.");
+  return { id, description: { type, sdp } };
+}
+
+function invitation(address, text) {
+  if (!address) return text;
+  const url = new URL(address);
+  if (url.protocol !== "https:" || url.username || url.password || url.search || url.hash)
+    throw new Error("Check the HTTPS controller address.");
+  url.hash = text.replaceAll("+", "-").replaceAll("/", "_").replace(/=+$/, "");
+  // Fall back to the compact code if the whole URL would overflow a QR.
+  return url.href.length <= 2331 ? url.href : text;
+}
+
+function draw(canvas, text) {
+  const code = qr(0, "M");
+  if (text.startsWith("https://")) code.addData(text);
+  else {
+    // A reply or offline offer fits a smaller QR in binary mode.
+    const split = text.lastIndexOf(":") + 1;
+    code.addData(text.slice(0, split) + atob(text.slice(split)));
+  }
+  code.make();
+  const n = code.getModuleCount(), scale = 8;
+  canvas.width = canvas.height = scale * (n + 8);
+  const ctx = canvas.getContext("2d");
+  ctx.fillStyle = "white";
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+  ctx.fillStyle = "black";
+  for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) {
+    if (code.isDark(y, x)) ctx.fillRect((x + 4) * scale, (y + 4) * scale, scale, scale);
+  }
+}
+
+async function localCode(pc, description, id) {
+  await pc.setLocalDescription(description);
+  if (pc.iceGatheringState !== "complete") {
+    await new Promise(resolve => {
+      const finish = () => {
+        clearTimeout(timer);
+        pc.removeEventListener("icegatheringstatechange", check);
+        resolve();
+      };
+      const timer = setTimeout(finish, 5000);
+      const check = () => { if (pc.iceGatheringState === "complete") finish(); };
+      pc.addEventListener("icegatheringstatechange", check);
+    });
+  }
+  if (!/^a=candidate:.* typ host\b/m.test(pc.localDescription?.sdp ?? ""))
+    throw new Error("No local address. Check Wi-Fi and browser permissions, then retry.");
+  return encode(pc.localDescription, id);
+}
+
+// A single session owns the camera, peer and channel. A late permission
+// response or SDP operation must never resume a cancelled pairing.
+export function pair(panel, { host, controllerURL, onOpen, onClose, onCode, onDemo }) {
+  const document = panel.ownerDocument;
+  applyTheme(document);
+  panel.classList.add("vit-pair");
+  document.head.appendChild(document.createElement("style")).textContent = styles;
+  const { ui } = mount(Pair, {
+    target: panel,
+    props: {
+      host, scan, start, accept,
+      dismiss: () => panel.close(),
+      disconnect: () => { close(); panel.close(); },
+      demo: () => {
+        if (ui.code && !onDemo(ui.code, accept)) ui.notice = "Allow pop-ups to try the remote on this Mac.";
+      },
+    },
+  });
+  const code = panel.querySelector(".code"), video = panel.querySelector("video");
+  let active, camera, timeout;
+
+  function stopCamera() {
+    camera = null;
+    video.srcObject?.getTracks().forEach(track => track.stop());
+    video.srcObject = null;
+    ui.camera = null;
+  }
+
+  function close() {
+    const session = active;
+    active = null;
+    clearTimeout(timeout);
+    stopCamera();
+    session?.pc.close();
+    ui.code = ui.input = "";
+    code.width = 0;
+    ui.manual = ui.copied = false;
+    ui.phase = "start";
+    if (session?.connected) onClose();
+  }
+
+  function fail(error) {
+    close();
+    ui.phase = "failed";
+    ui.notice = error.message || "Could not read the code. Try pairing again.";
+  }
+
+  async function showCode(session, description) {
+    const text = await localCode(session.pc, description, session.id);
+    if (session !== active) return;
+    const value = host ? invitation(controllerURL, text) : text;
+    draw(code, value);
+    ui.code = value;
+    ui.phase = "code";
+    onCode?.(text);
+  }
+
+  async function start() {
+    close();
+    ui.notice = "";
+    if (!window.RTCPeerConnection || !window.CompressionStream || !window.DecompressionStream) {
+      fail(new Error("This browser needs WebRTC and compression support."));
+      return;
+    }
+    let session;
+    try {
+      const pc = new RTCPeerConnection({ iceServers: [] });
+      session = active = { pc };
+      const channel = pc.createDataChannel("vit", { negotiated: true, id: 0 });
+      channel.binaryType = "arraybuffer";
+      const lost = () => {
+        if (active === session) fail(new Error("Connection closed. Check that local devices can reach each other."));
+      };
+      pc.onconnectionstatechange = () => {
+        if (pc.connectionState === "failed") lost();
+      };
+      channel.onclose = lost;
+      channel.onerror = lost;
+      channel.onopen = () => {
+        if (active !== session) return;
+        clearTimeout(timeout);
+        stopCamera();
+        session.connected = true;
+        ui.input = ui.code = ui.notice = "";
+        code.width = 0;
+        ui.phase = "connected";
+        onOpen(channel);
+      };
+      if (host) {
+        session.id = crypto.getRandomValues(new Uint8Array(8)).reduce((s, n) => s + n.toString(16).padStart(2, "0"), "");
+        await showCode(session, await pc.createOffer());
+      }
+    } catch (error) { if (!session || active === session) fail(error); }
+  }
+
+  async function accept(text) {
+    const session = active;
+    if (!session || session.busy || session.connected) return;
+    session.busy = true;
+    stopCamera();
+    ui.notice = "";
+    try {
+      const { id, description } = await decode(text, host ? "answer" : "offer", session.id);
+      if (active !== session) return;
+      session.id = id;
+      await session.pc.setRemoteDescription(description);
+      if (active !== session || session.connected) return;
+      ui.input = ui.code = "";
+      ui.phase = "connecting";
+      if (!host) await showCode(session, await session.pc.createAnswer());
+      if (active !== session || session.connected) return;
+      timeout = setTimeout(() => fail(new Error("Connection timed out. Guest Wi-Fi may block direct connections.")), host ? 20000 : 120000);
+    } catch (error) {
+      if (session !== active) return;
+      if (session.pc.remoteDescription) fail(error);
+      else {
+        ui.notice = error.message || "Invalid code. Please scan again.";
+        session.busy = false;
+      }
+    }
+  }
+
+  const canvas = document.createElement("canvas"), ctx = canvas.getContext("2d", { willReadFrequently: true });
+  async function scan() {
+    if (camera) { stopCamera(); return; }
+    const request = camera = {};
+    let problem = "Allow camera access or paste a code below.";
+    ui.notice = "";
+    ui.camera = "starting";
+    try {
+      if (!navigator.mediaDevices?.getUserMedia) throw new Error("Camera unavailable");
+      const stream = await navigator.mediaDevices.getUserMedia({
+        audio: false, video: { facingMode: { ideal: host ? "user" : "environment" }, width: { ideal: 1280 } },
+      });
+      if (camera !== request) { stream.getTracks().forEach(track => track.stop()); return; }
+      ui.camera = "live";
+      video.srcObject = stream;
+      await video.play();
+      if (camera !== request) return;
+      problem = "QR scanner unavailable. Paste a code below.";
+      const readQR = await createReader();
+      let attempt = 0;
+      while (camera === request) {
+        const side = Math.min(video.videoWidth, video.videoHeight);
+        if (side && video.readyState >= 2) {
+          // Sampling the same grid at a different scale can recover a code
+          // whose module edges fell on pixel boundaries on the first pass.
+          const n = Math.round(Math.min(side, 960) * [1, .85, .7][attempt++ % 3]);
+          canvas.width = canvas.height = n;
+          ctx.drawImage(video, (video.videoWidth - side) / 2, (video.videoHeight - side) / 2, side, side, 0, 0, n, n);
+          const result = readQR(ctx.getImageData(0, 0, n, n));
+          if (result) {
+            const raw = String.fromCharCode(...result);
+            if (!host && /^https:\/\/[^#]+#vit1:offer:/.test(raw)) { accept(raw); return; }
+            const prefix = /^vit1:(offer|answer):[a-f\d]{16}:/.exec(raw)?.[0];
+            if (prefix) { accept(prefix + btoa(raw.slice(prefix.length))); return; }
+          }
+        }
+        await new Promise(resolve => setTimeout(resolve, 130));
+      }
+    } catch {
+      if (camera !== request) return;
+      stopCamera();
+      ui.notice = problem;
+      ui.manual = true;
+    }
+  }
+  document.defaultView.addEventListener("pagehide", close);
+  document.addEventListener("visibilitychange", () => { if (document.hidden) stopCamera(); });
+  return { start, close, accept };
+}

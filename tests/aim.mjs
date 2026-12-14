@@ -1,8 +1,8 @@
 // Repeatable motion traces. These measure cursor error at sample time,
 // excluding the sensor, network and display delays of a real phone.
 import assert from "node:assert/strict";
-import { createAim } from "../remote/aim.js";
-import { tilt } from "../remote/tilt.js";
+import { createAim } from "../web/remote/aim.js";
+import { tilt } from "../web/remote/tilt.js";
 
 const angles = (alpha, beta = 0, gamma = 0) => ({ alpha, beta, gamma });
 const centre = { x: .5, y: .5 };

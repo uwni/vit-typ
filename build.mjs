@@ -12,9 +12,9 @@
      node build.mjs --watch    both, again on every save (the reference by
                                `typst watch`, which knows what it read) */
 import * as esbuild from "esbuild";
-import { buildController } from "./remote/build.mjs";
+import { buildController, uiOptions } from "./web/build.mjs";
 import { execFileSync, spawn } from "node:child_process";
-import { cpSync, readFileSync, rmSync, watch } from "node:fs";
+import { cpSync, readFileSync, rmSync, watch, writeFileSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -34,14 +34,17 @@ export const output = () => join(ROOT, "dist", version());
 
 const copy = directory => {
   cpSync(TYPST, directory, { recursive: true, filter: source => source !== join(TYPST, "web") && basename(source) !== ".DS_Store" });
-  for (const name of ["README.md", "LICENSE"]) cpSync(join(ROOT, name), join(directory, name));
+  cpSync(join(ROOT, "LICENSE"), join(directory, "LICENSE"));
+  // The package contains the README alone. Its chapters live in the checkout.
+  const readme = readFileSync(join(ROOT, "README.md"), "utf8");
+  writeFileSync(join(directory, "README.md"),
+    readme.replaceAll("](docs/", "](https://github.com/uwni/vit-typ/blob/main/docs/"));
 };
 
 const options = directory => ({
   absWorkingDir: ROOT,
-  entryPoints: ["web/frames.js", "web/hoist.js", "web/runtime.js", "web/remote.js", "web/chrome.js", "web/deck.css"],
+  entryPoints: ["web/frames.js", "web/hoist.js", "web/runtime.js", { in: "web/remote/entry.js", out: "web/remote" }, "web/deck.css"],
   bundle: true,
-  loader: { ".html": "text" },
   outbase: ".",
   outdir: directory,
   outExtension: { ".js": ".min.js" },
@@ -51,17 +54,26 @@ const options = directory => ({
   logLevel: "warning",
 });
 
-const browser = directory => Promise.all([
-  esbuild.build(options(directory)), buildController(join(directory, "web/controller")),
-]);
+const browser = async directory => {
+  const ui = await uiOptions();
+  await Promise.all([
+    esbuild.build(options(directory)),
+    esbuild.build({ ...options(directory), ...ui, entryPoints: ["web/chrome.js"] }),
+    buildController(join(directory, "web"), ui),
+  ]);
+};
 
-/* from nothing, so a file gone from typst/ or web/ is gone from the package */
-export const build = async () => {
-  const directory = output();
-  rmSync(directory, { recursive: true, force: true });
+// Tests can build in a fresh temporary directory without touching dist or typst/web.
+export const buildInto = async directory => {
   copy(directory);
   await browser(directory);
   return directory;
+};
+
+export const build = () => {
+  const directory = output();
+  rmSync(directory, { recursive: true, force: true });
+  return buildInto(directory);
 };
 
 const DOCS = ["--root", ROOT, join(ROOT, "docs/api.typ"), join(ROOT, "docs/api.pdf")];
@@ -84,7 +96,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
         } catch (error) { console.error(error); }
       }, 80);
     };
-    for (const folder of ["web", "remote"]) watch(join(ROOT, folder), { recursive: true }, refresh);
+    watch(join(ROOT, "web"), { recursive: true }, refresh);
     watch(TYPST, { recursive: true }, (_, file) => {
       if (file?.split(/[\\/]/)[0] === "web") return;
       copy(directory);

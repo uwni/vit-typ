@@ -186,19 +186,14 @@ import { localFiles } from "./local.js";
      asked for, and the deck took three times as long to fill). */
   const SOME = 24;
   let urgent = 0, rest = 0;
-  // The optional standalone export carries exactly these paths in the HTML.
-  // Retain their names for links and the same asynchronous insertion order.
-  const archive = document.getElementById("vit-archive");
-  const packed = archive && JSON.parse(archive.textContent);
   let local;
-  if (!packed && location.protocol === "file:") {
+  if (location.protocol === "file:") {
     const paths = new Set(pages.map(page => page.dataset.src));
     for (const name of Object.values(vitPictures).flat()) paths.add("assets/" + name);
     local = localFiles(paths);
   }
   const text = async (path, needed) => {
-    if (packed) return packed[path];
-    if (local) return (await local).get(path).text();
+    if (local) return (await local.files).get(path).text();
     const response = await fetch(path, { priority: needed ? "high" : "low" });
     if (!response.ok) throw new Error(`${path}: ${response.status} ${response.statusText}`);
     return response.text();
@@ -260,7 +255,8 @@ import { localFiles } from "./local.js";
   if (pages.length) ask(opening, true);
 
   window.vitFrames = {
-    local,
+    local: local?.files,
+    chooseFolder: local?.chooseFolder,
     arrived: frame => !!inserted[frame],
     put,
     need: frame => put(frame) ? Promise.resolve() : new Promise(resolve => {

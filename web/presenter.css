@@ -1,79 +1,46 @@
 .vit-presenter {
-  --surface: #222c3e; --paper: #0d1016; --text: #eef2fa; --rule: #293141;
   max-width: 1240px; margin: auto; display: flex; flex-direction: column;
   min-height: calc(100dvh - env(safe-area-inset-top));
 }
 header, footer, .caption, .actions { display: flex; align-items: center; gap: 12px; }
 header { height: 64px; }
-.brand { margin-right: auto; color: var(--muted); }
-.brand b { font-size: 23px; color: var(--blue); letter-spacing: -.06em; }
-.on-stage .brand::after { content: ""; display: inline-block; background: #80deb9; width: 7px; height: 7px; border-radius: 50%; margin-left: 9px; vertical-align: 2px; }
-#timer { font-variant-numeric: tabular-nums; letter-spacing: .04em; }
-#end { color: #ffadab; font-size: 15px; }
-.track { background: var(--rule); }
-#progress { height: 3px; background: var(--blue); transition: width .2s; }
+.brand { margin-right: auto; }
+#timer, #position { font-variant-numeric: tabular-nums; }
 #slides { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 1fr); gap: clamp(20px, 3vw, 44px); flex: 1; align-content: start; }
-.caption { min-height: 54px; font-size: 15px; font-weight: 550; color: var(--muted); }
-#position { font-size: 15px; color: var(--blue); font-weight: 650; white-space: nowrap; font-variant-numeric: tabular-nums; }
-#title { color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.preview {
-  position: relative; background: #151b26; border-radius: 10px; overflow: hidden;
-  box-shadow: 0 0 0 1px #364054; width: 100%;
-}
-#notes { font-size: clamp(17px, 1.7vw, 22px); white-space: pre-wrap; overflow-wrap: anywhere; }
+.caption { min-height: 54px; font-size: .875rem; font-weight: 500; color: var(--muted-foreground); }
+#title { color: var(--foreground); font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.preview { position: relative; background: var(--muted); overflow: hidden; width: 100%; }
+#notes { font: inherit; font-size: clamp(16px, 1.7vw, 22px); color: inherit; white-space: pre-wrap; overflow-wrap: anywhere; }
+.actions { margin-top: 12px; gap: 8px; }
 footer {
-  padding: 14px 0 max(14px, env(safe-area-inset-bottom)); margin-top: 20px; border-top: 1px solid var(--rule);
-  position: sticky; bottom: 0; background: var(--paper); z-index: 1;
+  padding: 14px 0 max(14px, env(safe-area-inset-bottom)); margin-top: 20px; border-top: 1px solid var(--border);
+  position: sticky; bottom: 0; background: var(--background); z-index: 1;
 }
-footer button { display: flex; justify-content: center; align-items: center; gap: 8px; height: clamp(58px, 8svh, 80px); }
-footer svg { width: 22px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
-#next { color: #0f1d34; background: var(--blue); flex: 1.6; font-size: 19px; }
+#next { flex: 1.6; }
 #prev { flex: 1; }
-#mode { padding: 0 16px; min-width: 98px; }
+#mode { min-width: 88px; }
 @media (max-width: 740px), (orientation: portrait) {
   #slides { grid-template-columns: minmax(0, 1fr); gap: 4px; }
   aside { display: grid; grid-template-columns: minmax(0, 36%) minmax(0, 1fr); gap: 18px; }
   aside:has(.upcoming[hidden]) { grid-template-columns: 1fr; }
-  .caption { min-height: 46px; font-size: 14px; }
+  .caption { min-height: 46px; }
 }
 @media (max-height: 500px) and (orientation: landscape) {
   header { height: 46px; }
   #slides { grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr); gap: 16px; }
   .caption { min-height: 36px; }
   footer { margin-top: 6px; padding-top: 6px; }
-  footer button { height: 48px; }
 }
-.vit-presenter :where(header > button, .caption button, .actions > *, footer button) {
-  border: 0; border-radius: 12px; font: 600 16px/1.2 system-ui, sans-serif;
-  background: var(--surface); color: var(--text); cursor: pointer; touch-action: manipulation;
-  min-height: 44px; user-select: none;
-}
-.vit-presenter header > button, .vit-presenter #position { background: none; padding: 0; }
-.vit-presenter button:active { opacity: .78; }
-.vit-presenter :disabled { opacity: .38; cursor: default; }
-.actions { margin-top: 12px; gap: 8px; }
-.vit-presenter .actions > * { padding: 0 12px; font-size: 14px; min-width: 0; }
-.vit-presenter .actions [aria-pressed=true] { color: #0f1d34; background: var(--blue); }
-.actions #speed { margin-left: auto; }
-@media (max-width: 390px) {
-  .vit-presenter .actions > * { padding-inline: 8px; }
+@media (max-width: 365px) {
+  .actions { gap: 4px; }
+  .actions button { padding-inline: 6px; }
 }
 
 /* Live windows fit both frames above the navigation row. Only notes scroll. */
-.vit-speaker {
-  --blue: #a6c7ff; --muted: #a5afc3;
-  color: var(--vit-foreground); font: 16px/1.5 system-ui, sans-serif;
-}
-.vit-speaker[data-theme=light] .vit-presenter {
-  --surface: #e0e8f9; --text: #14171e; --paper: #eef0f4; --blue: #2f62d8;
-  --rule: #d3d8e1; --muted: #4d5a70;
-}
-.vit-speaker[data-theme=light] :is(#next, .actions [aria-pressed=true]) { color: white; }
 .vit-speaker [hidden] { display: none !important; }
 .vit-speaker body { display: block; min-height: 0; }
 .vit-speaker .vit-presenter {
   padding: 0 18px; height: 100dvh; max-width: none;
-  background: var(--paper);
 }
 .vit-speaker header { flex: none; }
 .vit-speaker .vit-bar {
@@ -86,7 +53,7 @@ footer svg { width: 22px; fill: none; stroke: currentColor; stroke-width: 2; str
   overflow: auto; padding: 0 4px 0 0; border: none; background: transparent;
   min-height: 0; white-space: normal;
 }
-.vit-speaker .vit-notes a { color: var(--blue); }
+.vit-speaker .vit-notes a { color: var(--foreground); }
 .vit-speaker .vit-notes > p { margin-block: 0 .6em; }
 .vit-speaker .vit-mirror { display: block; width: 100%; border: none; border-radius: 0; }
 .vit-speaker body.vit-lasing #current {
@@ -104,13 +71,12 @@ footer svg { width: 22px; fill: none; stroke: currentColor; stroke-width: 2; str
 @media (max-width: 740px), (orientation: portrait) {
   .vit-speaker #slides { grid-template-rows: auto minmax(0, 1fr); }
   .vit-speaker #current { width: min(100%, calc(38dvh * var(--vit-width) / var(--vit-height))); margin: auto; }
-  .vit-speaker .brand { font-size: 0; }
+  .vit-speaker .brand span { display: none; }
 }
 @media (max-height: 610px) {
   .vit-speaker header { height: 48px; }
   .vit-speaker .caption { min-height: 40px; }
   .vit-speaker .vit-presenter footer { margin-top: 8px; padding-block: 8px; }
-  .vit-speaker footer button { height: 48px; }
 }
 @media (max-height: 400px), (max-width: 740px) and (max-height: 560px) {
   .vit-speaker .vit-presenter { height: auto; min-height: 100dvh; }
