@@ -5,19 +5,25 @@ import { createHash } from "node:crypto";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { deflateSync } from "node:zlib";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
 const read = path => readFileSync(join(root, path), "utf8");
 const source = file => read("remote/" + file);
 
 export async function buildController(directory) {
+  // A file:// deck cannot fetch a separate WASM file. Keep the decoder
+  // compressed inside the optional controller until a camera scan starts.
+  const reader = deflateSync(readFileSync(join(root, "remote/qr/reader.wasm")), { level: 9 });
   const { outputFiles } = await build({
     absWorkingDir: root, entryPoints: ["remote/install.js"],
+    define: { __VIT_QR_WASM__: JSON.stringify(reader.toString("base64")) },
     loader: { ".html": "text", ".css": "text" },
     bundle: true, minify: true, write: false, format: "iife", globalName: "vitRemote", target: "es2022",
   });
   const licenses = [
-    "jsQR (bundled and minified)", read("node_modules/jsqr/LICENSE"),
+    "ZXing-C++ 3.2.2 (QR reader compiled to WebAssembly)",
+    "https://github.com/zxing-cpp/zxing-cpp", source("qr/LICENSE"),
     "qrcode-generator (bundled and minified)",
     read("LICENSE").replace("2026 choei", "2009 Kazuhiko Arase"),
   ].join("\n");

@@ -1,5 +1,5 @@
 import qr from "qrcode-generator";
-import jsQR from "jsqr";
+import { createReader } from "./qr/reader.js";
 import markup from "./pair.html";
 import styles from "./pair.css";
 
@@ -82,11 +82,10 @@ export function pair(panel, { host, onOpen, onClose, onCode }) {
   const code = find(".code"), input = find(".received textarea"), output = find(".sent textarea");
   const video = find("video"), scan = find(".scan"), retry = find(".retry");
   const action = host ? "Scan reply" : "Scan Mac code";
-  let active, camera, tick, timeout;
+  let active, camera, timeout;
 
   function stopCamera() {
     camera = null;
-    clearTimeout(tick);
     video.srcObject?.getTracks().forEach(track => track.stop());
     video.srcObject = null;
     video.hidden = true;
@@ -210,6 +209,7 @@ export function pair(panel, { host, onOpen, onClose, onCode }) {
   scan.onclick = async () => {
     if (camera) { stopCamera(); return; }
     const request = camera = {};
+    let problem = "Allow camera access or paste a code below.";
     notice.textContent = "";
     scan.textContent = "Cancel scan";
     try {
@@ -221,9 +221,11 @@ export function pair(panel, { host, onOpen, onClose, onCode }) {
       video.hidden = false;
       video.srcObject = stream;
       await video.play();
+      if (camera !== request) return;
+      problem = "QR scanner unavailable. Paste a code below.";
+      const readQR = await createReader();
       let attempt = 0;
-      const read = () => {
-        if (camera !== request) return;
+      while (camera === request) {
         const side = Math.min(video.videoWidth, video.videoHeight);
         if (side && video.readyState >= 2) {
           // Sampling the same grid at a different scale can recover a code
@@ -231,20 +233,19 @@ export function pair(panel, { host, onOpen, onClose, onCode }) {
           const n = Math.round(Math.min(side, 960) * [1, .85, .7][attempt++ % 3]);
           canvas.width = canvas.height = n;
           ctx.drawImage(video, (video.videoWidth - side) / 2, (video.videoHeight - side) / 2, side, side, 0, 0, n, n);
-          const result = jsQR(ctx.getImageData(0, 0, n, n).data, n, n, { inversionAttempts: "dontInvert" });
+          const result = readQR(ctx.getImageData(0, 0, n, n));
           if (result) {
-            const raw = String.fromCharCode(...result.binaryData);
+            const raw = String.fromCharCode(...result);
             const prefix = /^vit1:(offer|answer):[a-f\d]{16}:/.exec(raw)?.[0];
             if (prefix) { accept(prefix + btoa(raw.slice(prefix.length))); return; }
           }
         }
-        tick = setTimeout(read, 130);
-      };
-      read();
+        await new Promise(resolve => setTimeout(resolve, 130));
+      }
     } catch {
       if (camera !== request) return;
       stopCamera();
-      notice.textContent = "Allow camera access or paste a code below.";
+      notice.textContent = problem;
       find("details").open = true;
     }
   };

@@ -706,6 +706,15 @@ both and leaves the local speaker port in place. The stage requests
 `controller/app.js` only on the first pairing action. The controller service worker caches the app within that directory,
 leaving the deck and speaker notes outside its scope.
 
+**QR pairing.** Both devices use `qrcode-generator` to encode a short
+ASCII header followed by the deflated WebRTC description in byte mode.
+The controller script embeds the compressed [ZXing-C++ QR reader](../remote/qr/README.md).
+Starting a camera scan inflates and instantiates it locally, including
+when the deck is opened from a file. Each scan reuses one WebAssembly
+buffer for the square RGBA crop and the decoded bytes. Only the text
+form used for copying and pasting wraps the compressed payload in Base64.
+The two paths share the same session and description checks.
+
 **Presenter connections.** The speaker popup and the phone share the
 presenter in `web/presenter.js`. Both ends implement `send(message)` and
 `receive(handler)`. Passing `null` removes the receiver. The stage attaches

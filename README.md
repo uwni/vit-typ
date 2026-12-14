@@ -543,7 +543,7 @@ browser bundle. Compile with the same Typst command as usual.
 ```
 
 The default (`false`) omits the pairing code, toolbar button, shortcut and
-`controller/` directory, saving about 198 KiB per bundle. The setting has
+`controller/` directory, saving about 181 KiB per bundle. The setting has
 no effect on the PDF. When switching it off for an existing deck, compile
 to a fresh directory for distribution. Typst can leave older files in place.
 
@@ -555,6 +555,8 @@ remote. Open it before you start drawing so its previews have time to load.
 
 The player loads `controller/app.js` the first time you press **R** or
 click the phone icon. Keep the `controller/` directory beside `index.html`.
+Both devices scan locally using the built-in WebAssembly decoder. If
+WebAssembly is blocked, use **Pair without a camera** to paste the codes.
 
 #### Pair a phone or tablet
 
@@ -666,6 +668,8 @@ For maintainers changing the browser code, run `npm install` and
 `typst/web/`, builds the release package under `dist/<version>/`, and
 regenerates `docs/api.pdf`. Use `npm run watch` while editing.
 Recompile the tutorial with the commands above to update the live demo.
+The package build uses the precompiled QR reader. Only rebuilding that
+reader requires a C++ toolchain. See `remote/qr/README.md` in the checkout.
 
 `npm run test:remote` first replays synthetic motion at 30, 60 and 120 Hz.
 It then compiles the tutorial in an isolated directory

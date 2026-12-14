@@ -98,7 +98,7 @@ async function speakerShot() {
     };
   });
 }
-async function scan(from, to) {
+async function startScan(from, to) {
   await wait(from, "document.querySelector('.code')?.width > 0 && !document.querySelector('.code').hidden");
   const png = await from.evaluate('return document.querySelector(".code").toDataURL()');
   await to.evaluate(`
@@ -108,15 +108,23 @@ async function scan(from, to) {
     const canvas = document.createElement("canvas");
     canvas.width = canvas.height = 720;
     const ctx = canvas.getContext("2d");
-    ctx.drawImage(image, 0, 0, 720, 720);
+    ctx.fillStyle = "white";
+    ctx.fillRect(0, 0, 720, 720);
+    ctx.translate(360, 360);
+    ctx.rotate(.15);
+    const draw = () => ctx.drawImage(image, -210, -240, 420, 480);
+    draw();
     navigator.mediaDevices.getUserMedia = async () => {
       const stream = canvas.captureStream(5);
       window.testTrack = stream.getVideoTracks()[0];
-      requestAnimationFrame(() => ctx.drawImage(image, 0, 0, 720, 720));
+      requestAnimationFrame(draw);
       return stream;
     };
     document.querySelector(".scan").click();
   `);
+}
+async function scan(from, to) {
+  await startScan(from, to);
   try {
     await wait(to, 'window.testTrack?.readyState === "ended"');
   } catch (error) {
@@ -126,6 +134,26 @@ async function scan(from, to) {
     await shot(to, "scan-error");
     throw error;
   }
+}
+async function scannerFallback(from, to) {
+  // A delayed failure after Cancel must leave the next scan alone.
+  await to.evaluate(`
+    const instantiate = WebAssembly.instantiate;
+    window.restoreReader = () => { WebAssembly.instantiate = instantiate; };
+    window.pendingReaders = [];
+    WebAssembly.instantiate = () => new Promise((_, reject) => pendingReaders.push(reject));
+  `);
+  await startScan(from, to);
+  await wait(to, "pendingReaders.length === 1");
+  await click(to, ".scan");
+  assert.equal(await to.evaluate("return testTrack.readyState"), "ended");
+  await startScan(from, to);
+  await wait(to, "pendingReaders.length === 2");
+  await to.evaluate("pendingReaders[0](new Error('Cancelled'))");
+  assert.ok(await to.evaluate('return testTrack.readyState === "live" && !document.querySelector("details").open'));
+  await to.evaluate("pendingReaders[1](new Error('WASM blocked')); restoreReader()");
+  await wait(to, 'testTrack.readyState === "ended" && document.querySelector("details").open');
+  assert.match(await to.evaluate('return document.querySelector(".notice").textContent'), /Paste a code/);
 }
 async function paste(from, to) {
   await wait(from, "document.querySelector('.sent textarea')?.value.length > 0");
@@ -161,6 +189,7 @@ try {
   await wait(mac, 'document.querySelector(".code:not([hidden])")');
   await shot(mac, "offer");
   await shot(phone, "ready");
+  await scannerFallback(mac, phone);
   console.log("Local bundle and controller loaded. Reading offer…");
   await scan(mac, phone);
   await wait(phone, 'document.querySelector(".code:not([hidden])")');
