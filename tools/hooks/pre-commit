@@ -1,0 +1,21 @@
+#!/bin/bash
+# Inspect staged blobs, including the staged version of a partially added file.
+set -eo pipefail
+limit=20000
+git diff --cached --numstat -z --no-renames --no-textconv --diff-filter=AMT | (
+  failed=0
+  while IFS= read -r -d '' record; do
+    [[ $record == -$'\t'* ]] && continue  # binary
+    path=${record#*$'\t'}
+    path=${path#*$'\t'}
+    case "$path" in
+      typst/web/*|examples/tutorial/*|dist/*|node_modules/*|*.min.*|*.lock|*package-lock.json|*pnpm-lock.yaml) continue ;;
+    esac
+    size=$(git cat-file -s ":$path")
+    if (( size > limit )); then
+      printf '%s is %s bytes (limit %s). Split it by responsibility before committing.\n' "$path" "$size" "$limit" >&2
+      failed=1
+    fi
+  done
+  exit "$failed"
+)

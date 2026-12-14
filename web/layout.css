@@ -1,0 +1,500 @@
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+/* The chrome's light/dark theme only governs these tokens (toolbar, overview,
+   speaker view); the layout itself is Typst's and not ours. The runtime lands
+   data-theme on <html> from deck(theme:) / the system preference; the speaker
+   window copies the same tokens. */
+html {
+  color-scheme: dark;
+  --vit-background: #08090c;
+  --vit-panel: #111318;
+  --vit-glass: rgba(24, 27, 35, 0.82);
+  --vit-line: #2b313d;
+  --vit-foreground: #eef1f7;
+  --vit-foreground-secondary: #aab3c5;
+  --vit-muted: #8992a5;
+  --vit-accent: #7aa2ff;
+  --vit-on-accent: #0d1017;
+}
+html[data-theme="light"] {
+  color-scheme: light;
+  --vit-background: #eef0f4;
+  --vit-panel: #ffffff;
+  --vit-glass: rgba(255, 255, 255, 0.85);
+  --vit-line: #d3d8e1;
+  --vit-foreground: #14171e;
+  --vit-foreground-secondary: #3f4756;
+  --vit-muted: #6b7384;
+  --vit-accent: #2f62d8;
+  --vit-on-accent: #ffffff;
+}
+/* The layout's constants come first in this stylesheet: --vit-width and
+   --vit-height, the page's size in pt, which the frames' own drawings say
+   (their viewBox) and frames.js writes in front of everything else; then, from
+   the Typst side, --vit-duration and --vit-easing, its pace. What the page
+   looks like, its fill and background included, is the drawing's: every frame
+   is a whole page. A transition can set its own duration, easing and effect
+   knobs; the runtime writes only --vit-speed, the presenter's multiplier,
+   which every duration here is divided by, so a duration written anywhere
+   still answers to the speed keys. The stage is the layout's box on screen,
+   as wide as the window allows, as tall as the window allows, whichever
+   binds. */
+html {
+  --vit-speed: 1;
+  --vit-stage: min(100vw, calc(100svh * var(--vit-width) / var(--vit-height)));
+  background: var(--vit-background);
+}
+/* The window, before the runtime has said which mode we are in and in the one
+   it opens to. `place-items` is not idle here even where the layout is a block:
+   `justify-items` sizes a block-level child to fit its content, so a mode that
+   wants the width says so. */
+body {
+  margin: 0;
+  min-height: 100svh;
+  display: grid;
+  place-items: center;
+}
+/* The snapshots are painted above the page in the top layer; without this they
+   would swallow every click as well. */
+::view-transition {
+  pointer-events: none;
+}
+.vit-deck {
+  position: relative;
+  aspect-ratio: var(--vit-width) / var(--vit-height);
+  width: var(--vit-stage);
+  margin: auto;
+  overflow: hidden;
+}
+/* Before the runtime has marked the deck ready nothing is shown: at that moment every state of an element animation is still stacked, and the address bar may name a frame other than the first, which nobody should see on the way past. */
+.vit-deck:not([data-ready]) {
+  visibility: hidden;
+}
+.vit-deck:not([data-ready]) .vit-group ~ .vit-group {
+  display: none;
+}
+.vit-deck:not([data-ready]) .vit-slide ~ .vit-slide {
+  display: none;
+}
+.vit-deck[data-ready] .vit-slide {
+  display: none;
+}
+.vit-deck[data-ready] .vit-slide.is-active {
+  display: block;
+}
+/* Lay out the neighbours before the next capture. Their marks must not
+   claim the same transition names as the visible slide. */
+.vit-deck[data-ready] .vit-slide.is-near:not(.is-active) {
+  display: block;
+  visibility: hidden;
+  pointer-events: none;
+}
+.vit-slide.is-near:not(.is-active) .vit-mark {
+  view-transition-name: none !important;
+}
+/* Each group keeps a box even when its drawings are detached or hidden.
+   The box fills the deck, so the overview's whole-page
+   zoom can be named on the group, independent of which frame is opened. Nor
+   does it stand in the pointer's way: the page on stage lies under the boxes
+   of every page after it, and only the frame on stage is hit, so that a link
+   on it can be pressed. A press anywhere else is still a press on the deck. */
+.vit-group {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+.vit-slide.is-active {
+  pointer-events: auto;
+}
+.vit-slide {
+  position: absolute;
+  inset: 0;
+}
+.vit-page {
+  position: absolute;
+  inset: 0;
+  /* the marks are placed against this box, and scaled by its width */
+  container-type: size;
+}
+.vit-page > svg {
+  position: absolute;
+  inset: 0;
+  width: 100% !important;
+  height: 100% !important;
+  display: block;
+}
+/* A marked region's own element, placed and sized in percent of the page where
+   the layout put the region; hoist.js moves the region's group into it, in an
+   <svg> whose viewBox is the box the layout gave it. overflow must be visible:
+   the layout's box is the geometric box without the stroke, and hidden clips
+   half a stroke width on every side (the ends of a Lissajous curve get cut
+   flat). View Transitions snapshots carry ink overflow anyway, so nothing
+   flickers. */
+.vit-mark {
+  position: absolute;
+  display: block;
+  overflow: visible;
+  view-transition-class: vit-mo;
+  /* the regions follow the page in the document, so they are drawn over it;
+     this is for the hit testing, which the order alone does not settle */
+  z-index: 1;
+}
+.vit-mark > svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+}
+/* speaker notes: read by the runtime only, never shown in the layout (display:none is not captured by a view transition either) */
+.vit-note {
+  display: none;
+}
+
+/* ── the three modes ──────────────────────────────────────────────────
+   The deck (one page, live) and the rail (one thumbnail per page) are both in
+   the document at all times, side by side; a mode is which of them is shown
+   and how the rail is laid out. Nothing is ever moved between them, so the
+   frames stay where the model says they are and a thumbnail is never a second
+   rendering: the picture in it is a <use> of the page itself.
+
+   The verdict lands on <html data-mode>, written by the runtime and read
+   nowhere else. */
+body > .vit-rail,
+body > .vit-notes,
+body > .vit-grip {
+  display: none;
+}
+
+/* The deck's cell. Only at the desk is it a box of its own, because the deck
+   has to be sized against what the cell leaves, and only an element can be
+   measured. */
+.vit-pane {
+  display: contents;
+}
+
+/* ── the desk ─────────────────────────────────────────────────────────
+   Where the deck opens, and what Esc comes back to: the pages down the left,
+   the one they point at beside them, its notes underneath. */
+/* The gap between two parts is a track of its own, so the boundary is an
+   element the pointer can arrive on rather than a place between two. Nothing
+   moves: the track is as wide as the gap was, and the defaults are the layout
+   as it was drawn.
+
+   The two sizes are registered as not inheriting because they describe the
+   grid of one element and nothing else, and a drag writes one of them on
+   every frame, which an inherited property would make the whole document pay
+   for. */
+@property --vit-rail {
+  syntax: "<length>";
+  inherits: false;
+  initial-value: 0px;
+}
+@property --vit-split {
+  syntax: "<length-percentage>";
+  inherits: false;
+  initial-value: 0px;
+}
+html {
+  --vit-gap: 14px;
+}
+:root[data-mode="desk"] body {
+  --vit-rail: clamp(7rem, 17vw, 14rem);
+  --vit-split: calc((100% - var(--vit-gap)) * 2 / 3);
+  display: grid;
+  grid-template-columns: clamp(7rem, var(--vit-rail), 40vw) var(--vit-gap) minmax(0, 1fr);
+  grid-template-rows: minmax(0, clamp(6rem, var(--vit-split), calc(100% - 8rem))) var(--vit-gap) minmax(0, 1fr);
+  place-items: stretch;
+  gap: 0;
+  padding: var(--vit-gap);
+  height: 100svh;
+}
+:root[data-mode="desk"] .vit-rail {
+  display: flex;
+  grid-area: 1 / 1 / -1 / 2;
+  /* Its scrollport already clips the thumbnails. Keep their backdrop filters
+     and paint work inside this column while the stage transitions beside it. */
+  contain: layout paint;
+}
+:root[data-mode="desk"] .vit-pane {
+  display: block;
+  position: relative;
+  grid-area: 1 / 3 / 2 / 4;
+  container-type: size;
+  min-height: 0;
+  /* the page's box, in the cell's own units: the deck takes it, and so does
+     the ground underneath */
+  --vit-fit: min(100cqw, calc(100cqh * var(--vit-width) / var(--vit-height)));
+}
+/* The page's ground: the page again, at the deck's own size, under it. A
+   captured element is out of the live rendering for the frame between the two
+   captures. With root left out (so that the rail stays interactive) that frame
+   is a hole where the page was. It is filled with the page rather than a
+   colour: a <use> of the deck's own drawing, the same as a thumbnail, so nothing
+   is rendered twice.
+
+   This is a workaround for that one frame, not a rule about where a page's
+   ground belongs; TODO.md says what would let it go. */
+.vit-plate {
+  display: none;
+}
+:root[data-mode="desk"] .vit-plate {
+  display: block;
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  margin-inline: auto;
+  width: var(--vit-fit);
+  aspect-ratio: var(--vit-width) / var(--vit-height);
+  border-radius: 0.5rem;
+  overflow: hidden;
+  pointer-events: none;
+}
+:root[data-mode="desk"] .vit-deck {
+  width: var(--vit-fit);
+  border-radius: 0.5rem;
+}
+:root[data-mode="desk"] .vit-notes {
+  display: block;
+  grid-area: 3 / 3 / 4 / 4;
+  /* the toolbar floats over the bottom-right corner: leave it room */
+  padding-bottom: 44px;
+}
+
+/* ── the boundaries ───────────────────────────────────────────────────
+   One per size the presenter can move; which is being dragged is `data-grip`,
+   answered by hit-testing it like anything else. The three dots are one tile
+   repeated, so the strip's length is the count. */
+.vit-grip {
+  display: none;
+  position: relative;
+  color: var(--vit-muted);
+  touch-action: none;
+  user-select: none;
+}
+:root[data-mode="desk"] .vit-grip {
+  display: block;
+}
+.vit-grip:hover,
+.vit-grip.is-held {
+  color: var(--vit-foreground);
+}
+.vit-grip[data-grip="rail"] {
+  grid-area: 1 / 2 / -1 / 3;
+  cursor: col-resize;
+}
+.vit-grip[data-grip="notes"] {
+  grid-area: 2 / 3 / 3 / 4;
+  cursor: row-resize;
+}
+.vit-grip::before {
+  content: "";
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  translate: -50% -50%;
+  background-image: radial-gradient(circle, currentColor 1.4px, transparent 1.6px);
+}
+.vit-grip[data-grip="rail"]::before {
+  width: 4px;
+  height: 18px;
+  background-size: 4px 6px;
+}
+.vit-grip[data-grip="notes"]::before {
+  width: 18px;
+  height: 4px;
+  background-size: 6px 4px;
+}
+
+/* the overview: every page at once, in a grid down the window */
+:root[data-mode="overview"] body {
+  display: block;
+  place-items: normal;
+}
+:root[data-mode="overview"] .vit-deck {
+  display: none;
+}
+:root[data-mode="overview"] .vit-rail {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 21rem), 1fr));
+  gap: 1rem;
+  padding: 1rem;
+  overflow: visible;
+}
+
+/* ── the rail ─────────────────────────────────────────────────────────
+   One thumbnail per page: the caption above it so the group's bottom edge is
+   the picture's, and the dots in the picture's bottom-right corner. Down a
+   column at the desk, across a grid in the overview. Only the two rules above
+   differ between the two. */
+.vit-rail {
+  flex-direction: column;
+  gap: 10px;
+  padding-right: 4px;
+  overflow-y: auto;
+  overflow-x: hidden;
+  scrollbar-width: thin;
+}
+.vit-thumb {
+  position: relative;
+  flex: none;
+  cursor: pointer;
+}
+/* What the page's picture is doing here: a <use> of the very drawing the deck
+   holds, so the page is rendered once and the rail costs no second copy of it.
+   Empty until the runtime points it somewhere.
+
+   The page's proportions are the inside's, within the border, and `auto` is
+   what says so: with it the ratio sizes the content box, whatever box-sizing
+   says (and once the stand has the page's viewBox, that is the ratio, the
+   same one). Given to the border box, the inside was two pixels short each
+   way, so wider than the page, and the picture, fitted to its height, left a
+   strip of the rail's ground down either side. */
+.vit-stand {
+  display: block;
+  width: 100%;
+  aspect-ratio: auto var(--vit-width) / var(--vit-height);
+  content-visibility: auto;
+  border: 1px solid var(--vit-line);
+  border-radius: 0.5rem;
+  overflow: hidden;
+}
+.vit-thumb:hover .vit-stand,
+.vit-thumb.is-here .vit-stand {
+  border-color: var(--vit-accent);
+}
+.vit-thumb.is-here .vit-stand {
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--vit-accent) 28%, transparent);
+}
+.vit-cap {
+  display: flex;
+  align-items: baseline;
+  gap: 0.45rem;
+  padding: 0 0.2rem 0.3rem;
+  font:
+    500 12px/1.35 ui-sans-serif,
+    system-ui,
+    sans-serif;
+}
+.vit-cap b {
+  flex: none;
+  font-weight: 600;
+  color: var(--vit-muted);
+  font-variant-numeric: tabular-nums;
+}
+.is-here .vit-cap b {
+  color: var(--vit-accent);
+}
+.vit-cap span {
+  color: var(--vit-foreground-secondary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.vit-dots {
+  display: flex;
+  gap: 6px;
+  position: absolute;
+  right: 8px;
+  bottom: 8px;
+  padding: 4px 6px;
+  border-radius: 99px;
+  background: var(--vit-glass);
+  -webkit-backdrop-filter: blur(4px);
+  backdrop-filter: blur(4px);
+}
+/* three states, one shape: what is still ahead is an outline, what has been
+   passed is filled in the muted colour, the position we are on is filled in the
+   accent */
+.vit-dots i {
+  box-sizing: border-box;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  border: 1px solid var(--vit-accent);
+  cursor: pointer;
+}
+.vit-dots i.is-on {
+  background: var(--vit-muted);
+  border-color: var(--vit-muted);
+}
+.vit-dots i.is-now {
+  background: var(--vit-accent);
+  border-color: var(--vit-accent);
+}
+/* pointing at one says so whatever state it is in, so this comes last */
+.vit-dots i:hover,
+.vit-dots i.is-peek {
+  border-color: var(--vit-foreground);
+}
+.vit-dots i.is-peek {
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--vit-foreground) 35%, transparent);
+}
+
+/* narrow: the rail keeps the numbers only, and the deck takes the width it is
+   given; the notes get the rest of the height, which is what is short here */
+@media (max-width: 720px) {
+  html {
+    --vit-gap: 8px;
+  }
+  :root[data-mode="desk"] body {
+    grid-template-columns: 5.5rem var(--vit-gap) minmax(0, 1fr);
+    grid-template-rows: minmax(0, 2fr) var(--vit-gap) minmax(0, 1fr);
+  }
+  /* nothing to move: the rail is down to its numbers and the deck takes what
+     it is given */
+  :root[data-mode="desk"] .vit-grip {
+    display: none;
+  }
+  :root[data-mode="desk"] .vit-cap span {
+    display: none;
+  }
+}
+
+/* ── preview and notes ────────────────────────────────────────────────
+   Two components, used by the desk and by the speaker view: a copy of this
+   document showing one position, and one page's notes. */
+/* the page's proportions inside the border, as a thumbnail has them
+   (`.vit-stand`): the inside is the viewport of the deck in the frame */
+.vit-mirror {
+  display: block;
+  box-sizing: border-box;
+  border: 1px solid var(--vit-line);
+  width: 100%;
+  aspect-ratio: auto var(--vit-width) / var(--vit-height);
+  border-radius: 6px;
+  pointer-events: none;
+}
+.vit-notes {
+  overflow: auto;
+  padding: 10px 14px;
+  border-radius: 6px;
+  background: var(--vit-panel);
+  border: 1px solid var(--vit-line);
+  color: var(--vit-foreground);
+  font:
+    16px/1.6 ui-sans-serif,
+    system-ui,
+    sans-serif;
+}
+.vit-notes:empty::before {
+  content: "No notes for this page";
+  color: var(--vit-muted);
+}
+.vit-notes > :first-child {
+  margin-top: 0;
+}
+.vit-notes > :last-child {
+  margin-bottom: 0;
+}
+.vit-notes ul,
+.vit-notes ol {
+  padding-left: 1.3em;
+}
+::view-transition-group(*) {
+  animation-duration: calc(var(--vit-duration) / var(--vit-speed));
+  animation-timing-function: var(--vit-easing);
+}

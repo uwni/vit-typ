@@ -28,7 +28,7 @@
 
    In any order: nothing counts drawings across the document (the deck says
    how many of tween's pointers each frame takes, and hoist.js finds a
-   frame's own by that). Each drawing put in is said with `vit:frame` (detail:
+   frame's own by that). Each drawing first announces `vit:frame` (detail:
    the frame's place in the deck) on the document, which hoist.js and then the
    runtime answer.
 
@@ -75,12 +75,13 @@
   const pages = [...document.querySelectorAll(".vit-page[data-src]")];
   /* each frame's file, from when it comes until its drawing is put in; which
      files have been asked for; which drawings are needed (`put`, `need`), and
-     so go in the moment their files come; and which are in */
-  const files = [], asked = [], wanted = [], inserted = [];
+     so go in the moment their files come */
+  const files = [], asked = [], wanted = [];
   /* A hidden SVG still participates in Chromium's accessibility updates
      during a view transition. Keep the parsed nodes, including their
      animations and lifted marks, outside the document until needed again. */
   const mounted = new Set(), saved = new Map();
+  const arrived = frame => mounted.has(frame) || saved.has(frame);
   const mount = frame => {
     const nodes = saved.get(frame);
     if (!nodes) return;
@@ -146,7 +147,6 @@
     const page = pages[frame];
     page.insertAdjacentHTML("afterbegin", rename(files[frame], `f${frame}-`));
     files[frame] = undefined;
-    inserted[frame] = true;
     mounted.add(frame);
     held--;
     missing--;
@@ -259,7 +259,7 @@
 
   const put = frame => {
     if (!pages[frame]) return false;
-    if (inserted[frame]) { mount(frame); return true; }
+    if (arrived(frame)) { mount(frame); return true; }
     if (files[frame] != null) { insert(frame); return true; }
     wanted[frame] = true;
     ask(frame, true);
@@ -269,8 +269,7 @@
   if (pages.length) ask(opening, true);
 
   window.vitFrames = {
-    arrived: frame => !!inserted[frame],
-    put, retain,
+    arrived, put, retain,
     need: frame => put(frame) ? Promise.resolve() : new Promise(resolve => {
       if (!waiting.has(frame)) waiting.set(frame, []);
       waiting.get(frame).push(resolve);
