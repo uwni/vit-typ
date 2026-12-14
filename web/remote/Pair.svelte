@@ -69,7 +69,7 @@
       <Button variant="destructive" class="disconnect" hidden={ui.phase !== "connected"} onclick={disconnect}>Disconnect remote</Button>
     {/if}
     <Button class="retry" hidden={ui.phase !== "failed"} onclick={start}>Try again</Button>
-    <Button variant="outline" class="reset" hidden={host || !showing} onclick={start}>Start over</Button>
+    <Button variant="outline" class="reset" hidden={host || !showing} onclick={start}>Scan a different code</Button>
   </CardContent>
   {#if receiving || showing}
     <CardFooter>
