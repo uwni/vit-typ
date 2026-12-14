@@ -128,6 +128,7 @@
     & :where(a[data-slot=button]) { color: inherit; text-decoration: none; }
     & :where(button, summary):not(:disabled) { cursor: pointer; }
     & :where(h1, h2, p, figure) { margin: 0; font: inherit; }
+    & :where(pre) { margin: 0; }
     & :where(svg, video, canvas, img) { display: block; vertical-align: middle; }
   }
 }

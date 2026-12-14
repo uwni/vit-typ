@@ -113,6 +113,51 @@ async function scannerFallback(from, to) {
   await wait(to, 'testTrack.readyState === "ended" && document.querySelector("details").open');
   assert.match(await to.evaluate('return document.querySelector(".notice").textContent'), /Paste a code/);
 }
+async function scannerRecovers(from, to) {
+  // Once initialized, a single-frame Wasm trap or exception must skip the
+  // frame and recreate the reader instead of aborting with "unavailable".
+  await to.evaluate(`
+    document.querySelector("details").open = false;
+    const instantiate = WebAssembly.instantiate;
+    window.readerInstantiations = 0;
+    window.afterTrap = null;
+    window.restoreRecoveryReader = () => { WebAssembly.instantiate = instantiate; };
+    WebAssembly.instantiate = async (...args) => {
+      const count = ++window.readerInstantiations;
+      if (count === 2) {
+        window.afterTrap = [
+          window.testTrack?.readyState,
+          document.querySelector("details")?.open,
+          document.querySelector(".notice")?.textContent,
+        ];
+      }
+      const result = await instantiate.apply(WebAssembly, args);
+      if (count === 1) {
+        const { memory, frame, _initialize } = result.instance.exports;
+        return {
+          ...result,
+          instance: {
+            exports: {
+              memory, frame, _initialize,
+              scan() { throw new Error("Simulated frame trap"); },
+            },
+          },
+        };
+      }
+      return result;
+    };
+  `);
+  try {
+    await scan(from, to);
+    assert.deepEqual(await to.evaluate(`return [
+      window.readerInstantiations,
+      window.afterTrap,
+      document.querySelector(".notice")?.textContent,
+    ]`), [2, ["live", false, ""], ""]);
+  } finally {
+    await to.evaluate("window.restoreRecoveryReader?.()");
+  }
+}
 async function enterCode(page, text) {
   await page.evaluate(`
     const field = document.querySelector(".received textarea");
@@ -164,8 +209,31 @@ async function checkChrome(page) {
 }
 async function paste(from, to) {
   await wait(from, "document.querySelector('.sent pre')?.textContent.length > 0");
-  const text = await from.evaluate('return document.querySelector(".sent pre").textContent');
-  await enterCode(to, text);
+  const code = await from.evaluate(`
+    document.querySelector(".vit-pair details").open = true;
+    const pre = document.querySelector(".sent pre");
+    const root = pre.closest("[data-slot=code-block]");
+    const label = document.querySelector("label[for=vit-sent]");
+    const style = getComputedStyle(pre);
+    pre.scrollLeft = 80;
+    const scrollLeft = pre.scrollLeft;
+    pre.scrollTop = 20;
+    const scrollTop = pre.scrollTop;
+    pre.scrollTop = 0;
+    return {
+      text: pre.textContent,
+      titleInside: root.contains(label),
+      overflowX: style.overflowX, overflowY: style.overflowY,
+      sw: pre.scrollWidth, cw: pre.clientWidth, sh: pre.scrollHeight, ch: pre.clientHeight,
+      scrollLeft, scrollTop,
+    };
+  `);
+  assert.equal(code.titleInside, false, "My code title must sit outside the code block");
+  assert.equal(code.overflowX, "hidden", "My code must not allow horizontal scrolling");
+  assert.equal(code.overflowY, "auto", "My code must scroll vertically");
+  assert.ok(code.sw <= code.cw && code.scrollLeft === 0, "My code must not overflow horizontally: " + JSON.stringify(code));
+  assert.ok(code.sh > code.ch && code.scrollTop > 0, "My code must scroll vertically: " + JSON.stringify(code));
+  await enterCode(to, code.text);
 }
 async function touchSlide(page, target, dx, dy) {
   await page.evaluate(`
@@ -201,4 +269,4 @@ async function tap(page, target = "body") {
   `);
 }
 
-export { monitor, requests, wait, click, chooseFolder, shot, speakerShot, scan, scannerFallback, enterCode, checkChrome, paste, touchSlide, swipe, tap };
+export { monitor, requests, wait, click, chooseFolder, shot, speakerShot, scan, scannerFallback, scannerRecovers, enterCode, checkChrome, paste, touchSlide, swipe, tap };

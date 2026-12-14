@@ -63,19 +63,17 @@
   </CardContent>
   {#if receiving || showing}
     <CardFooter>
-      <details class="w-full" bind:open={ui.manual}>
+      <details class="w-full min-w-0" bind:open={ui.manual}>
         <summary class="flex items-center justify-between text-sm font-medium">
           Pair without a camera <ChevronDown size={16} />
         </summary>
-        <div class="sent mt-4 grid gap-2" hidden={!showing}>
-          <CodeBlock.Root>
-            <CodeBlock.Header>
-              <CodeBlock.Title>My code</CodeBlock.Title>
-              <CodeBlock.Actions>
-                <CodeBlock.CopyButton value={ui.code} />
-              </CodeBlock.Actions>
-            </CodeBlock.Header>
-            <CodeBlock.Content id="vit-sent" wrap code={ui.code} class="max-h-24 min-h-16" />
+        <div class="sent mt-4 grid min-w-0 gap-2" hidden={!showing}>
+          <div class="flex items-center justify-between gap-2">
+            <label for="vit-sent">My code</label>
+            <CodeBlock.CopyButton value={ui.code} size="icon-sm" class="text-muted-foreground -my-1 -me-1.5" />
+          </div>
+          <CodeBlock.Root size="sm">
+            <CodeBlock.Content id="vit-sent" wrap code={ui.code} class="max-h-24 min-h-16 break-all" />
           </CodeBlock.Root>
         </div>
         <div class="received mt-4 grid gap-2" hidden={!receiving}>

@@ -45,10 +45,12 @@ const browser = async directory => {
   await buildScript(directory, "web/frames.js", "web/frames.min.js");
   await buildScript(directory, "web/hoist.js", "web/hoist.min.js");
   await buildScript(directory, "web/runtime.js", "web/runtime.min.js");
-  await buildScript(directory, "web/remote/entry.js", "web/remote.min.js");
   await buildStylesheet(directory);
   await buildScript(directory, "web/chrome.js", "web/chrome.min.js", ui);
-  await buildController(join(directory, "web"), ui);
+  const controllerVersion = await buildController(join(directory, "web"), ui);
+  await buildScript(directory, "web/remote/entry.js", "web/remote.min.js", {
+    define: { __VIT_CONTROLLER_VERSION__: JSON.stringify(controllerVersion) },
+  });
 };
 
 // Tests can build in a fresh temporary directory without touching dist or typst/web.

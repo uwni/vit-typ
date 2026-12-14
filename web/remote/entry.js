@@ -16,7 +16,7 @@ document.addEventListener("vit:ready", ({ detail: vit }) => {
     }
     status("loading");
     const script = document.createElement("script");
-    script.src = "controller/app.js";
+    script.src = "controller/app.js" + (location.protocol === "file:" ? "" : "?v=" + __VIT_CONTROLLER_VERSION__);
     script.onload = script.onerror = () => {
       status("idle");
       if (window.vitRemote?.pairing) return vit.pair();

@@ -157,4 +157,5 @@ export async function buildController(web, ui) {
   mkdirSync(directory, { recursive: true });
   for (const [name, text] of Object.entries(files)) writeFileSync(join(directory, name), text);
   writeFileSync(join(web, "controller.json"), JSON.stringify(Object.keys(files)) + "\n");
+  return version;
 }

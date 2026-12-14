@@ -15,13 +15,19 @@ extern "C" int scan(int side)
     if (side <= 0 || side > maxSide)
         return 0;
 
-    using namespace ZXing;
-    auto options = ReaderOptions().formats(BarcodeFormat::QRCode).tryInvert(false).tryDownscale(false);
-    auto code = ReadBarcode({pixels, side, side, ImageFormat::RGBA}, options);
-    if (!code.isValid())
-        return 0;
+    try {
+        using namespace ZXing;
+        auto options = ReaderOptions().formats(BarcodeFormat::QRCode).tryInvert(false).tryDownscale(false);
+        auto code = ReadBarcode({pixels, side, side, ImageFormat::RGBA}, options);
+        if (!code.isValid())
+            return 0;
 
-    const auto& bytes = code.bytes();
-    std::copy(bytes.begin(), bytes.end(), pixels);
-    return bytes.size();
+        const auto& bytes = code.bytes();
+        if (bytes.size() > sizeof(pixels))
+            return 0;
+        std::copy(bytes.begin(), bytes.end(), pixels);
+        return bytes.size();
+    } catch (...) {
+        return 0;
+    }
 }

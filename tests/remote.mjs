@@ -7,7 +7,7 @@ import { open } from "./cdp.mjs";
 import { serve } from "./serve.mjs";
 import { checkPen } from "./pen.mjs";
 import { scratch, out, address, compile } from "./remote/package.mjs";
-import { monitor, requests, wait, click, chooseFolder, shot, speakerShot, scan, scannerFallback, enterCode, checkChrome, paste, touchSlide, swipe } from "./remote/browser.mjs";
+import { monitor, requests, wait, click, chooseFolder, shot, speakerShot, scan, scannerFallback, scannerRecovers, enterCode, checkChrome, paste, touchSlide, swipe } from "./remote/browser.mjs";
 import { checkMotion, checkTapPermission } from "./remote/motion.mjs";
 
 const file = path => pathToFileURL(join(out, path)).href;
@@ -49,7 +49,7 @@ try {
   await shot(phone, "ready");
   await scannerFallback(mac, phone);
   console.log("Local bundle and controller loaded. Reading offer…");
-  await scan(mac, phone);
+  await scannerRecovers(mac, phone);
   await wait(phone, 'document.querySelector(".code:not([hidden])")');
   await shot(phone, "reply");
   await scan(phone, mac);
@@ -260,10 +260,11 @@ try {
   server = await serve(out);
   await mac.goto(server.url());
   await wait(mac, 'window.vit && document.querySelector(".vit-dl")');
-  assert.ok(!requests.includes(server.url("controller/app.js")));
+  const appURL = server.url("controller/app.js");
+  assert.ok(!requests.some(url => url.split("?")[0] === appURL));
   await click(mac, "[data-act=remote]");
   await wait(mac, 'document.querySelector(".vit-pair")?.open && document.querySelector(".code:not([hidden])")');
-  assert.equal(requests.filter(url => url === server.url("controller/app.js")).length, 1);
+  assert.equal(requests.filter(url => url.startsWith(appURL + "?v=") && /^v=[a-f\d]{12}$/.test(url.split("?")[1])).length, 1);
   await server.close();
   server = null;
   console.log("Local and hosted Typst bundles both support pairing.");
