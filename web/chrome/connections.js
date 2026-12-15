@@ -5,14 +5,18 @@ import {
   strokePages, strokePage, laserColor, laserPixels, lasing, trailMode, stroke, endStroke,
   pointOwner, stopPoint, clearStrokes, setTrailMode, toggleLaser, keepStroke, pointAt
 } from "./laser.js";
+import {
+  isDiagEnabled, registerDiagStats, recordPhoneDiagReport, finishDiagHold
+} from "./laser-diag.js";
 
 /* The stage owns navigation, time and ink. A second window and a paired
    device both exchange typed messages through send/receive. Only the
    local speaker gets HTML notes, live frames and direct copies of strokes. */
 export function createConnector({ toggleBlack, setSpeed }) {
-  return (port, { live = false } = {}) => {
-    let last = "", page = "", sent = 0;
+  return (port, { live = false, stats = null } = {}) => {
+    let last = "", page = "", sent = 0, pointFloor = 0;
     const identity = { live };
+    if (stats) registerDiagStats(identity, stats);
     const ink = () => {
       if (live) return;
       const lines = strokePages.get(strokePage) ?? [];
@@ -50,13 +54,15 @@ export function createConnector({ toggleBlack, setSpeed }) {
     };
     const release = () => {
       if (stroke?.identity === identity) endStroke();
-      if (pointOwner === identity) stopPoint();
+      if (pointOwner === identity) { finishDiagHold(identity); stopPoint(); }
     };
     const receive = message => {
       if (!message || typeof message !== "object") return;
       const { type, value, x, y } = message;
       if (type === "ping" && Number.isFinite(value)) { port.send({ type: "pong", value }); return; }
+      if (type === "diag-report") { recordPhoneDiagReport(identity, message); return; }
       if (type === "release") {
+        if (Number.isInteger(message.s) && message.s > pointFloor) pointFloor = message.s;
         release();
         if (Number.isInteger(value)) port.send({ type: "finished", value });
         return;
@@ -91,7 +97,11 @@ export function createConnector({ toggleBlack, setSpeed }) {
           if (vit.mode !== "present" || message.label !== vit.label() || !Number.isFinite(x)
               || !Number.isFinite(y) || x < 0 || x > 1 || y < 0 || y > 1) return;
           if (type === "point") {
-            pointAt(identity, x, y);
+            if (Number.isInteger(message.s)) {
+              if (message.s <= pointFloor) return;
+              pointFloor = message.s;
+            }
+            pointAt(identity, x, y, message);
             return;
           }
           if (type === "down") endStroke();
@@ -101,10 +111,12 @@ export function createConnector({ toggleBlack, setSpeed }) {
         }
       }
     };
-    const client = { sync, ink };
+    const diag = on => { if (!live) port.send({ type: "diag", value: !!on }); };
+    const client = { sync, ink, diag };
     clients.add(client);
     port.receive(receive);
     sync();
+    if (!live && isDiagEnabled()) diag(true);
     return () => { clients.delete(client); port.receive(null); release(); };
   };
 }

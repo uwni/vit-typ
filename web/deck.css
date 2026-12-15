@@ -184,6 +184,7 @@ body:not(.vit-lasing, .vit-pointing) .vit-trail,
   margin: calc(var(--vit-laser-size) / -2) 0 0 calc(var(--vit-laser-size) / -2);
   pointer-events: none;
   opacity: 0;
+  will-change: transform;
   transition: opacity 0.12s ease;
   background: var(--vit-laser) center / var(--vit-laser-size)
     var(--vit-laser-size) no-repeat;

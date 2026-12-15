@@ -2,6 +2,8 @@ import { strokeWriter } from "../ink.js";
 import {
   session, root, vit, deck, store, fractionOf, chromes, chromeIn, inkChanged
 } from "./session.js";
+import { recordDiagPoint, recordDiagRender, finishDiagHold } from "./laser-diag.js";
+import { createPlayout } from "./laser-playout.js";
 
 let syncTools, syncSettings, updatePanels;
 export function initializeLaser(controls) {
@@ -38,8 +40,8 @@ const dot = (x, y) => {
    than the document left room for (the ceiling below), and it takes at most
    one point a frame, or a 1000 Hz mouse would spend the whole tracer inside a
    few milliseconds. */
-const FRAME = 16;
-let segments = [], points = [], trailDuration = 0, trailRequest = 0;
+const FRAME = 16, TRAIL_MIN_DT = 12;
+let segments = [], points = [], trailDuration = 0, trailRequest = 0, drawnSegments = 0;
 
 /* Kept ink is page content for this session. Coordinates are fractions of
    the stage, so resizing never walks the saved points. Only the current
@@ -260,11 +262,12 @@ const setTrail = duration => {
 };
 
 const clearTrail = () => {
-  if (!points.length && !trailRequest) return;
+  if (!points.length && !trailRequest && !drawnSegments) return;
   if (trailRequest) cancelAnimationFrame(trailRequest);
   trailRequest = 0;
   points.length = 0;
-  for (const segment of segments) segment.removeAttribute("d");
+  for (let index = 0; index < drawnSegments; index++) segments[index].removeAttribute("d");
+  drawnSegments = 0;
 };
 
 /* Newest segment first, so the piece at the dot is always segments[0] and the
@@ -274,9 +277,9 @@ const drawTrail = () => {
   trailRequest = 0;
   const now = performance.now();
   while (points.length && now - points[0].time > trailDuration) points.shift();
-  for (let index = 0; index < segments.length; index++) {
+  const count = Math.max(0, Math.min(segments.length, points.length - 1));
+  for (let index = 0; index < count; index++) {
     const newer = points[points.length - 1 - index], older = points[points.length - 2 - index];
-    if (!older || !newer) { segments[index].removeAttribute("d"); continue; }
     const left = 1 - (now - older.time) / trailDuration;   // 1 at the dot, 0 at the tail
     segments[index].setAttribute("d", `M${older.x} ${older.y}L${newer.x} ${newer.y}`);
     /* The tracer is the dot's own streak, so it is drawn to the dot's size,
@@ -284,13 +287,15 @@ const drawTrail = () => {
        dropping off, is the whole fade. */
     segments[index].setAttribute("stroke-width", (laserPixels * 0.22 * left * left).toFixed(2));
   }
+  for (let index = count; index < drawnSegments; index++) segments[index].removeAttribute("d");
+  drawnSegments = count;
   if (points.length) trailRequest = requestAnimationFrame(drawTrail);
 };
 
 const trail = (x, y) => {
   if (!trailDuration || !segments.length) return;
   const now = performance.now(), last = points[points.length - 1];
-  if (last && now - last.time < FRAME) { last.x = x; last.y = y; }
+  if (last && now - last.time < TRAIL_MIN_DT) { last.x = x; last.y = y; }
   else points.push({ x, y, time: now });
   if (points.length > segments.length + 1) points.shift();
   if (!trailRequest) trailRequest = requestAnimationFrame(drawTrail);
@@ -303,8 +308,28 @@ const trail = (x, y) => {
    like is drawn from it, by the same rule as the toolbar: whenever the state
    changes, not only when the pointer moves. Drawn on pointer moves alone, the
    dot is left behind on the screen when the deck changes mode under it. */
-let pointOwner = null;
+let pointOwner = null, playout = null, playoutRaf = 0;
+const stopPlayout = () => {
+  if (playoutRaf) cancelAnimationFrame(playoutRaf);
+  playoutRaf = 0;
+  playout = null;
+};
+const stepPlayout = () => {
+  playoutRaf = 0;
+  if (!playout || !pointOwner) return;
+  const now = performance.now();
+  const sample = playout.step(now);
+  if (sample) {
+    const bounds = strokeBounds ?? deck.getBoundingClientRect();
+    const px = bounds.left + sample.x * bounds.width, py = bounds.top + sample.y * bounds.height;
+    dot(px, py);
+    recordDiagRender(pointOwner, px, py, sample.mode, sample.delayMs, now);
+  }
+  playoutRaf = requestAnimationFrame(stepPlayout);
+};
 const stopPoint = () => {
+  stopPlayout();
+  if (pointOwner) finishDiagHold(pointOwner);
   pointOwner = null;
   document.body.classList.remove("vit-pointing");
   laser.classList.remove("is-on");
@@ -351,14 +376,29 @@ const toggleLaser = () => {
   syncTools();
 };
 
-export function pointAt(identity, x, y) {
+export function pointAt(identity, x, y, message) {
   const bounds = strokeBounds ?? deck.getBoundingClientRect();
-  if (pointOwner !== identity) {
+  const starting = pointOwner !== identity;
+  if (starting) {
+    stopPlayout();
     clearTrail();
     pointOwner = identity;
     document.body.classList.add("vit-pointing");
   }
-  dot(bounds.left + x * bounds.width, bounds.top + y * bounds.height);
+  const px = bounds.left + x * bounds.width, py = bounds.top + y * bounds.height;
+  recordDiagPoint(identity, x, y, px, py, message);
+  if (identity?.live) {
+    dot(px, py);
+    return;
+  }
+  const now = performance.now();
+  playout ??= createPlayout();
+  playout.push(x, y, message?.t, now);
+  if (!playoutRaf) playoutRaf = requestAnimationFrame(stepPlayout);
+  if (starting) {
+    playout.step(now);
+    dot(px, py);
+  }
 }
 
 export {

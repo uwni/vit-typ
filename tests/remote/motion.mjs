@@ -48,7 +48,7 @@ export async function checkMotion(mac, phone) {
     const packets = [];
     RTCDataChannel.prototype.send = function (data) {
       const message = JSON.parse(new TextDecoder().decode(data.subarray(1)));
-      if (message.type !== "ping") packets.push(message);
+      if (message.type !== "ping") packets.push({ message, ordered: this.ordered, maxRetransmits: this.maxRetransmits, label: this.label });
       return send.call(this, data);
     };
     window.finishAim = () => { RTCDataChannel.prototype.send = send; return packets; };
@@ -94,8 +94,17 @@ export async function checkMotion(mac, phone) {
   await phone.evaluate('testTouch("touchend", 120, 110)');
   await wait(mac, '!document.querySelector(".vit-laser").classList.contains("is-on")');
   const packets = await phone.evaluate("return finishAim()");
-  assert.deepEqual(packets.map(m => m.type), ["point", "point", "release"]);
-  for (const packet of packets.slice(0, 2)) assert.deepEqual(Object.keys(packet).sort(), ["label", "type", "x", "y"]);
-  assert.ok(Math.abs(packets[1].x * 100 - left) < .01);
-  console.log("Double-tap-hold motion prediction sent only normalized positions and release.");
+  const messages = packets.map(p => p.message);
+  assert.deepEqual(messages.map(m => m.type), ["point", "point", "release"]);
+  for (const entry of packets.slice(0, 2)) {
+    assert.deepEqual(Object.keys(entry.message).sort(), ["label", "s", "t", "type", "x", "y"]);
+    assert.equal(entry.ordered, false, "pointer updates use the unordered channel");
+    assert.equal(entry.maxRetransmits, 0, "pointer updates disable retransmits");
+  }
+  assert.equal(packets[2].ordered, true, "release stays on the reliable ordered channel");
+  assert.equal(messages[0].t, 0);
+  assert.equal(messages[1].t, 50);
+  assert.ok(messages[1].s > messages[0].s && messages[2].s === messages[1].s);
+  assert.ok(Math.abs(messages[1].x * 100 - left) < .01);
+  console.log("Double-tap-hold motion prediction sent sequenced positions on unreliable channel and release reliably.");
 }

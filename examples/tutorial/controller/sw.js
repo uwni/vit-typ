@@ -1,6 +1,6 @@
 // Scope caches to this installation. Never cache a deck, a QR code or a note.
 const prefix = "vit-remote/" + self.registration.scope + "/";
-const cacheName = prefix + "6e29b345bb49";
+const cacheName = prefix + "ab38ef35c80c";
 const files = ["app.js","index.html","manifest.webmanifest","icon.svg"];
 self.addEventListener("install", event => event.waitUntil((async () => {
   const cache = await caches.open(cacheName);

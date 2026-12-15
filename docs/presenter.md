@@ -131,8 +131,18 @@ presenter in `web/presenter.js`. Both ends implement `send(message)` and
 with `vit.connect(port)` and gets back a disconnect function. The popup
 uses two private event targets in the two windows. Its events arrive
 synchronously, so a pen point lands in both SVGs in one task. The remote's
-`rtcPort` encodes the same messages as UTF-8 JSON on an ordered, reliable
-data channel, splitting large messages into 12 KiB parts.
+`rtcPort` encodes control, state, preview and ink messages as UTF-8 JSON on
+an ordered, reliable data channel (`id: 0`), splitting large messages into
+12 KiB parts. High-frequency laser `point` samples carry a monotonic sequence
+number (`s`) and relative timestamp (`t`) on a second pre-negotiated unordered,
+unreliable channel (`id: 1`, `ordered: false`, `maxRetransmits: 0`) so packet
+loss never head-of-line blocks pointing; `release` carries the latest sequence
+number on the reliable channel so late out-of-order points cannot revive a
+released dot. On the stage, `web/chrome/laser-playout.js` aligns remote
+timestamps and renders the laser on `requestAnimationFrame` with ~1 frame of
+adaptive playout buffering (absorbing normal Wi-Fi jitter and VSync phase
+mismatch), bounded exponential velocity coasting across longer radio blackouts
+(such as AWDL off-channel hops), and smooth catch-up on burst arrival.
 
 The stage publishes the position, pace, elapsed time and tool state. The
 local window also drives its two live frames from the move events. The

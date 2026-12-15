@@ -155,7 +155,8 @@ export function pair(panel, { host, controllerURL, onOpen, onClose }) {
       const pc = new RTCPeerConnection({ iceServers: [] });
       session = active = { pc };
       const channel = pc.createDataChannel("vit", { negotiated: true, id: 0 });
-      channel.binaryType = "arraybuffer";
+      const fast = pc.createDataChannel("vit-fast", { negotiated: true, id: 1, ordered: false, maxRetransmits: 0 });
+      channel.binaryType = fast.binaryType = "arraybuffer";
       const lost = () => {
         if (active === session) fail(new Error("Connection closed. Check that local devices can reach each other."));
       };
@@ -172,7 +173,7 @@ export function pair(panel, { host, controllerURL, onOpen, onClose }) {
         ui.input = ui.code = ui.notice = "";
         code.width = 0;
         ui.phase = "connected";
-        onOpen(channel);
+        onOpen(channel, pc, fast);
       };
       if (host) {
         session.id = crypto.getRandomValues(new Uint8Array(8)).reduce((s, n) => s + n.toString(16).padStart(2, "0"), "");

@@ -6,10 +6,10 @@ export function pairing(vit, status) {
   const panel = document.createElement("dialog");
   panel.setAttribute("aria-label", "Pair remote");
   document.body.append(panel);
-  let channel, detach;
+  let channel, fastChannel, detach;
 
-  function connect(peer) {
-    const port = rtcPort(peer), cache = new Map();
+  function connect(peer, pc, fast) {
+    const port = rtcPort(peer, fast), cache = new Map();
     let label;
     async function image(slot, index, step, target) {
       const position = vit.label(index, step);
@@ -35,23 +35,25 @@ export function pairing(vit, status) {
         image("now", index, step, label).catch(failed);
         if (after) image("next", after.index, after.step, label).catch(failed);
       },
-    });
+    }, { stats: pc ? () => pc.getStats() : null });
   }
 
   const link = pair(panel, {
     host: true,
     controllerURL: vit.deck.dataset.controller ||
       (location.protocol === "https:" ? new URL("./controller/", location.href).href : null),
-    onOpen(peer) {
+    onOpen(peer, pc, fast) {
       channel = peer;
+      fastChannel = fast;
       status("connected");
       panel.close();
-      detach = connect(peer);
+      detach = connect(peer, pc, fast);
     },
     onClose() {
       channel.onmessage = null;
+      if (fastChannel) fastChannel.onmessage = null;
       detach?.();
-      channel = detach = null;
+      channel = fastChannel = detach = null;
       status("idle");
     },
   });

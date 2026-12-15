@@ -16,6 +16,9 @@ function mount(root, port, end) {
   const compact = view.matchMedia("(max-width: 740px), (orientation: portrait)");
   let state, pointer, draft, keepPoint, lastPoint, stroke = 0, aiming = false, aim;
   let swipeTouch = null, aimTouch = null, lastTap = null, permissionClickAt = 0;
+  let pointSeq = 0, aimOrigin = null, touchOrigin = null;
+  let diag = false, diagRun = null;
+  const round1 = n => Math.round(n * 10) / 10;
   const DOUBLE_TAP_MS = 300, TAP_SLOP = 12, DOUBLE_TAP_SLOP = 24, SWIPE_MIN = 48;
   const pending = new Map();
   const dispose = presenter(root, port, {
@@ -65,6 +68,10 @@ function mount(root, port, end) {
           path.setAttribute("points", message.points);
         }
         break;
+      case "diag":
+        diag = !!message.value;
+        if (!diag && diagRun) { view.cancelAnimationFrame?.(diagRun.rafId); diagRun = null; }
+        break;
     }
   }
   const current = $("#current");
@@ -75,15 +82,70 @@ function mount(root, port, end) {
   const heartbeat = setInterval(ping, 2000);
   ping();
   const motionHint = $("#motion-hint");
-  aim = tilt(view, (x, y) => {
+  function startPhoneDiag() {
+    const run = { seq: 0, minLag: Infinity, maxLag: -Infinity, rafId: 0, prevRaf: 0, rafDts: [] };
+    const tick = t => {
+      if (diagRun !== run) return;
+      if (run.prevRaf && run.rafDts.length < 4000) run.rafDts.push(t - run.prevRaf);
+      run.prevRaf = t;
+      run.rafId = view.requestAnimationFrame?.(tick) ?? 0;
+    };
+    run.rafId = view.requestAnimationFrame?.(tick) ?? 0;
+    diagRun = run;
+    return run;
+  }
+  function finishPhoneDiag(summary) {
+    if (!diagRun) return;
+    const run = diagRun;
+    diagRun = null;
+    view.cancelAnimationFrame?.(run.rafId);
+    if (!diag || run.seq < 5) return;
+    const sorted = run.rafDts.slice().sort((a, b) => a - b);
+    const at = p => sorted.length
+      ? Math.round(sorted[Math.min(sorted.length - 1, Math.floor(p * (sorted.length - 1)))] * 100) / 100 : null;
+    const med = at(.5) || 16.67;
+    const drops = sorted.filter(d => d > Math.max(22, med * 1.55)).length;
+    port.send({
+      type: "diag-report",
+      summary,
+      dispatchLagSpreadMs: Number.isFinite(run.minLag) ? Math.round((run.maxLag - run.minLag) * 100) / 100 : null,
+      phoneRafDt: sorted.length ? { n: sorted.length, p50: at(.5), p95: at(.95), max: at(1), drops } : null,
+      ua: view.navigator?.userAgent ?? "",
+    });
+  }
+  aim = tilt(view, (x, y, meta) => {
     if (!state) return;
     dot.hidden = false;
     dot.style.left = x * 100 + "%";
     dot.style.top = y * 100 + "%";
-    port.send({ type: "point", label: state.label, x, y });
-  }, () => {
+    const et = meta?.time;
+    if (aimOrigin == null && Number.isFinite(et)) aimOrigin = et;
+    const s = ++pointSeq;
+    const t = Number.isFinite(et) && aimOrigin != null ? round1(Math.max(0, et - aimOrigin)) : round1(performance.now());
+    if (!diag) {
+      port.send({ type: "point", label: state.label, x, y, s, t });
+      return;
+    }
+    const run = diagRun ?? startPhoneDiag();
+    const now = performance.now();
+    if (Number.isFinite(et)) {
+      const lag = now - et;
+      if (lag < run.minLag) run.minLag = lag;
+      if (lag > run.maxLag) run.maxLag = lag;
+    }
+    run.seq++;
+    port.send({
+      type: "point", label: state.label, x, y, s, t,
+      et: Number.isFinite(et) ? round1(et) : null,
+      st: round1(now),
+      f: meta?.flags ?? 0,
+      l: Math.round((meta?.lead ?? 0) * 10000),
+    });
+  }, summary => {
     dot.hidden = true;
-    port.send({ type: "release" });
+    aimOrigin = null;
+    finishPhoneDiag(summary);
+    port.send({ type: "release", s: pointSeq });
   }, motionHint, () => {
     if (aimTouch != null) return;
     motionHint.textContent = compact.matches
@@ -119,6 +181,9 @@ function mount(root, port, end) {
       dot.hidden = false;
       dot.style.left = x * 100 + "%";
       dot.style.top = y * 100 + "%";
+      if (down || touchOrigin == null) touchOrigin = event.timeStamp;
+      sample.s = ++pointSeq;
+      sample.t = round1(Math.max(0, event.timeStamp - touchOrigin));
     }
     lastPoint = sample;
     port.send(sample);
@@ -287,8 +352,8 @@ function mount(root, port, end) {
     // Leave the local stroke visible until its authoritative copy arrives.
     const value = draft ? ++stroke : undefined;
     if (draft) pending.set(value, draft.group);
-    draft = lastPoint = null;
-    port.send({ type: "release", value });
+    draft = lastPoint = touchOrigin = null;
+    port.send(value == null ? { type: "release", s: pointSeq } : { type: "release", value });
   }
   current.onpointerdown = event => {
     if (!state || state.mode !== "present" || state.black || images.now.hidden || event.button !== 0) return;
@@ -311,7 +376,11 @@ function mount(root, port, end) {
       aiming = true;
     } else {
       point(event, current.getBoundingClientRect(), true);
-      keepPoint = setInterval(() => port.send(lastPoint), 750);
+      keepPoint = setInterval(() => {
+        if (!lastPoint) return;
+        lastPoint = { ...lastPoint, s: ++pointSeq, t: round1((lastPoint.t ?? 0) + 750) };
+        port.send(lastPoint);
+      }, 750);
     }
   };
   current.onpointermove = event => {
@@ -336,6 +405,7 @@ function mount(root, port, end) {
   doc.addEventListener("visibilitychange", hide);
   return () => {
     clearInterval(heartbeat);
+    if (diagRun) { view.cancelAnimationFrame?.(diagRun.rafId); diagRun = null; }
     stopAiming();
     release();
     palm.dispose();
@@ -357,8 +427,8 @@ export async function controller(view) {
   let dispose;
   const link = pair(document.querySelector("#pair"), {
     host: false,
-    onOpen(peer) {
-      dispose = mount(remote, rtcPort(peer), () => link.start());
+    onOpen(peer, _pc, fast) {
+      dispose = mount(remote, rtcPort(peer, fast), () => link.start());
       setup.hidden = true;
       remote.hidden = false;
     },
