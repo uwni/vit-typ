@@ -8,7 +8,17 @@ const ignorePrefixes = __IGNORE_PREFIXES__;
 
 self.addEventListener("install", event => event.waitUntil((async () => {
   const cache = await caches.open(cacheName);
-  await cache.addAll(files.map(name => new Request(new URL(name, self.registration.scope), { cache: "reload" })));
+  // Strip `redirected: true` (e.g. Cloudflare Static Assets 307 /index.html -> /),
+  // which Safari/WebKit rejects for Service Worker navigation responses.
+  await Promise.all(files.map(async name => {
+    const url = new URL(name, self.registration.scope);
+    const res = await fetch(new Request(url, { cache: "reload" }));
+    if (!res.ok) throw new Error(`${name}: ${res.status}`);
+    const clean = res.redirected
+      ? new Response(await res.arrayBuffer(), { status: res.status, statusText: res.statusText, headers: res.headers })
+      : res;
+    await cache.put(url, clean);
+  }));
   await self.skipWaiting();
 })()));
 
