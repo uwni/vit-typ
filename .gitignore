@@ -5,3 +5,8 @@ tools/shots/
 *.tar.gz
 .DS_Store
 .*
+!.gitignore
+!.gitattributes
+!.nojekyll
+!.github/
+!.github/**
