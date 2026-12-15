@@ -9,6 +9,7 @@
   import CardContent from "./ui/CardContent.svelte";
   import CardFooter from "./ui/CardFooter.svelte";
   import Slider from "./ui/Slider.svelte";
+  import { MAX_SPEED, MIN_SPEED } from "./transitions.js";
   import Input from "./ui/Input.svelte";
 
   let { values, change, reset, clear, close } = $props();
@@ -44,7 +45,7 @@
     </CardAction>
   </CardHeader>
   <CardContent class="grid gap-5">
-    {@render range("speed", "Speed", 0.25, 4, 0.05)}
+    {@render range("speed", "Speed", MIN_SPEED, MAX_SPEED, 0.05)}
     {@render range("trail", "Tracer", 0, 1000, 50, values["trail-mode"].value === "keep")}
     {@render choices("trail-mode", "Trail mode", [["fade", "Fading"], ["keep", "Persistent"]])}
     <div class="vit-row">

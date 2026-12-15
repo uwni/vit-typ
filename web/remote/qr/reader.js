@@ -1,3 +1,5 @@
+export const MAX_QR_SIDE = 960;
+
 // Each scan owns its instance and frame buffer. Loading the controller or
 // pairing by hand doesn't require WebAssembly.
 export async function createReader() {
@@ -29,7 +31,7 @@ export async function createReader() {
   _initialize();
   const ptr = frame();
   return ({ data, width, height }) => {
-    if (width !== height || width > 960) throw new RangeError("Invalid QR crop");
+    if (width !== height || width > MAX_QR_SIDE) throw new RangeError("Invalid QR crop");
     new Uint8Array(memory.buffer, ptr, data.length).set(data);
     const length = scan(width);
     // scan() may grow memory, invalidating all earlier views.

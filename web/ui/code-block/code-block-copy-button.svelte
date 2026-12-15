@@ -2,7 +2,7 @@
 	import { onDestroy } from "svelte";
 	import CheckIcon from '@lucide/svelte/icons/check';
 	import CopyIcon from '@lucide/svelte/icons/copy';
-	import { Button, type ButtonProps } from "#lib/ui/button/index.js";
+	import Button, { type ButtonProps } from "../Button.svelte";
 	import { cn } from "#lib/ui/utils.js";
 
 	let {

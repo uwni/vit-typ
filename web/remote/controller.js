@@ -1,6 +1,8 @@
 import { pair } from "./link.js";
+import { isOfferFragment } from "./protocol.js";
 import { rtcPort } from "./transport.js";
 import { presenter } from "../presenter.js";
+import { DEFAULTS, HEX_COLOR } from "../transitions.js";
 import { strokeWriter } from "../ink.js";
 import { palmGuard, prediction } from "./pen.js";
 import { tilt } from "./tilt.js";
@@ -101,7 +103,7 @@ function mount(root, port, end) {
   const lineWidth = width => Math.min(24, Math.max(.1, Number(width) || 3));
   function line({ color, width }, parent = ink) {
     const node = doc.createElementNS(ink.namespaceURI, "polyline");
-    node.setAttribute("stroke", /^#[a-f\d]{6}$/i.test(color) ? color : "#ff473f");
+    node.setAttribute("stroke", HEX_COLOR.test(color) ? color : DEFAULTS.laser.ink);
     node.setAttribute("stroke-width", lineWidth(width));
     node.setAttribute("vector-effect", "non-scaling-stroke");
     parent.append(node);
@@ -388,7 +390,7 @@ export async function controller(view) {
   // Remove it before pairing so reload and bookmarking cannot replay it.
   const join = () => {
     const offer = view.location.hash.slice(1);
-    if (!offer.startsWith("vit1:offer:") && !offer.startsWith("vit2:")) return;
+    if (!isOfferFragment(offer)) return;
     view.history.replaceState(null, "", view.location.pathname + view.location.search);
     if (!dispose) link.accept(offer);
   };

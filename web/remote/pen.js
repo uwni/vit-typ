@@ -1,3 +1,5 @@
+import { INK_SCALE } from "../ink.js";
+
 // Only the local preview consumes this short extension of the real tip.
 // Limit it in screen pixels, independently of slide size and zoom.
 export function prediction(event, previous, tip, bounds) {
@@ -23,7 +25,7 @@ export function prediction(event, previous, tip, bounds) {
   }
   if (points.length < 2) return;
   const path = [];
-  const unit = n => Math.max(0, Math.min(1, n)) * 1000;
+  const unit = n => Math.max(0, Math.min(1, n)) * INK_SCALE;
   for (const { x, y } of points) {
     const distance = Math.hypot((x - tip.x) * bounds.width, (y - tip.y) * bounds.height);
     const k = Math.min(1, 12 / distance);

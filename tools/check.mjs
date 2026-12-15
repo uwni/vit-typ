@@ -1,7 +1,7 @@
 /* Placed regions per page, their geometry, and console errors.
-   The geometry is written by the Typst side as percentages of the page, so
-   where the browser puts a region **must be the same fraction of the page at
-   every window size**: a region that drifts with the window is a region being
+   Region coordinates are emitted into manifest.json and placed by hoist.js as
+   percentages of the page, so where the browser puts a region **must be the same
+   fraction of the page at every window size**: a region that drifts with the window is a region being
    positioned by something other than the layout. What is compared is the
    rendered box, not the attribute: the attribute is a compile-time constant
    and comparing it across windows compares it with itself.
@@ -148,7 +148,7 @@ console.log('resolution independence: ' + (drift.length
         out[key] = [box(keyframes[0]), box(keyframes[keyframes.length - 1])];
       });
       const during = document.querySelectorAll('.vit-mark').length;
-      /* only fast-forward the transition (pseudo-element animations); the continuous slide(anim:) animations loop forever and finish() would throw */
+      /* only fast-forward the transition (pseudo-element animations); continuous tween animations may loop forever and finish() would throw */
       document.getAnimations().forEach(animation => { if (animation.effect && animation.effect.pseudoElement) animation.finish(); });
       await new Promise(resolve => setTimeout(resolve, 200));
       return {

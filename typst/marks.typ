@@ -1,10 +1,8 @@
 // Marked regions, hiding them without dropping layout (`veil`), and anchoring
 // gliding layers (`anchor`). Separated from slides/frames in `elements.typ`.
 
-#import "@preview/elembic:1.1.1" as _elembic
-// Once tween is published, replace the next line with #import "@preview/tween:0.1.0" as _tween
-#import "@local/tween:0.1.0" as _tween
-#import "transitions.typ": _bundles, _checked, _pair, _types
+#import "deps.typ": _elembic, _prefix, _tween
+#import "transitions.typ": _bundles, _pair, _types
 
 /// Give a piece of content a name: this is one object, and the same `key` on
 /// two adjacent pages is the same object, which the browser pairs and
@@ -22,14 +20,9 @@
 /// unmarked is the page's: `+` and `=` cross-fade with it, which is invisible
 /// where they stay put and a double image where they move.
 ///
-/// What has no in-between (text that changes, a path against an arc, states
-/// whose element count differs) cross-fades. The PDF has no player and shows
-/// the last state (the finished figure, like a handout). In the browser the
-/// other states are stacked on the first state's box (`place`, taking no layout
-/// space) in the frame's drawing, and hidden by the runtime as data.
-///
-/// With `tween(play:)` the same states are played over time instead of
-/// stepped; the drawing says so itself and the deck only carries the word.
+/// What has no in-between (text that changes, or different layouts on the two
+/// pages) cross-fades. In-place multi-state and continuous motion (`tween`,
+/// `tween(play:)`) live in `tween` rather than `mark`.
 ///
 /// The inner `box` is required: what says where the region is and how big it
 /// is is a pair of points placed in its two corners, and only something with
@@ -91,7 +84,7 @@
 /// -> content
 #let mark = _elembic.element.declare(
   "mark",
-  prefix: "@preview/vit,v0.1.0",
+  prefix: _prefix,
   doc: "One object, named, that the browser pairs across pages.",
   count: none,
   fields: (
@@ -120,7 +113,7 @@
     let key = it.key
     let stack = it.stack
     let body = it.body
-    let effects = _checked(_pair(it.transition))
+    let effects = _pair(it.transition)
     let hold = if it.block { std.block.with(breakable: false) } else { std.box }
     _elembic.get(styles => if styles(_tween.tween).nested {
       hold(body)
@@ -185,7 +178,7 @@
 /// -> content
 #let anchor = _elembic.element.declare(
   "anchor",
-  prefix: "@preview/vit,v0.1.0",
+  prefix: _prefix,
   doc: "The point a layer is held by while it glides: the corner its body starts at.",
   count: none,
   fields: (

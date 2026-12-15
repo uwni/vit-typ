@@ -2,20 +2,17 @@
    AES-GCM signaling crypto, Hosted Web App (?src=, CSP, SVG/notes/CSS
    sanitization), Local Folder + Speaker View iframe sharing, and static-host
    silent fallback to offline QR. */
-import assert from "node:assert/strict";
 import { createServer } from "node:http";
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { extname, join, resolve } from "node:path";
-import { fileURLToPath } from "node:url";
 import worker, { SignalRoom } from "../worker/index.js";
 import { buildWeb, uiOptions } from "../web/build.mjs";
-import { buildRuleCss, buildTokensCss } from "../web/transitions.js";
+import { buildRuleCss, buildTokensCss, laserUrl } from "../web/transitions.js";
+import { frameForHash } from "../web/source.js";
 import { encryptAnswer, decryptAnswer, fromB64Url, parseVit2, buildVit2Url } from "../web/remote/signal.js";
 import { open } from "./cdp.mjs";
-import { serve } from "./serve.mjs";
 
-const ROOT = fileURLToPath(new URL("../", import.meta.url));
 const checks = [];
 const check = (name, ok, detail = "") => checks.push({ name, ok: !!ok, detail });
 
@@ -146,6 +143,26 @@ try {
     const vit2Url = buildVit2Url("https://any-domain.example/remote/", { ...ready, keyB64 }, sampleOffer);
     const parsed = parseVit2(vit2Url);
 
+    // Pairing URL origin & strict 64-hex room ID checks
+    let badProto = false, badPort = false;
+    try { buildVit2Url("ftp://localhost/remote/", { ...ready, keyB64 }, sampleOffer, "http://localhost:8080"); } catch { badProto = true; }
+    try { buildVit2Url("http://localhost:9999/remote/", { ...ready, keyB64 }, sampleOffer, "http://localhost:8080"); } catch { badPort = true; }
+    const sameLocal = buildVit2Url("http://localhost:8080/remote/", { ...ready, keyB64 }, sampleOffer, "http://localhost:8080");
+    const shortRoom = parseVit2(`vit2:${"a".repeat(16)}:${ready.token}:${keyB64}:${sampleOffer}`);
+    check("pairing URL rejects bad scheme/cross-port localhost and short room IDs",
+      badProto && badPort && !!sameLocal && shortRoom === null,
+      `badProto=${badProto} badPort=${badPort} sameLocal=${!!sameLocal} shortRoom=${shortRoom}`);
+
+    // Zero duration preserved, white laser ink preserves center stop, #page.pos resolves frame
+    const zeroCss = buildTokensCss({ duration: 0, laser: { size: 17, trail: 0 } });
+    const whiteDot = laserUrl("#ffffff", 32);
+    const hashManifest = { pages: [{ frames: [{ steps: 1 }, { steps: 0 }] }, { frames: [{ steps: 0 }, { steps: 1 }] }] };
+    check("duration 0, rounded laser-hot, white laser URL, and #page.pos hash hold",
+      zeroCss.includes("--vit-duration:0ms;") && zeroCss.includes("--vit-laser-hot:9;")
+      && zeroCss.includes("--vit-laser-trail:0ms;") && whiteDot.includes("%23ffffff")
+      && frameForHash(hashManifest, "#2.2") === 3 && frameForHash(hashManifest, "#1.2") === 0,
+      zeroCss.slice(0, 120));
+
     const sampleAnswer = "vit1:answer:0123456789abcdef:eJzLSM3JyQcAA7MBjg";
     const encrypted = await encryptAnswer(parsed.keyB64, parsed.room, sampleAnswer);
 
@@ -256,7 +273,6 @@ await new Promise(r => hostedServer.listen(0, "127.0.0.1", r));
 const hostedUrl = `http://127.0.0.1:${hostedServer.address().port}/`;
 
 // Build a hostile external deck (served on a DIFFERENT origin port with CORS *)
-writeFileSync(join(scratch, "evil-manifest.json"), "");
 const evilFrames = join(evilDeck, "frames");
 rmSync(evilDeck, { recursive: true, force: true });
 await import("node:fs").then(fs => fs.mkdirSync(evilFrames, { recursive: true }));
@@ -275,7 +291,16 @@ writeFileSync(join(evilFrames, "1.1.svg"),
   `<a href="javascript:window.__jsHref=1"><rect width="640" height="360" fill="#123456" onload="window.__onload=1" onclick="window.__onclick=1"/></a>` +
   `</svg>`);
 writeFileSync(join(evilDeck, "notes.html"),
-  `<!doctype html><body><aside data-page="0"><p>Safe note</p><script>window.__noteScript=1</script><img src="x" onerror="window.__noteImg=1"><a href="javascript:window.__noteJs=1">bad</a></aside></body>`);
+  `<!doctype html><head><style>` +
+  `@import url("https://evil.test/a.css");` +
+  `body{background:url("https://evil.test/b.png");color:rgb(255,0,0)!important}` +
+  `:root{--vit-duration:99999ms}` +
+  `.vit-bar{display:none!important}` +
+  `p{position:fixed;background-image:\\75 rl(https://evil.test/c.png)}` +
+  `&{height:9999px}` +
+  `mfrac{padding-inline:0;margin-inline:0.1em}` +
+  `mtd{math-style:compact;math-depth:auto-add}` +
+  `</style></head><body><aside data-page="0"><p>Safe note</p><style>body{opacity:0}</style><script>window.__noteScript=1</script><img src="x" onerror="window.__noteImg=1"><a href="javascript:window.__noteJs=1">bad</a></aside></body>`);
 
 const deckServer = createServer((req, res) => {
   const url = new URL(req.url, "http://127.0.0.1");
@@ -316,14 +341,17 @@ try {
       hasOnAttr: [...pageEl.querySelectorAll("*")].some(el => [...el.attributes].some(a => a.name.toLowerCase().startsWith("on"))),
       hasJsHref: !!link?.getAttribute("href"),
       noteHasSafe: noteHtml.includes("Safe note"),
-      noteHasEvil: /<script|onerror|javascript:/i.test(noteHtml),
-      styleHasEvil: styleText.includes("evil.test"),
+      noteHasEvil: /<script|<style|onerror|javascript:/i.test(noteHtml),
+      styleHasEvil: /evil\.test|@import|--vit-duration:99999ms|position:fixed|opacity:0|height:9999px/.test(styleText),
+      styleHasMath: styleText.includes(":where(.vit-notes){") && styleText.includes("mfrac{") && styleText.includes("math-style:compact"),
+      bodyUntouched: getComputedStyle(document.body).color !== "rgb(255, 0, 0)",
       controllerOrigin: new URL(vit.deck.dataset.controller).origin === location.origin,
     };
   `);
   check("Hosted ?src= blocks SVG/notes/CSS injection and binds controller to same origin",
     !audit.xss && !audit.hasSvgScript && !audit.hasOnAttr && !audit.hasJsHref
-      && audit.noteHasSafe && !audit.noteHasEvil && !audit.styleHasEvil && audit.controllerOrigin,
+      && audit.noteHasSafe && !audit.noteHasEvil && !audit.styleHasEvil
+      && audit.styleHasMath && audit.bodyUntouched && audit.controllerOrigin,
     JSON.stringify(audit));
 
   // 2c. On pure static host (no Worker -> /api/signal/open returns 404), pressing R silently falls back to offline vit1 QR

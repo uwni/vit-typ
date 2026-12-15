@@ -1,10 +1,10 @@
-// Hosted online player Service Worker (scope: "/").
-// Precaches only the player shell and desktop pairing script so local folders
-// can be dropped and presented offline after the first visit. Never caches
-// /api/*, /remote/* (which owns its own SW), or third-party ?src= decks.
-const prefix = "vit-player/" + self.registration.scope + "/";
+// Parameterized Service Worker template shared by the hosted player ("/") and
+// phone remote PWA ("/remote/"). Scopes caches to the installation and never
+// caches ignored prefixes, cross-origin requests, decks, or notes.
+const prefix = "__CACHE_PREFIX__" + self.registration.scope + "/";
 const cacheName = prefix + "__VERSION__";
 const files = __PRECACHE__;
+const ignorePrefixes = __IGNORE_PREFIXES__;
 
 self.addEventListener("install", event => event.waitUntil((async () => {
   const cache = await caches.open(cacheName);
@@ -24,7 +24,7 @@ self.addEventListener("fetch", event => {
   const scope = self.registration.scope;
   const reqUrl = new URL(event.request.url);
   if (reqUrl.origin !== new URL(scope).origin) return;
-  if (reqUrl.pathname.startsWith("/api/") || reqUrl.pathname.startsWith("/remote/")) return;
+  if (ignorePrefixes.some(path => reqUrl.pathname.startsWith(path))) return;
   const clean = reqUrl.origin + reqUrl.pathname;
   const name = clean === scope ? "index.html" : files.find(file => clean === scope + file);
   if (name) {

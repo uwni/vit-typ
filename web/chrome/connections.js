@@ -1,9 +1,11 @@
+import { MAX_SPEED, MIN_SPEED } from "../transitions.js";
 import {
-  session, vit, clients, refresh, store
+  session, vit, clients, refresh
 } from "./session.js";
 import {
-  strokePages, strokePage, laserColor, laserPixels, lasing, trailMode, stroke, endStroke,
-  pointOwner, stopPoint, clearStrokes, setTrailMode, toggleLaser, keepStroke, pointAt
+  LASER_WIDTH_RATIO, strokePages, strokePage, laserColor, laserPixels, lasing, trailMode,
+  stroke, endStroke, pointOwner, stopPoint, clearStrokes, setTrailMode, toggleLaser,
+  keepStroke, pointAt
 } from "./laser.js";
 
 /* The stage owns navigation, time and ink. A second window and a paired
@@ -43,7 +45,7 @@ export function createConnector({ toggleBlack, setSpeed }) {
         index: vit.index, step: vit.step, after: next, progress: vit.progress(),
         notes: note.content.textContent.trim(), first: vit.index === 0 && vit.step === 0,
         next: next ? vit.label(next.index, next.step) : null, speed: vit.speed, black: session.black,
-        elapsed: session.began ? Date.now() - session.began : null, color: laserColor, width: laserPixels * .22,
+        elapsed: session.began ? Date.now() - session.began : null, color: laserColor, width: laserPixels * LASER_WIDTH_RATIO,
         drawing: lasing && trailMode === "keep",
       });
       if (page !== strokePage) ink();
@@ -79,12 +81,12 @@ export function createConnector({ toggleBlack, setSpeed }) {
             if (frame < vit.total) vit.go(frame, 0);
           }
           break;
-        case "speed": if (Number.isFinite(value) && value >= .25 && value <= 4) setSpeed(value); break;
+        case "speed": if (Number.isFinite(value) && value >= MIN_SPEED && value <= MAX_SPEED) setSpeed(value); break;
         case "clear": if (!message.label || message.label === vit.label()) clearStrokes(); break;
         case "draw":
           if (live) {
             const draw = !(lasing && trailMode === "keep");
-            if (draw) { store("vit-trail-mode", "keep"); setTrailMode("keep"); }
+            if (draw) setTrailMode("keep");
             if (lasing !== draw) toggleLaser();
           }
           break;

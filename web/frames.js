@@ -1,4 +1,5 @@
 import { parseSanitizedSvg } from "./sanitize.js";
+import { assetPath, frameForHash } from "./source.js";
 
 /* ── the frames' drawings ─────────────────────────────────────────────
    In the browser a deck is a bundle described by manifest.json, with one SVG
@@ -37,13 +38,7 @@ export function initFrames(manifest, source) {
   let missing = pages.length, held = 0;
   const waiting = new Map(), everyone = [];
 
-  const opening = (() => {
-    const named = /^#(\d+)(?:\.\d+)?$/.exec(location.hash);
-    const groups = document.querySelectorAll(".vit-group");
-    if (!named || !groups.length) return 0;
-    const group = groups[Math.min(Math.max(named[1] - 1, 0), groups.length - 1)];
-    return Math.max(0, pages.indexOf(group.querySelector(".vit-page[data-src]")));
-  })();
+  const opening = pages.length ? Math.min(frameForHash(manifest, location.hash), pages.length - 1) : 0;
 
   const nearest = test => {
     const stage = window.vit?.index >= 0 ? window.vit.index : opening;
@@ -116,7 +111,7 @@ export function initFrames(manifest, source) {
   const assets = new Map(), loaded = new Map();
   const asset = (name, needed) => {
     if (!assets.has(name)) {
-      assets.set(name, source.text(`assets/${name}`, { needed }).then(picture => {
+      assets.set(name, source.text(assetPath(name), { needed }).then(picture => {
         loaded.set(name, picture);
       }, error => {
         console.error(`[vit] a picture passed through did not load (${error.message})`);

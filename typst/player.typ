@@ -1,19 +1,16 @@
 // The player: emits pure deck content (`frames/*.svg`, `manifest.json`,
-// optional `notes.html`, `assets/*`) alongside prebuilt static passthrough
+// `notes.html`, `assets/*`) alongside prebuilt static passthrough
 // player files (`index.html` and optional `remote.js`). Typst never assembles
-// player HTML, and `body` is laid out once.
+// player HTML, and `body` is laid out once. `notes.html` is always emitted so
+// layout converges in two passes; `manifest.notes` is `null` when empty.
 
-#import "@preview/elembic:1.1.1" as _elembic
-// Once tween is published, replace the next line with #import "@preview/tween:0.1.0" as _tween
-#import "@local/tween:0.1.0" as _tween
-#import "transitions.typ": _bezier, _checked, _pair
+#import "deps.typ": _elembic, _tween
+#import "transitions.typ": _bezier, _pair
 #import "elements.typ": _stage, mark, slide, turning
 #import "collect.typ": _marks, _pages, _plain, _regions, _rules, _steps
 
-/// The package's version, read from the manifest so there is one place to bump
-/// it. Not named `version`: that is a Typst built-in, and `import: *` would
-/// shadow it.
-/// -> str
+/// The package's version, read from `typst.toml` so there is one place to bump it.
+/// -> version
 #let version = version(toml("typst.toml").package.version.split(".").map(int))
 
 /// Default public HTTPS remote controller URL used when `remote` is left at
@@ -24,9 +21,9 @@
 #let _default-remote = "https://vit.app/remote/"
 
 /// The player: wraps a document's slides and compiles browser bundles into
-/// pure content (`frames/*.svg`, `manifest.json`, optional `notes.html`,
-/// `assets/*`) plus static passthrough player assets (`index.html`, and
-/// `remote.js` unless disabled).
+/// pure content (`frames/*.svg`, `manifest.json`, `notes.html`, `assets/*`)
+/// plus static passthrough player assets (`index.html`, and `remote.js` unless
+/// disabled).
 ///
 /// `deck` is a document that is nothing but a vit deck: it sets the page, the
 /// text and the title, and then calls this. A package that already sets its
@@ -69,7 +66,7 @@
   /// -> content
   body,
 ) = {
-  let _ = _checked(_pair(transition))
+  let _ = _pair(transition)
   _bezier(easing)
   assert(theme in (auto, "dark", "light"), message: "theme must be auto, \"dark\" or \"light\"")
   let remote-value = if remote == auto or remote == true {

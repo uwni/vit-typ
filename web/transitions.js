@@ -6,13 +6,28 @@ const PAGES = ["root", "vit-page"];
 const ISOLATED_KNOBS = new Set(["duration", "easing", "zoom", "push", "fit", "anchor"]);
 const SAFE_KNOB = /^[a-z0-9-]+$/;
 const SAFE_VALUE = /^[A-Za-z0-9 .,%()+*/:#-]+$/;
-const UNSAFE_VALUE = /\/\*|\*\/|[;{}@\\<>\r\n]|(?:url|image-set|expression|import)\s*\(/i;
+export const UNSAFE_CSS_VALUE = /\/\*|\*\/|[;{}@\\<>\r\n]|(?:url|image-set|cross-fade|element|expression|src|import)\s*\(/i;
 const CONTEXTUAL_VALUE = /(^|[^a-z-])(inherit|initial|unset|revert|revert-layer)([^a-z-]|$)|(var|env|attr)\s*\(/i;
-const HEX_COLOR = /^#[0-9a-fA-F]{6}$/;
+export const HEX_COLOR = /^#[0-9a-fA-F]{6}$/;
+export const TRAIL_FRAME_MS = 16;
+export const MIN_SPEED = 0.25;
+export const MAX_SPEED = 4;
+export const DEFAULTS = {
+  duration: 700,
+  easing: [0.32, 0.72, 0, 1],
+  laser: { ink: "#ff3c3c", size: 32, trail: 400 },
+};
+
+export const finiteNumber = (value, fallback) => {
+  const n = value === null || value === undefined || value === "" ? NaN : Number(value);
+  return Number.isFinite(n) ? n : fallback;
+};
+
+export const laserHot = size => Math.round(size / 2);
 
 export function laserUrl(ink, size) {
-  const color = HEX_COLOR.test(ink) ? ink.slice(1).toLowerCase() : "ff3c3c";
-  const px = Math.min(128, Math.max(8, Math.round(Number(size) || 32)));
+  const color = HEX_COLOR.test(ink) ? ink.slice(1).toLowerCase() : DEFAULTS.laser.ink.slice(1);
+  const px = Math.min(128, Math.max(8, Math.round(finiteNumber(size, DEFAULTS.laser.size))));
   const svg =
     "%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32' width='" + px + "' height='" + px +
     "'%3E%3Cdefs%3E%3CradialGradient id='g'%3E%3Cstop offset='0%25' stop-color='%23ffffff'/%3E" +
@@ -24,18 +39,18 @@ export function laserUrl(ink, size) {
 }
 
 export function buildTokensCss(manifest) {
-  const duration = Math.max(0, Math.round(Number(manifest.duration) || 700));
+  const duration = Math.max(0, Math.round(finiteNumber(manifest.duration, DEFAULTS.duration)));
   const easing = Array.isArray(manifest.easing) && manifest.easing.length === 4 && manifest.easing.every(Number.isFinite)
-    ? manifest.easing : [0.32, 0.72, 0, 1];
-  const ink = HEX_COLOR.test(manifest.laser?.ink) ? manifest.laser.ink : "#ff3c3c";
-  const size = Math.min(128, Math.max(8, Math.round(Number(manifest.laser?.size) || 32)));
-  const trail = Math.max(0, Math.round(Number(manifest.laser?.trail ?? 400)));
+    ? manifest.easing : DEFAULTS.easing;
+  const ink = HEX_COLOR.test(manifest.laser?.ink) ? manifest.laser.ink : DEFAULTS.laser.ink;
+  const size = Math.min(128, Math.max(8, Math.round(finiteNumber(manifest.laser?.size, DEFAULTS.laser.size))));
+  const trail = Math.max(0, Math.round(finiteNumber(manifest.laser?.trail, DEFAULTS.laser.trail)));
   const tokens = {
     duration: `${duration}ms`,
     easing: `cubic-bezier(${easing.join(", ")})`,
     "laser-ink": ink,
     "laser-size": `${size}px`,
-    "laser-hot": String(Math.round(size / 2)),
+    "laser-hot": String(laserHot(size)),
     laser: laserUrl(ink, size),
     "laser-trail": `${trail}ms`,
   };
@@ -53,7 +68,7 @@ function cleanSettings(settings) {
   const entries = [];
   for (const [name, raw] of Object.entries(settings)) {
     const value = String(raw ?? "").trim();
-    if (!SAFE_KNOB.test(name) || !value || UNSAFE_VALUE.test(value)) continue;
+    if (!SAFE_KNOB.test(name) || !value || UNSAFE_CSS_VALUE.test(value)) continue;
     entries.push([name, value]);
   }
   return entries;

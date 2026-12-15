@@ -194,19 +194,14 @@
     + _bundles(pair).map(bundle => " " + _tag(bundle.role, bundle.settings)).join()
 )
 
-/// Validate a transition pair where it is written so any mistake fails on
-/// every pass rather than being delayed inside a query context.
+/// Effective transition pair for a slide: its own `transition`, or the run's `turn`.
 /// -> none | dictionary
-#let _checked(
-  /// -> none | dictionary
-  pair,
+#let _slide-effects(
+  /// Slide fields dictionary or element instance.
+  fields,
 ) = {
-  if pair != none {
-    for bundle in _bundles(pair) {
-      let _ = _tag(bundle.role, bundle.settings)
-    }
-  }
-  pair
+  let own = _pair(fields.transition)
+  if own == none { _pair(fields.turn) } else { own }
 }
 
 /// Between frames of one page the layout stays put and changes incrementally,

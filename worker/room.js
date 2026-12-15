@@ -3,14 +3,11 @@
 // Enforces 60s TTL, single-write lock, constant-time token check, and an
 // 8 KiB hard cap on encrypted Answer payloads.
 
-export const ROOM_TTL_MS = 60_000;
+import { B64URL, TOKEN_HEADER, toB64Url } from "../web/remote/protocol.js";
+
+const ROOM_TTL_MS = 60_000;
 export const MAX_BODY_BYTES = 8192;
-
-const B64URL = /^[A-Za-z0-9_-]+$/;
-const NO_STORE = { "cache-control": "no-store" };
-
-const toB64Url = bytes =>
-  btoa(String.fromCharCode(...bytes)).replaceAll("+", "-").replaceAll("/", "_").replace(/=+$/, "");
+export const NO_STORE = { "cache-control": "no-store" };
 
 function constantTimeEqual(a, b) {
   if (typeof a !== "string" || typeof b !== "string") return false;
@@ -111,7 +108,7 @@ export class SignalRoom {
     if (this.written) {
       return new Response("Answer already submitted", { status: 409, headers: NO_STORE });
     }
-    const token = request.headers.get("x-vit-token") ?? "";
+    const token = request.headers.get(TOKEN_HEADER) ?? "";
     if (!constantTimeEqual(token, this.token)) {
       return new Response("Forbidden", { status: 403, headers: NO_STORE });
     }

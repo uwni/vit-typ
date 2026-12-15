@@ -1,4 +1,4 @@
-import { deck, store } from "./session.js";
+import { store } from "./session.js";
 
 /* ── the desk's two boundaries ────────────────────────────────────────
    Which grip is being dragged is the browser's answer: it hit-tests the grip

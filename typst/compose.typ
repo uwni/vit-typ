@@ -5,6 +5,9 @@
 
 #import "elements.typ": mark, veil
 
+#let _layer-labels = (<vit-layer>, <vit-anchor>, <vit-box>, <vit-drawn>)
+#let _mark-labels = (<vit-mark>, <vit-mark-end>, .._layer-labels)
+
 /// A layer of a stack, as the records between its mark's corners describe it:
 /// where it starts and ends, and what it can be anchored by (see `layers`).
 /// -> dictionary
@@ -55,6 +58,11 @@
   layer
 }
 
+/// Feed `record` into every open entry that carries an active layer.
+#let _note-open(open, record) = open.map(entry => {
+  if entry.layer == none { entry } else { entry + (layer: _noted(entry.layer, record)) }
+})
+
 /// The point a layer is held by while it glides: an `anchor` written in it,
 /// and otherwise, for content, the corner of its first box or block, and for
 /// a drawing library's objects, the first thing the library laid out for it.
@@ -83,22 +91,17 @@
   /// -> array
   records,
 ) = {
-  // for each mark open at this record, which layer it is (an index into
-  // `layers`), or none for a mark that is not a layer
   let open = ()
   let layers = ()
   for record in records {
     if record.label == <vit-mark> {
-      for index in open { if index != none { layers.at(index) = _noted(layers.at(index), record) } }
-      if record.value.stack == none { open.push(none) } else {
-        open.push(layers.len())
-        layers.push(_layer(record))
-      }
+      open = _note-open(open, record)
+      open.push((layer: if record.value.stack == none { none } else { _layer(record) }))
     } else if record.label == <vit-mark-end> {
-      let index = open.pop()
-      if index != none { layers.at(index).to = record.at }
+      let entry = open.pop()
+      if entry.layer != none { layers.push(entry.layer + (to: record.at)) }
     } else {
-      for index in open { if index != none { layers.at(index) = _noted(layers.at(index), record) } }
+      open = _note-open(open, record)
     }
   }
   let errors = ()
@@ -315,9 +318,7 @@
     // own that holds none of the records it reads (see `_marks`).
     if arrived.len() > 1 {
       context {
-        let records = query(selector.or(
-          <vit-mark>, <vit-mark-end>, <vit-layer>, <vit-anchor>, <vit-box>, <vit-drawn>,
-        ).after(start).before(here()))
+        let records = query(selector.or(.._mark-labels).after(start).before(here()))
         let errors = _stacks(records.map(record => (
           label: record.label,
           value: record.value,

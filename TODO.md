@@ -3,24 +3,24 @@
 ## Bundle export is experimental
 
 A deck for the browser is a bundle: one compile with `--features bundle,html
--f bundle` writes `index.html` and one SVG per frame, each frame a page laid
-out by Typst itself. Typst 0.15.1 ships bundle export behind its feature flag
+-f bundle` writes `manifest.json`, `notes.html`, `index.html`, and one SVG per
+frame, each frame a page laid out by Typst itself. Typst 0.15.1 ships bundle
+export behind its feature flag
 and says its behaviour may change. **When it is stable, drop the flags** from
 the commands in the README, the tutorial and the tests (`tests/invariants.mjs`
 compiles with them), and check that a frame's document is still one page and
 that a position inside it still resolves through the bundle's introspector.
 
-The frames' file names (`frames/<page>.<frame>.svg`) come from two counters,
-one in each of the bundle's two layouts of the deck (see `_filed` and
-`_loaded`). If Typst grows a way to name a document by where it is without
-counting, they can go.
+The frames' file names (`frames/<page>.<frame>.svg`) come from the `_filed`
+counter in `typst/elements.typ`. If Typst grows a way to name a document by
+where it is without counting, it can go.
 
 ## What a deck costs Typst
 
 Typst gives a document five layout passes to settle. A deck takes **two**, the
 floor for any document that asks a question at all, and vit adds nothing to
 what its content costs on its own: see **The introspection budget** in
-`docs/internals.md` for the two facts about Typst's loop that decide this and
+`docs/introspection.md` for the two facts about Typst's loop that decide this and
 the six rules that follow from them. Every construct in the package has been
 measured at two, in the browser and on paper, and so has `tests/fixture.typ`;
 `examples/tutorial.typ` takes three, which is theorion's proof by itself (its
@@ -69,7 +69,7 @@ why, `tools/typst-convergence-debug.patch`.
 
 `mark`, `slide`, `anchor`, `tween`, `waapi.animate` and `waapi.track` are
 [`elembic`](https://typst.app/universe/package/elembic/) elements, and the host
-protocol is an elembic style chain; see **Elements** in `docs/internals.md`.
+protocol is an elembic style chain; see **Elements** in `docs/transitions.md` (and `docs/internals.md`).
 Elembic is the prototype of the custom elements Typst is to grow, so the day
 they land the change is mechanical: `elembic.element.declare` → the native
 declaration, `elembic.set_` → `set`, `elembic.show_` → `show`, `elembic.get` → `context element.field`,
@@ -97,8 +97,8 @@ too, that frame is never painted and the screen keeps showing the previous one.
 then the rest of the page keeps painting and the deck's box shows as a hole.
 
 `.vit-plate` fills the hole with the page itself: a `<use>` of the drawing the
-deck holds, at the deck's size, placed under it (`chrome/desk.typ`,
-`web/deck.css`, and `point(plate, current)` in `render()`). It renders nothing
+deck holds, at the deck's size, placed under it (`web/boot.js`,
+`web/layout.css`, and `point(plate, current)` in `render()`). It renders nothing
 twice and costs nothing to measure, but it only exists to cover one frame of
 one browser behaviour.
 

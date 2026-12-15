@@ -30,7 +30,7 @@ try {
   ("mixed", (effect: "zoom", zoom: 4, background: "rgb(calc(var(--vit-zoom) * 40) 0 0)")),
 )
 #metadata((cases: cases.map(((name, input)) => {
-  let pair = vit._checked(vit._pair(input))
+  let pair = vit._pair(input)
   (name: name, types: vit._types(pair), rules: vit._bundles(pair))
 })))<settings-rules>
 `);

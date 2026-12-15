@@ -1,6 +1,5 @@
 <script lang="ts">
 	import { cn, type WithElementRef } from "#lib/ui/utils.js";
-	import CodeBlockLine from "./code-block-line.svelte";
 	import type { HTMLAttributes } from "svelte/elements";
 
 	let {
@@ -9,34 +8,20 @@
 		style,
 		code,
 		wrap = false,
-		lineNumbers = false,
-		startLine = 1,
 		children,
 		...restProps
 	}: WithElementRef<HTMLAttributes<HTMLPreElement>> & {
-		/** Plain text to render. Split into lines when `lineNumbers` is set. */
 		code?: string;
 		wrap?: boolean;
-		lineNumbers?: boolean;
-		startLine?: number;
 	} = $props();
-
-	// A `code` string is split into lines so each one can be numbered.
-	const lines = $derived(
-		code !== undefined && lineNumbers ? code.replace(/\n$/, "").split("\n") : null
-	);
 </script>
 
 {#snippet content()}
 	<code
 		data-slot="code-block-code"
-		class="grid min-h-lh min-w-max grid-cols-1 content-start in-data-numbered:grid-cols-[auto_minmax(0,1fr)] in-data-wrap:min-w-0"
+		class="grid min-h-lh min-w-max grid-cols-1 content-start in-data-wrap:min-w-0"
 	>
-		{#if lines}
-			{#each lines as line, index (index)}
-				<CodeBlockLine code={line} />
-			{/each}
-		{:else if code !== undefined}
+		{#if code !== undefined}
 			{code}
 		{:else}
 			{@render children?.()}
@@ -50,12 +35,11 @@
 	bind:this={ref}
 	data-slot="code-block-content"
 	data-wrap={wrap || undefined}
-	data-numbered={lineNumbers || undefined}
 	dir="ltr"
 	tabindex={0}
-	style="counter-reset: line {startLine - 1};{style ?? ''}"
+	{style}
 	class={cn(
-		"px-3 py-3 leading-relaxed group-has-data-[slot=code-block-header]/code-block:pt-2 group-has-data-[slot=code-block-footer]/code-block:pb-2 group-data-[size=sm]/code-block:px-2.5 group-data-[size=sm]/code-block:py-2.5 group-data-[size=sm]/code-block:group-has-data-[slot=code-block-header]/code-block:pt-1.5 min-h-0 min-w-0 scroll-fade-x scrollbar-thin overflow-auto text-start font-mono outline-none data-wrap:scroll-fade-y data-wrap:overflow-x-hidden data-wrap:overflow-y-auto data-wrap:wrap-anywhere data-wrap:whitespace-pre-wrap",
+		"px-3 py-3 leading-relaxed group-data-[size=sm]/code-block:px-2.5 group-data-[size=sm]/code-block:py-2.5 min-h-0 min-w-0 scroll-fade-x scrollbar-thin overflow-auto text-start font-mono outline-none data-wrap:scroll-fade-y data-wrap:overflow-x-hidden data-wrap:overflow-y-auto data-wrap:wrap-anywhere data-wrap:whitespace-pre-wrap",
 		className
 	)}
 	{...restProps}>{@render content()}</pre>

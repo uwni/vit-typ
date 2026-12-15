@@ -48,7 +48,7 @@ export function createSteps({ announce, moveDone }) {
   const stepTo = (frame, step, instant) => {
     /* nothing to step yet: the frame is put at rest when it arrives (arrive) */
     if (!arrived(frame)) return;
-    const slide = slides[frame], plan = stepsOf(frame), from = at(frame);
+    const plan = stepsOf(frame), from = at(frame);
     step = Math.max(0, Math.min(plan.count, step));
     if (step === from) return;
     stepOfFrame[frame] = step;

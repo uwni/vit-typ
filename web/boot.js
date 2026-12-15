@@ -3,11 +3,11 @@
 // speaker mirror), loads manifest.json (+ optional notes.html), synthesizes the
 // deck DOM and safe View Transition stylesheet, then starts frames, hoist,
 // remote entry hook, and runtime.
-import { buildRulesCss, buildTokensCss } from "./transitions.js";
+import { buildRulesCss, buildTokensCss, DEFAULTS, TRAIL_FRAME_MS } from "./transitions.js";
 import { parseNotesDocument } from "./sanitize.js";
 import { filesFromInput } from "./local.js";
 import {
-  createHttpSource, createLocalSource, createMirrorSource, parseSrcUrl, resolveHttpBase
+  createHttpSource, createLocalSource, createMirrorSource, flattenSteps, parseSrcUrl, resolveHttpBase
 } from "./source.js";
 import { initFrames } from "./frames.js";
 import { initHoist } from "./hoist.js";
@@ -30,14 +30,14 @@ const el = (tag, attrs = {}, text) => {
 };
 
 let baseCssCache = null;
-function applyStylesheet(manifest) {
+function applyStylesheet(manifest, notesCss = "") {
   let style = document.getElementById("vit-style");
   if (!style) {
     style = document.head.appendChild(document.createElement("style"));
     style.id = "vit-style";
   }
   if (baseCssCache === null) baseCssCache = style.textContent;
-  style.textContent = buildTokensCss(manifest) + baseCssCache + buildRulesCss(manifest.rules);
+  style.textContent = buildTokensCss(manifest) + baseCssCache + buildRulesCss(manifest.rules) + notesCss;
 }
 
 function resolveControllerUrl(manifest) {
@@ -49,7 +49,7 @@ function resolveControllerUrl(manifest) {
 
 function hydrateDeckDom(manifest, mirror) {
   document.title = manifest.title || "vit";
-  const allSteps = manifest.pages.flatMap(page => page.frames.map(frame => frame.steps || 0));
+  const allSteps = flattenSteps(manifest);
   const controller = resolveControllerUrl(manifest);
   const deckAttrs = {
     class: "vit-deck",
@@ -100,7 +100,7 @@ function hydrateDeckDom(manifest, mirror) {
       rail.append(thumb);
     });
     const trail = svgEl("svg", { class: "vit-trail", "aria-hidden": "true" });
-    const segments = Math.max(64, Math.ceil((manifest.laser?.trail ?? 400) / 16));
+    const segments = Math.max(64, Math.ceil((manifest.laser?.trail ?? DEFAULTS.laser.trail) / TRAIL_FRAME_MS));
     for (let i = 0; i < segments; i++) trail.append(svgEl("path"));
     nodes.push(
       rail,
@@ -117,10 +117,10 @@ function hydrateDeckDom(manifest, mirror) {
 
 async function launchWithSource(source, mirror) {
   const manifest = await source.manifest();
-  let notesMap = new Map();
+  let notesMap = new Map(), notesCss = "";
   if (manifest.notes && !mirror) {
     try {
-      notesMap = parseNotesDocument(await source.text(manifest.notes, { needed: true }));
+      ({ notes: notesMap, css: notesCss } = parseNotesDocument(await source.text(manifest.notes, { needed: true })));
     } catch (error) {
       console.error(`[vit] speaker notes did not load (${error.message})`);
     }
@@ -129,7 +129,7 @@ async function launchWithSource(source, mirror) {
   window.vitMarks = manifest.marks;
   window.vitRegions = manifest.regions;
   window.vitPictures = manifest.pictures;
-  applyStylesheet(manifest);
+  applyStylesheet(manifest, notesCss);
   hydrateDeckDom(manifest, mirror);
   initFrames(manifest, source);
   initHoist(manifest);

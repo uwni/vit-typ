@@ -39,7 +39,6 @@ export async function filesFromDirectoryHandle(dirHandle) {
   return map;
 }
 
-// Recursively read a dropped DataTransferItemList using webkitGetAsEntry().
 export async function filesFromDrop(dataTransfer) {
   const items = [...(dataTransfer?.items ?? [])];
   const entries = items.map(item => item.webkitGetAsEntry?.()).filter(Boolean);

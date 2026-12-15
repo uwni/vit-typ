@@ -1,3 +1,6 @@
+import { MAX_SPEED, MIN_SPEED } from "../transitions.js";
+import { flattenSteps } from "../source.js";
+
 const root = document.documentElement;
 let deck, slides, frameCount;
 
@@ -14,7 +17,7 @@ let notesByPage = new Map();
 let speed = 1;
 const scaledDuration = duration => Math.round(duration / speed);
 const setSpeed = value => {
-  speed = Math.min(4, Math.max(0.25, Math.round(value * 100) / 100));
+  speed = Math.min(MAX_SPEED, Math.max(MIN_SPEED, Math.round(value * 100) / 100));
   root.style.setProperty("--vit-speed", speed);
 };
 
@@ -62,7 +65,7 @@ let STEPS = [];
 const stepCount = frame => STEPS[frame] || 0;
 
 const settings = manifest => {
-  STEPS = manifest.pages.flatMap(page => page.frames.map(frame => frame.steps || 0));
+  STEPS = flattenSteps(manifest);
   defaultDuration = manifest.duration;
   EASING = manifest.easing;
   reduced = matchMedia("(prefers-reduced-motion: reduce)");
@@ -124,7 +127,6 @@ const initializeModel = (manifest, notes) => {
   if (!frameCount) return false;
   notesByPage = notes ?? new Map();
   settings(manifest);
-  if (mirror) document.querySelector(".vit-rail")?.remove();
   findRail();
   buildModel(manifest);
   return true;

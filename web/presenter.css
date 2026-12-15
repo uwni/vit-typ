@@ -30,6 +30,9 @@ footer {
   .vit-controller #next { display: none; }
   .vit-controller footer #mode { flex: 1; }
   .caption { min-height: 46px; }
+  .vit-speaker #slides { grid-template-rows: auto minmax(0, 1fr); }
+  .vit-speaker #current { width: min(100%, calc(38dvh * var(--vit-width) / var(--vit-height))); margin: auto; }
+  .vit-speaker .brand span { display: none; }
 }
 @media (max-height: 500px) and (orientation: landscape) {
   header { height: 46px; }
@@ -73,11 +76,6 @@ footer {
   .vit-speaker .stage { flex: 1; container-type: size; }
   .vit-speaker #current { width: min(100%, calc(100cqh * var(--vit-width) / var(--vit-height))); margin: auto; }
   .vit-speaker #following { width: min(100%, calc(30dvh * var(--vit-width) / var(--vit-height))); }
-}
-@media (max-width: 740px), (orientation: portrait) {
-  .vit-speaker #slides { grid-template-rows: auto minmax(0, 1fr); }
-  .vit-speaker #current { width: min(100%, calc(38dvh * var(--vit-width) / var(--vit-height))); margin: auto; }
-  .vit-speaker .brand span { display: none; }
 }
 @media (max-height: 610px) {
   .vit-speaker header { height: 48px; }

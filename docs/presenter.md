@@ -77,8 +77,9 @@ changes. The toolbar drawn only on pointer moves disappeared for the whole of
 every transition, and the laser's dot drawn only on pointer moves was left on
 screen after the deck changed mode under it.
 
-`typst/chrome/` emits the desk, rail, notes and laser layers. The deck
-drives the rail and notes. The chrome drives the grips and laser.
+`web/boot.js` synthesizes the desk, rail, notes, and laser layers from
+`manifest.json` (omitting them in `vit-mirror*` speaker preview iframes). The
+deck drives the rail and notes; the chrome drives the grips and laser.
 
 **The chrome is per window.** `web/chrome.js` mounts `web/Chrome.svelte`
 in each window. Each instance owns its toolbar, keyboard shortcuts and
@@ -94,34 +95,44 @@ the speaker and phone and `web/remote/Pair.svelte` for the pairing panel.
 All controls share the [shadcn-svelte Nova registry](https://github.com/huntabyte/shadcn-svelte/tree/7da90a37d6d55912dac175b6eac988e6830f0136/docs/static/registry/styles/nova)
 with the neutral theme, Lucide and an embedded Latin subset of Geist.
 The components in `web/ui/` use local imports and the lite build
-of tailwind-variants. The shared `cn` helper resolves conflicting utilities
-with tailwind-merge. Tailwind utilities are scoped to the controls.
+of tailwind-variants. The shared `cn` helper (from the standalone `cn` package)
+resolves conflicting utilities. Tailwind utilities are scoped to the controls.
 The rail and notes use the same neutral palette through `--vit-*` variables.
 The Svelte components receive state and timer updates.
 Ink and pointer samples go straight to the drawing surface.
 
-**Controller assets.** The package build produces a single browser script
-for the host and phone. The file map in `web/build.mjs` supplies the worker's
-precache list. Adding the worker itself completes `typst/web/controller.json`,
-the list of files Typst exports. With `remote: true` or a controller URL, Typst includes the pairing
-entry point and writes the reusable `controller/` files. Otherwise it skips
-both and leaves the local speaker port in place. The stage requests
-`controller/app.js` only on the first pairing action. The controller service worker caches the app within that directory,
-leaving the deck and speaker notes outside its scope.
+**Controller assets and signaling.** `web/build.mjs` builds two separate targets
+from the same source using Vite `define` flags (`__VIT_HOSTED__`, `__VIT_PWA__`,
+`__VIT_SIGNAL__`):
 
-**QR pairing.** The PC uses the configured HTTPS controller address
-or resolves `./controller/` beside an HTTPS deck. It appends the session
-ID and the deflated WebRTC offer as a URL-safe Base64 fragment. Opening
-that URL launches the controller directly into the reply step. The
-fragment is removed before decoding. A previously installed controller
-can also scan the QR and process the fragment without visiting the URL.
-Replies and offers without a controller address use a smaller binary
-QR with an ASCII header and raw compressed bytes. If a link exceeds
-the QR byte limit, the PC falls back to the binary offer.
-The controller script embeds the compressed [ZXing-C++ QR reader](../web/remote/qr/README.md).
+- **Standalone (`typst/web/`)**: single-file `index.html`, lazy desktop pairing
+  bundle `remote.js`, and unminified `deck.css` (read by `typst/transitions.typ`
+  to validate `--vit-*` knobs). Bundles never ship a duplicate phone
+  `controller/` directory. With `remote: auto` (default), `"offline"`, or a
+  custom HTTPS URL, Typst emits `remote.js` and `web/remote/entry.js` loads it
+  on first pairing action; `remote: false` omits it.
+- **Hosted (`dist/web/`)**: external-script online player (`/` + `/sw.js`),
+  phone remote PWA (`/remote/` + `/remote/sw.js` with an independent manifest
+  and scope), and strict CSP `_headers` with zero hardcoded domains. Both
+  service workers are rendered from the parameterized `web/sw.js` template.
+
+**QR pairing and one-way signaling.** Shared constants and URL validation live
+in `web/remote/protocol.js` (zero DOM, imported by both `web/` and `worker/`).
+When the deck's origin matches the remote URL over HTTPS (or same-origin local
+HTTP) and `/api/signal/*` is reachable (`worker/index.js` + `SignalRoom` Durable
+Object, pure in-memory, 60 s TTL, single-write lock, 8 KiB cap, IP rate limits),
+pressing **R** opens a WebSocket room (1.5 s timeout) and encodes a `vit2:` URL
+carrying the 64-hex room ID, write token, 128-bit AES-GCM key, and deflated
+WebRTC offer in the fragment. The phone strips the fragment, POSTs the
+AES-GCM-encrypted answer (AAD = room ID) to `/api/signal/<room>`, and the host
+closes the room as soon as it connects. On static hosts, `file://`,
+`remote: "offline"`, timeouts, or `429`/`503`, pairing falls back silently to
+two-way `vit1:` QR codes. If a link exceeds the QR byte limit (2,331 bytes),
+the PC falls back to a compact binary QR.
+The pairing scripts embed the compressed [ZXing-C++ QR reader](../web/remote/qr/README.md).
 Starting a camera scan inflates and instantiates it locally, including
 when the deck is opened from a file. Each scan reuses one WebAssembly
-buffer for the square RGBA crop and the decoded bytes. When more than one
+buffer for the square RGBA crop (up to `MAX_QR_SIDE = 960`) and the decoded bytes. When more than one
 video input is available, the pairing dialog shows a camera selector and
 remembers the chosen device; on the desktop host it prefers physical cameras
 over virtual or Continuity cameras when no preference is stored. Both the

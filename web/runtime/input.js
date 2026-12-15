@@ -1,3 +1,4 @@
+import { parseHash } from "../source.js";
 import {
   inOverview, atDesk, state, groups, groupCount, deck, slides, root, groupOfFrame, POSITIONS,
   rail
@@ -6,7 +7,6 @@ import {
 export function createInput({ move, go, goto, next, previous }) {
   const toggleOverview = () => move({ mode: inOverview() ? "present" : "overview" });
   const toggleDesk = () => move({ mode: atDesk() ? "present" : "desk" });
-  /* the selected page, full size */
   const present = () => move({ mode: "present" });
 
   /* Choosing a position: from the overview it opens the page, from the desk or
@@ -176,11 +176,10 @@ export function createInput({ move, go, goto, next, previous }) {
 
   /* "#3" = page 3, first position; "#3.4" = page 3, fourth position (frames and steps flattened) */
   const fromHash = () => {
-    const match = /^#(\d+)(?:\.(\d+))?$/.exec(location.hash);
-    if (!match) return POSITIONS[0];
-    const group = groups[Math.min(Math.max(parseInt(match[1], 10) - 1, 0), groupCount - 1)];
-    return group.positions[
-      Math.min(Math.max(match[2] ? parseInt(match[2], 10) - 1 : 0, 0), group.positions.length - 1)];
+    const parsed = parseHash(location.hash);
+    if (!parsed) return POSITIONS[0];
+    const group = groups[Math.min(parsed.page, groupCount - 1)];
+    return group.positions[Math.min(parsed.position, group.positions.length - 1)];
   };
 
   const initializeInput = () => {

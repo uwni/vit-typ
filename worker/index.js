@@ -2,13 +2,10 @@
 // Static assets (`/` online player and `/remote/` PWA) are served directly by
 // Cloudflare Workers Static Assets without invoking this Worker; only
 // `/api/signal/*` hits this handler.
-import { MAX_BODY_BYTES, SignalRoom } from "./room.js";
+import { MAX_BODY_BYTES, NO_STORE, SignalRoom } from "./room.js";
+import { SIGNAL_PREFIX, TOKEN_HEADER, isRoomId, isToken } from "../web/remote/protocol.js";
 
 export { SignalRoom };
-
-const ROOM_ID = /^[a-f0-9]{64}$/;
-const TOKEN = /^[A-Za-z0-9_-]{16,64}$/;
-const NO_STORE = { "cache-control": "no-store" };
 
 function isSameOrigin(request, url) {
   const origin = request.headers.get("origin");
@@ -34,7 +31,7 @@ async function checkLimit(limiter, key) {
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
-    if (!url.pathname.startsWith("/api/signal/")) {
+    if (!url.pathname.startsWith(SIGNAL_PREFIX)) {
       return env.ASSETS ? env.ASSETS.fetch(request) : new Response("Not found", { status: 404 });
     }
 
@@ -43,7 +40,7 @@ export default {
       return new Response("Origin mismatch", { status: 403, headers: NO_STORE });
     }
 
-    const subpath = url.pathname.slice("/api/signal/".length);
+    const subpath = url.pathname.slice(SIGNAL_PREFIX.length);
 
     if (request.method === "GET" && subpath === "open") {
       if (request.headers.get("upgrade")?.toLowerCase() !== "websocket") {
@@ -57,9 +54,9 @@ export default {
       return stub.fetch(new Request(new URL(`/open/${id.toString()}`, url), request));
     }
 
-    if (request.method === "POST" && ROOM_ID.test(subpath)) {
-      const token = request.headers.get("x-vit-token") ?? "";
-      if (!TOKEN.test(token)) {
+    if (request.method === "POST" && isRoomId(subpath)) {
+      const token = request.headers.get(TOKEN_HEADER) ?? "";
+      if (!isToken(token)) {
         return new Response("Missing token", { status: 401, headers: NO_STORE });
       }
       const lengthHeader = request.headers.get("content-length");
@@ -80,7 +77,7 @@ export default {
         method: "POST",
         headers: {
           "content-type": request.headers.get("content-type") ?? "application/json",
-          "x-vit-token": token,
+          [TOKEN_HEADER]: token,
           ...(lengthHeader != null ? { "content-length": lengthHeader } : {}),
         },
         body: request.body,

@@ -1,9 +1,10 @@
 # Building the package
 
 For maintainers changing the browser code, run `npm install` and
-`npm run build` in the checkout. This refreshes the shipped assets in
-`typst/web/`, builds the release package under `dist/<version>/`, and
-regenerates `docs/api.pdf`. Use `npm run watch` while editing.
+`npm run build` in the checkout. This builds the standalone player assets in
+`typst/web/`, the release package under `dist/<version>/`, the deployable hosted
+web app under `dist/web/` (`npm run build:web` builds it alone without Typst),
+and regenerates `docs/api.pdf`. Use `npm run watch` while editing.
 Typst users only run `typst compile`; the frontend toolchain stays a
 maintainer build step and ships nothing into the package but `typst/web/`.
 Recompile the tutorial with the [commands in the README](../README.md#use) to update the live demo.
@@ -28,34 +29,45 @@ binary files and lockfiles.
 ```
 typst/typst.toml    package manifest; its version names the build's directory
 typst/lib.typ       entry point: re-exports the API, each part from the module responsible for it
-typst/transitions.typ  the effects, a transition as a pair with settings, and the stylesheet they become
-typst/elements.typ  what a document writes: slide (and its frames, each a page and a file of the bundle), turning, mark, veil, anchor
-typst/compose.typ   frames and drawings from parts: reveal, build, layers, and what a stack of layers recorded
-typst/player.typ    the player (the bundle's HTML: stylesheet, tables, chrome, scripts) and deck
-typst/collect.typ   frame metadata, region placement and transition rules for the player
-typst/chrome/       Typst markup for the desk (rail, pane, notes) and laser layers
-typst/web/          prebuilt player assets and reusable controller included in the package
-web/build.mjs       shared UI build settings and controller packaging
+typst/deps.typ      shared @preview/elembic, @local/tween imports and elembic prefix
+typst/transitions.typ  the effects, a transition as a pair with settings, and tag/bundle helpers
+typst/elements.typ  slide (and its frames), turning, counters, medium, and passthrough
+typst/marks.typ     mark, veil, and anchor elements
+typst/compose.typ   frames and drawings from parts: reveal, build, layers, and layer-stack helpers
+typst/player.typ    player and deck: emits manifest.json, notes.html, frames/, assets/, and static typst/web/ assets
+typst/collect.typ   frame metadata, region placement, and transition rules collected for manifest.json
+typst/web/          prebuilt standalone player (index.html, lazy remote.js, and unminified deck.css for knob validation)
+web/build.mjs       dual-target Vite build: typst/web/ (standalone) and dist/web/ (hosted player + /remote/ PWA)
+web/boot.js         unified player bootstrap: loads manifest.json + notes.html, synthesizes DOM/CSS, starts runtime
+web/source.js       HTTP (?src=) and local File/mirror sources, manifest parsing, and hash/path helpers
+web/transitions.js  manifest defaults, laser data-URL builder, and safe View Transition CSS generation
+web/sanitize.js     inert <template> sanitizer for SVGs and notes.html documents
+web/player.html     static player HTML shell shared by standalone and hosted targets
+web/sw.js           parameterized Service Worker template for hosted /sw.js and /remote/sw.js
 web/Chrome.svelte   toolbar and keyboard shortcuts for the main and speaker windows
 web/Settings.svelte player settings for both windows
-web/Folder.svelte   local deck folder picker
-web/local.js        local folder selection for file URLs and the two live speaker previews
-web/frames.js       puts the frames' drawings into the page: the one the deck opens on first, a needed one as soon as its file comes, the rest nearest the stage first while the browser is idle (one at least every tenth of a second if it never is), each with its ids prefixed by its frame; window.vitFrames and vit:frame
-web/hoist.js        as each drawing comes in, makes every region's element from the vitRegions table and moves the region's group out of the page SVG into it: measures nothing
+web/Folder.svelte   local deck folder picker and hosted ?src= / drag-and-drop empty state
+web/local.js        local folder selection (input, drop, FS Access API) and speaker mirror MessageChannel
+web/frames.js       puts the frames' drawings into the page: opening frame (including #page.pos) first, needed ones immediately, rest nearest-first while idle; window.vitFrames and vit:frame
+web/hoist.js        as each drawing comes in, creates region elements from manifest.regions and moves each group out of the page SVG: measures nothing
+web/effects.css     static base View Transition effect rules (imported by deck.css)
 web/layout.css      frame geometry, desk, overview, rail and notes
 web/deck.css        stylesheet entry point, toolbar, dialogs and laser
 web/Presenter.svelte shared speaker and remote controls
 web/presenter.js    presenter lifecycle and window transport
 web/ui/             shadcn-svelte components and scoped theme
-web/remote/         optional pairing entry point, offline controller, WebRTC transport, motion input and QR reader
+web/remote/         pairing entry point, protocol constants, AES-GCM signaling client, remote PWA, WebRTC transport, motion input and QR reader
 web/runtime.js      navigation, rendering, transitions and window.vit
 web/runtime/        model, marks, steps, input and thumbnails
 web/chrome.js       per-window controls, preferences and shortcuts
 web/chrome/         session, laser, speaker, presenter connections and desk grips
-build.mjs           builds the package (typst/, README and LICENSE copied, web/ minified with Vite into web/ beside them) and docs/api.pdf (--watch to rebuild on save)
+worker/             domain-agnostic Cloudflare Worker + SQLite-backed in-memory SignalRoom Durable Object (/api/signal/*)
+wrangler.toml       Cloudflare Workers Static Assets + Durable Object + rate-limit config
+build.mjs           builds dist/<version>/, typst/web/, dist/web/, and docs/api.pdf (--typst, --watch)
 vite.config.ts      Vite scaffold config used by web/build.mjs
 components.json     shadcn-svelte CLI config for installing UI components
 dist/<version>/     the package as built, ready to import; not committed
+dist/web/           hosted online player + /remote/ PWA + _headers; not committed
 examples/tutorial.typ  the tutorial deck: the API, page by page, code beside result
 examples/lessons/   shared layout and five chapters of the tutorial
 docs/api.typ        API reference, generated by tidy from the typst/ modules
@@ -68,13 +80,15 @@ tests/invariants/    shared fixtures and checks grouped by feature
 tests/remote/        isolated package build, browser helpers and motion checks
 tests/links.typ     a deck that links from page to page and shows its page numbers
 tests/links.mjs     links pressed in the browser (pages, the desk's notes, the speaker view's), page numbers against the PDF's, and the passes they cost
-tools/paths.mjs     paths.js under Node against a table of cases
+tests/worker.mjs    Worker + SignalRoom DO, AES-GCM signaling, ?src= sanitization, CSP, and static fallback
+tests/hosted.mjs    end-to-end hosted player + /remote/ PWA + one-way vit2 signaling in Chromium
+tools/paths.mjs     legacy tween paths.js check (expects moved ../packages/tween/)
 tools/check.mjs     region geometry at four window sizes, pairing chains, clone clean-up, console errors
 tools/verify.mjs    PDF ↔ HTML pixel comparison, frozen mid-transition frames
 tools/typst-convergence-debug.patch  for a typst checkout: which introspections changed on each pass, which errors it swallowed, stop after pass n
 tools/clef.py       derives the tutorial's clef from a font glyph: skeleton, Eulerian trail, offset outline
-tools/cetz.mjs      the CeTZ layer against several CeTZ versions, page pair by page pair
-tools/cetz.typ      one canvas drawn twice, with states and without: the pages must match, compiled by cetz.mjs
+tools/cetz.mjs      legacy CeTZ check (expects moved ../packages/tween/)
+tools/cetz.typ      legacy CeTZ fixture paired with cetz.mjs
 ```
 
 `node tests/invariants.mjs` builds the package, compiles the fixture and checks

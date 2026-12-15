@@ -62,9 +62,6 @@ const topKeys = (source, declaration) => {
 /* the deck and the chrome, since it is the chrome that binds the controls */
 const player = readFileSync(join(ROOT, "web/chrome.js"), "utf8");
 const librarySource = sources();
-/* the deck carries its own scripts and stylesheet inline, and those mention the
-   very attribute names being looked for, so the markup is read on its own */
-const markup = html.replace(/<script[\s\S]*?<\/script>/g, "").replace(/<style[\s\S]*?<\/style>/g, "");
 
 {
   /* The prose in the stylesheets is for whoever reads them; a deck carries the

@@ -124,14 +124,14 @@ checked in `tests/invariants.mjs`.
 | `.vit-slide[data-transition]`                                    | runtime, CSS       | one frame: the types of the transition into it                                |
 | `.vit-page[data-src]`                                            | frames.js          | the frame's drawing, a file of the bundle (`frames/<page>.<frame>.svg`)        |
 | `.vit-deck[data-steps]`                                          | runtime            | how many presses every frame takes, in document order, one list for the deck  |
-| `.vit-deck[data-plays]`                                          | hoist.js           | how many of tween's pointers every frame takes, in document order, likewise   |
+| `manifest.plays` (from `manifest.json`)                          | hoist.js           | continuous tween animation specs per frame                                    |
 | `.vit-page > svg`                                                | the rail           | the page's drawing (frames.js puts it in); a thumbnail is a `<use>` of it      |
-| `.vit-note`                                                      | runtime            | the page's speaker notes, never in the layout                                 |
+| `notes.html` (`<aside data-page>`, `<head><style>`)              | boot.js, runtime   | rich-text notes (sanitized) and Typst head CSS (sanitized, scoped to `.vit-notes`) |
 | `a[href]` in a drawing or a note                                 | runtime            | a link: to a frame of the deck if its file is one (`<page>.<frame>.svg#label`) |
 | `.vit-rail > .vit-thumb > .vit-cap`, `.vit-stand`, `.vit-dots i` | runtime, CSS       | one thumbnail: caption, the picture's slot, one dot per position              |
 | `.vit-strokes`                                                | chrome, CSS        | an empty SVG for persistent stroke paths, populated during the session       |
-| `const vitRegions`                                               | hoist.js           | one row per marked region, by id (`frame label n`): its boxes in the page's units |
-| `const vitMarks`                                                 | runtime            | what each key declared: the types of its own transition                       |
+| `manifest.regions` (`window.vitRegions`)                         | hoist.js           | one row per marked region, by id (`frame label n`): its boxes in the page's units |
+| `manifest.marks` (`window.vitMarks`)                             | runtime            | what each key declared: the types of its own transition                       |
 
 | written by the runtime                                             | read by          | what it says                                                                                              |
 | ------------------------------------------------------------------ | ---------------- | --------------------------------------------------------------------------------------------------------- |
@@ -173,7 +173,8 @@ again _if it was still the latest_. A transition overtaken by the next one then
 left the page it landed on paused for good.
 
 **Where the motion lives.** Element animation is not part of the deck:
-`packages/tween` handles N states of one drawing and the browser moving between
+`@local/tween` (external package `@uwni/tween`) handles N states of one drawing
+and the browser moving between
 them, with no notion of pages. It writes its own label grammar (`tween:name` on
 the container, `tween@i` on each state), derives the keyframes, and hands them
 to `waapi`, a binding that keeps no registry of its own because

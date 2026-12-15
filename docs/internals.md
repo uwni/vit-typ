@@ -11,12 +11,15 @@ the API reference, `docs/api.pdf`.
 ## Rendering overview
 
 Every frame is a page, laid out by Typst under the document's `set page` and
-exported as an SVG document of the bundle; the HTML is the player, from the
-same compile, and holds no frame. `mark` is a name. The Typst side lays the
-marked region out once, in its frame's page, under a label, and records where
-the layout put it; the HTML carries those records as a table (`vitRegions`, an
-id per region and its box in the page's units), and as each frame's drawing
-comes in, the browser makes an element for every region from its row and moves
+exported as an SVG document of the bundle; `index.html` is a static, prebuilt
+player shell (copied via `asset()`) and holds no deck data. `manifest.json`
+carries the page list, configuration, and `marks` / `regions` / `pictures` /
+`plays` / `rules` tables, and `notes.html` holds rich-text speaker notes. `mark`
+is a name. The Typst side lays the marked region out once, in its frame's page,
+under a label, and records where the layout put it; `manifest.json` carries
+those records (`regions`, also exposed on `window.vitRegions`), and as each
+frame's drawing comes in, the browser makes an element for every region from its
+row and moves
 the region's group into it (`web/hoist.js`, a move, not a measurement), so that
 it is a CSS box and can carry a `view-transition-name`. The browser does the
 pairing; every transition is written as CSS and the runtime only adds `fwd` or
@@ -34,21 +37,23 @@ Typst's SVG export outputs glyph outlines, so rendering is Typst's own, and
 **A deck is a bundle.** One compile (`--features bundle,html -f bundle`)
 writes a directory: one SVG document per frame (`frames/<page>.<frame>.svg`),
 each a page that Typst laid out under the document's `set page` and exported
-whole, its size, fill and background included, and `index.html`, the player,
-which holds no frame. On paper the same frames are the PDF's pages. The deck is
-laid out twice in the bundle compile, and each layout makes only its own half:
-at the top of the bundle every slide makes its frames' documents and nothing
-else, and inside the HTML the same slides make their sections, captions and
-notes and no frame (`slide`'s display, by `target()`). So every region is laid
-out once, by its frame's page, and every note once, by the HTML. What a page is,
-the player is never told: the drawings say it (their `viewBox`), and anything
-an SVG carries is not written into the HTML a second time.
+whole, its size, fill and background included, `manifest.json`, `notes.html`
+(always emitted to keep layout at two passes; `manifest.notes` is `null` when
+empty), `assets/*` (passthrough SVGs), and the static passthrough `index.html`
+(plus `remote.js` unless `remote: false`). On paper the same frames are the
+PDF's pages. The deck body is laid out **once** in the bundle compile: every
+slide writes its frame SVG documents, and `player.typ` queries the resolved
+slides and records afterward to emit `manifest.json` and `notes.html`. At load
+time, `web/boot.js` reads `manifest.json` (over HTTP / `?src=` or a local folder
+source), synthesizes the DOM, and compiles `manifest.rules` into safe CSS via
+`web/transitions.js`. What a page is, the player is never told: the drawings say
+it (their `viewBox`), and anything an SVG carries is not written a second time.
 
 **Identity is a name.** `mark(key)` puts the content in a labelled box and
-records what it is and where the layout put it; the HTML carries a row for it
-in a table (`vitRegions`), the browser makes an element carrying `data-vit-key`
-from that row, and moves the region's group into it (`web/hoist.js`). That
-element is the boundary. Nothing is inferred from geometry.
+records what it is and where the layout put it; `manifest.json` carries a row
+for it in `regions` (`window.vitRegions`), the browser makes an element carrying
+`data-vit-key` from that row, and moves the region's group into it (`web/hoist.js`).
+That element is the boundary. Nothing is inferred from geometry.
 
 The box is what makes this work: what says where the region is and how big it
 is, is a point placed in each of its two corners, and only something with
@@ -61,7 +66,7 @@ line of its own. Marking a word, a title or a figure costs nothing; marking a
 whole sentence mid-paragraph reflows the paragraph.
 
 What a mark declares about itself is collected by `query` on the Typst side and
-written into the HTML as a table by key (`const vitMarks = {…}`) for the runtime
+written into `manifest.json` under `marks` (`window.vitMarks`) for the runtime
 to look up.
 
 **Placement.** `view-transition-name` is silently ignored on SVG children (only
@@ -70,9 +75,9 @@ of its own. The Typst side lays the region out exactly once, in its frame's
 page, in a labelled box, and records two corners and what it is: the key, the
 stack it is a layer of, the effects it declared, and whether it is under a veil.
 The SVG export writes `<g data-typst-label="vit:key">` around a labelled box's
-ink. The HTML reads every frame's records with one query (`_regions`, a walk
-split at each frame's marker) and writes one row per region into a script,
-`const vitRegions = {…}`: its id, `frame label n` (the frame's place in the
+ink. `player.typ` reads every frame's records with one query (`_regions`, a walk
+split at each frame's marker) and writes one row per region into `manifest.regions`
+(exposed as `window.vitRegions`): its id, `frame label n` (the frame's place in the
 deck, the label, and which of that label's regions on the frame it is, from 0,
 in the order the page laid them out), and its box in the page's own units (`at`,
 the corner, and `box`, corner and size), with a layer's `anchor` or a
@@ -210,8 +215,8 @@ the box's corner. The bytes reach the player on a record of their own, which it
 reads after the HTML, in a context that holds nothing else, to write each name
 once: a file is not laid out, and nothing reads it back, so the deck settles in
 the passes it did. In the browser a picture is part of the drawings that show
-it: the deck lists the pictures each frame shows (`vitPictures`, from the walk
-that makes the regions' table, and a name-only record beside the bytes), so
+it: the manifest lists the pictures each frame shows (`pictures` / `window.vitPictures`,
+from the walk that makes the regions' table, and a name-only record beside the bytes), so
 frames.js asks for a frame's pictures with the frame, each file once and as
 urgently as the first frame that shows it, and counts the frame as come only
 once its pictures have; hoist.js puts the drawing's pictures into their boxes
@@ -241,10 +246,9 @@ are in) and, if that names a frame of the deck, turns the deck there
 view's own); anything else is the browser's to follow. Where on the frame the
 anchor is does not matter: a frame is on stage whole. The frame on stage lies
 under the empty boxes of every page after it, so a group takes no pointer
-events and only the frame on stage does. A label has to be in the document
-once: one on a page is laid out by the frames' layout alone, but one written
-after `#slide(…)` is on the page call, which both layouts make, and Typst
-refuses a link to it.
+events and only the frame on stage does. Attach `<label>` to content inside a
+slide's frame body (a heading or `#metadata(none) <label>`) rather than `#slide`
+itself so links resolve cleanly to that frame in both bundle and PDF output.
 
 Nothing is laid out twice, and that is not a nicety. A second layout is in the
 document a second time: every counter in the region steps again (a numbered

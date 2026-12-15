@@ -1,10 +1,10 @@
-// What a document writes: the pages and their frames, the marked regions,
-// and what hides or anchors them. Each is an elembic element; what a frame is
-// in the browser (a document of the bundle) and on paper (a page) is decided
-// here, where the frame is displayed.
+// What a document writes for pages and frames (`slide`, `turning`, counters,
+// `medium`, `passthrough`), re-exporting `mark`, `veil`, and `anchor` from
+// `marks.typ`. Each element is declared with elembic; whether a frame becomes a
+// bundle SVG document or a PDF page is decided here, where it is displayed.
 
-#import "@preview/elembic:1.1.1" as _elembic
-#import "transitions.typ": _checked, _pair
+#import "deps.typ": _elembic, _prefix
+#import "transitions.typ": _pair, _slide-effects
 #import "marks.typ": anchor, mark, veil
 
 /// One frame of a page, as the deck lays it out: one picture, and one page,
@@ -24,7 +24,7 @@
 /// no page owns.
 #let _stage = _elembic.element.declare(
   "stage",
-  prefix: "@preview/vit,v0.1.0",
+  prefix: _prefix,
   doc: "One frame of a page.",
   count: none,
   fields: (
@@ -194,7 +194,7 @@
 /// -> content
 #let slide = _elembic.element.declare(
   "slide",
-  prefix: "@preview/vit,v0.1.0",
+  prefix: _prefix,
   doc: "One page of the deck: its frames, its caption and its notes.",
   count: none,
   fields: (
@@ -221,8 +221,7 @@
     original(frames: bodies, ..arguments.named())
   },
   display: it => context {
-    let own = _checked(_pair(it.transition))
-    let effects = if own == none { _checked(_pair(it.turn)) } else { own }
+    let _ = _slide-effects(it)
     // The layout a frame is cut to is the document's page. All a page needs to
     // know is that there is a deck at all, and that is a field a set rule
     // filled, not an answer.
@@ -287,7 +286,7 @@
   ..scope,
 ) = {
   // what is wrong with it is said here, where it is written
-  let _ = _checked(_pair(transition))
+  let _ = _pair(transition)
   assert(scope.named().len() == 0 and scope.pos().len() <= 1, message: "turning takes a transition and, optionally, the pages it applies to")
   // The rules its settings need are written by the player, from what each page
   // resolved to, so setting the field any other way

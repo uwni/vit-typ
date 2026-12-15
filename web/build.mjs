@@ -13,6 +13,8 @@ import { fileURLToPath } from "node:url";
 import { deflateSync } from "node:zlib";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
+export const WEB_OUT = join(root, "dist", "web");
+export const STANDALONE_OUT = join(root, "typst", "web");
 const read = path => readFileSync(join(root, path), "utf8");
 const source = file => read("web/remote/" + file);
 const tweenRead = file => readFileSync(fileURLToPath(import.meta.resolve(`@uwni/tween/${file}`)), "utf8");
@@ -73,9 +75,9 @@ export async function uiOptions() {
   const licenses = [
     "web/ui/LICENSE.md", "node_modules/svelte/LICENSE.md", "node_modules/bits-ui/LICENSE",
     "node_modules/svelte-toolbelt/LICENSE", "node_modules/runed/LICENSE", "node_modules/clsx/license",
-    "node_modules/tailwind-variants/LICENSE", "node_modules/tailwind-merge/LICENSE.md",
+    "node_modules/tailwind-variants/LICENSE",
     "node_modules/@lucide/svelte/LICENSE",
-    "node_modules/cn/LICENSE", "node_modules/shadcn-svelte/LICENSE.md", "node_modules/tw-animate-css/LICENSE",
+    "node_modules/cn/LICENSE", "node_modules/shadcn-svelte/LICENSE.md",
     "node_modules/tailwindcss/LICENSE", "node_modules/@fontsource-variable/geist/LICENSE",
   ].map(path => path.replace("node_modules/", "") + "\n" + read(path));
   return {
@@ -84,7 +86,7 @@ export async function uiOptions() {
   };
 }
 
-export async function buildScript(directory, entry, file, options = {}) {
+async function buildScript(directory, entry, file, options = {}) {
   await viteBuild({
     ...viteBase,
     define: options.define,
@@ -166,13 +168,44 @@ async function buildTweenRuntime() {
   }
 }
 
-async function buildHostRemote(outDir, file, ui, qr, defines) {
-  await buildScript(outDir, "web/remote/host-entry.js", file, {
+async function buildRemoteBundle(outDir, entry, file, ui, qr, defines) {
+  await buildScript(outDir, entry, file, {
     name: "vitRemote",
     define: { ...ui.define, ...defines, __VIT_QR_WASM__: JSON.stringify(qr.wasmB64) },
     banner: `/*!\n${qr.licenses}\n*/\n${ui.banner}`,
   });
   return hash12(readFileSync(join(outDir, file), "utf8"));
+}
+
+async function buildPlayerScripts(outDir, { flags, remoteVersion, ui, tween }) {
+  const scratch = mkdtempSync(join(tmpdir(), "vit-player-"));
+  try {
+    await buildScript(scratch, "web/boot.js", "player.js", {
+      define: { ...flags, __VIT_REMOTE_VERSION__: JSON.stringify(remoteVersion) },
+    });
+    const playerJs = tween.js + "\n" + readFileSync(join(scratch, "player.js"), "utf8");
+    await buildScript(outDir, "web/chrome.js", "chrome.js", {
+      define: { ...ui.define, ...flags },
+      banner: ui.banner,
+    });
+    return { playerJs, chromeJs: readFileSync(join(outDir, "chrome.js"), "utf8") };
+  } finally {
+    rmSync(scratch, { recursive: true, force: true });
+  }
+}
+
+const renderPlayerHtml = (head, body) => read("web/player.html")
+  .replace("<!--__HEAD__-->", () => head)
+  .replace("<!--__BODY__-->", () => body);
+
+function writeServiceWorker(outDir, { cachePrefix, ignorePrefixes, files }) {
+  const version = hash12(JSON.stringify(files.map(f => readFileSync(join(outDir, f), "utf8"))));
+  const sw = read("web/sw.js")
+    .replace("__CACHE_PREFIX__", () => cachePrefix)
+    .replace("__VERSION__", () => version)
+    .replace("__PRECACHE__", () => JSON.stringify(files))
+    .replace("__IGNORE_PREFIXES__", () => JSON.stringify(ignorePrefixes));
+  writeFileSync(join(outDir, "sw.js"), sw);
 }
 
 // Target 1: Prebuilt static assets packaged inside Typst (typst/web/).
@@ -195,25 +228,14 @@ export async function buildStandalone(webDir, ui) {
     __VIT_PWA__: "false",
     __VIT_SIGNAL__: JSON.stringify("same-origin"),
   };
-  const remoteVersion = await buildHostRemote(webDir, "remote.js", ui, qr, flags);
+  const remoteVersion = await buildRemoteBundle(webDir, "web/remote/host-entry.js", "remote.js", ui, qr, flags);
 
   const scratch = mkdtempSync(join(tmpdir(), "vit-standalone-"));
   try {
-    await buildScript(scratch, "web/boot.js", "player.js", {
-      define: { ...flags, __VIT_REMOTE_VERSION__: JSON.stringify(remoteVersion) },
-    });
-    await buildScript(scratch, "web/chrome.js", "chrome.js", {
-      define: { ...ui.define, ...flags },
-      banner: ui.banner,
-    });
-    const playerJs = escapeInlineScript(tween.js + "\n" + readFileSync(join(scratch, "player.js"), "utf8"));
-    const chromeJs = escapeInlineScript(readFileSync(join(scratch, "chrome.js"), "utf8"));
+    const { playerJs, chromeJs } = await buildPlayerScripts(scratch, { flags, remoteVersion, ui, tween });
     const style = `<style id="vit-style">${tween.css}\n${deckMinCss}</style>`;
-    const scripts = `<script id="vit-player">${playerJs}</script>\n<script id="vit-chrome">${chromeJs}</script>`;
-    const html = read("web/player.html")
-      .replace("<!--__HEAD__-->", () => style)
-      .replace("<!--__BODY__-->", () => scripts);
-    writeFileSync(join(webDir, "index.html"), html);
+    const scripts = `<script id="vit-player">${escapeInlineScript(playerJs)}</script>\n<script id="vit-chrome">${escapeInlineScript(chromeJs)}</script>`;
+    writeFileSync(join(webDir, "index.html"), renderPlayerHtml(style, scripts));
   } finally {
     rmSync(scratch, { recursive: true, force: true });
   }
@@ -252,35 +274,21 @@ export async function buildWeb(outDir, ui) {
     __VIT_PWA__: "true",
     __VIT_SIGNAL__: JSON.stringify("same-origin"),
   };
-  const remoteVersion = await buildHostRemote(outDir, "remote.js", ui, qr, playerFlags);
-
-  const scratch = mkdtempSync(join(tmpdir(), "vit-hosted-"));
-  try {
-    await buildScript(scratch, "web/boot.js", "player.js", {
-      define: { ...playerFlags, __VIT_REMOTE_VERSION__: JSON.stringify(remoteVersion) },
-    });
-    const playerJs = tween.js + "\n" + readFileSync(join(scratch, "player.js"), "utf8");
-    writeFileSync(join(outDir, "player.js"), playerJs);
-  } finally {
-    rmSync(scratch, { recursive: true, force: true });
-  }
-
-  await buildScript(outDir, "web/chrome.js", "chrome.js", {
-    define: { ...ui.define, ...playerFlags },
-    banner: ui.banner,
-  });
+  const remoteVersion = await buildRemoteBundle(outDir, "web/remote/host-entry.js", "remote.js", ui, qr, playerFlags);
+  const { playerJs } = await buildPlayerScripts(outDir, { flags: playerFlags, remoteVersion, ui, tween });
+  writeFileSync(join(outDir, "player.js"), playerJs);
   writeFileSync(join(outDir, "player.css"), tween.css + "\n" + deckMinCss);
 
-  const indexHtml = read("web/player.html")
-    .replace("<!--__HEAD__-->", () => '<link rel="stylesheet" href="player.css">')
-    .replace("<!--__BODY__-->", () => '<script id="vit-player" src="player.js" defer></script>\n<script id="vit-chrome" src="chrome.js" defer></script>');
-  writeFileSync(join(outDir, "index.html"), indexHtml);
+  writeFileSync(join(outDir, "index.html"), renderPlayerHtml(
+    '<link rel="stylesheet" href="player.css">',
+    '<script id="vit-player" src="player.js" defer></script>\n<script id="vit-chrome" src="chrome.js" defer></script>',
+  ));
 
-  const playerPrecache = ["index.html", "player.css", "player.js", "chrome.js", "remote.js"];
-  const playerVersion = hash12(JSON.stringify(playerPrecache.map(f => readFileSync(join(outDir, f), "utf8"))));
-  writeFileSync(join(outDir, "sw.js"), read("web/sw.js")
-    .replace("__VERSION__", () => playerVersion)
-    .replace("__PRECACHE__", () => JSON.stringify(playerPrecache)));
+  writeServiceWorker(outDir, {
+    cachePrefix: "vit-player/",
+    ignorePrefixes: ["/api/", "/remote/"],
+    files: ["index.html", "player.css", "player.js", "chrome.js", "remote.js"],
+  });
   writeFileSync(join(outDir, "_headers"), HOSTED_HEADERS);
 
   // Phone Remote PWA under /remote/ (independent SW & manifest scope).
@@ -290,22 +298,15 @@ export async function buildWeb(outDir, ui) {
     __VIT_PWA__: "true",
     __VIT_SIGNAL__: JSON.stringify("same-origin"),
   };
-  await buildScript(remoteDir, "web/remote/install.js", "app.js", {
-    name: "vitRemote",
-    define: { ...ui.define, ...phoneFlags, __VIT_QR_WASM__: JSON.stringify(qr.wasmB64) },
-    banner: `/*!\n${qr.licenses}\n*/\n${ui.banner}`,
+  await buildRemoteBundle(remoteDir, "web/remote/install.js", "app.js", ui, qr, phoneFlags);
+  for (const name of ["index.html", "manifest.webmanifest", "icon.svg"]) {
+    writeFileSync(join(remoteDir, name), source(name));
+  }
+  writeServiceWorker(remoteDir, {
+    cachePrefix: "vit-remote/",
+    ignorePrefixes: ["/api/"],
+    files: ["app.js", "index.html", "manifest.webmanifest", "icon.svg"],
   });
-  const remoteFiles = {
-    "app.js": readFileSync(join(remoteDir, "app.js"), "utf8"),
-    "index.html": source("index.html"),
-    "manifest.webmanifest": source("manifest.webmanifest"),
-    "icon.svg": source("icon.svg"),
-  };
-  const phoneVersion = hash12(JSON.stringify(remoteFiles));
-  remoteFiles["sw.js"] = source("sw.js")
-    .replace("__VERSION__", () => phoneVersion)
-    .replace("__PRECACHE__", () => JSON.stringify(Object.keys(remoteFiles)));
-  for (const [name, text] of Object.entries(remoteFiles)) writeFileSync(join(remoteDir, name), text);
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
@@ -313,11 +314,11 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const targetIdx = process.argv.indexOf("--target");
   const target = targetIdx >= 0 ? process.argv[targetIdx + 1] : "web";
   if (target === "web" || target === "all") {
-    await buildWeb(join(root, "dist/web"), ui);
+    await buildWeb(WEB_OUT, ui);
     console.log("built dist/web");
   }
   if (target === "standalone" || target === "all") {
-    await buildStandalone(join(root, "typst/web"), ui);
+    await buildStandalone(STANDALONE_OUT, ui);
     console.log("built typst/web");
   }
 }

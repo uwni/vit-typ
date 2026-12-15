@@ -209,8 +209,8 @@ body.vit-lasing .vit-deck {
    smearing the row of icons.
 
    The price is that a named element is a picture for the length of a
-   transition, and pictures are not hit-tested. Nothing is aimed at them then,
-   which is why the deck takes no clicks while one runs.
+   transition, and pictures are not hit-tested directly; input.js routes clicks
+   and wheel events during a transition via its coordinate fallback.
 
    The toolbar is named only while it is out (see above): backdrop-filter is
    copied to ::view-transition-group() while opacity is only baked into the

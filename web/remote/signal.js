@@ -4,22 +4,18 @@
 // rate limit (429/503), or static-only deployment silently falls back to
 // offline two-way QR pairing.
 
+import {
+  SIGNAL_PREFIX, TOKEN_HEADER, VIT2_PREFIX, buildPairingUrl, fromB64Url,
+  isKeyB64, isRoomId, isSecureOrigin, isToken, stripUrlHash, toB64Url,
+} from "./protocol.js";
+
 const enc = new TextEncoder();
 const dec = new TextDecoder();
 
-export const toB64Url = bytes =>
-  btoa(String.fromCharCode(...bytes)).replaceAll("+", "-").replaceAll("/", "_").replace(/=+$/, "");
-
-export const fromB64Url = text => {
-  const pad = text.length % 4 ? "=".repeat(4 - (text.length % 4)) : "";
-  return Uint8Array.from(atob(text.replaceAll("-", "+").replaceAll("_", "/") + pad), c => c.charCodeAt(0));
-};
+export { fromB64Url, toB64Url };
 
 export function canSignal(controllerURL, offline = false) {
-  if (!__VIT_SIGNAL__ || offline || !controllerURL) return false;
-  if (location.protocol !== "https:" && location.hostname !== "localhost" && location.hostname !== "127.0.0.1") {
-    return false;
-  }
+  if (!__VIT_SIGNAL__ || offline || !controllerURL || !isSecureOrigin(location)) return false;
   try {
     return new URL(controllerURL).origin === location.origin;
   } catch {
@@ -27,30 +23,18 @@ export function canSignal(controllerURL, offline = false) {
   }
 }
 
-export function buildVit2Url(controllerURL, { room, token, keyB64 }, offerText) {
-  const url = new URL(controllerURL);
-  if ((url.protocol !== "https:" && url.hostname !== "localhost" && url.hostname !== "127.0.0.1")
-      || url.username || url.password || url.search || url.hash) {
-    throw new Error("Check the HTTPS controller address.");
-  }
-  const safeOffer = offerText.replaceAll("+", "-").replaceAll("/", "_").replace(/=+$/, "");
-  url.hash = `vit2:${room}:${token}:${keyB64}:${safeOffer}`;
-  return url.href.length <= 2331 ? url.href : null;
+export function buildVit2Url(controllerURL, { room, token, keyB64 }, offerText, currentOrigin = globalThis.location?.origin) {
+  return buildPairingUrl(controllerURL, `${VIT2_PREFIX}${room}:${token}:${keyB64}:${offerText}`, currentOrigin);
 }
 
 export function parseVit2(raw) {
-  let text = String(raw ?? "").trim();
-  if (/^https?:\/\//.test(text)) {
-    try { text = new URL(text).hash.slice(1); } catch { return null; }
-  }
-  if (!text.startsWith("vit2:")) return null;
+  const text = stripUrlHash(raw);
+  if (!text || !text.startsWith(VIT2_PREFIX)) return null;
   const parts = text.split(":");
   // vit2 : room : token : key : vit1 : offer : id : data
   if (parts.length !== 8 || parts[4] !== "vit1" || parts[5] !== "offer") return null;
   const [, room, token, keyB64] = parts;
-  if (!/^[a-f0-9]{16,64}$/.test(room) || !/^[A-Za-z0-9_-]{16,64}$/.test(token) || !/^[A-Za-z0-9_-]{22}$/.test(keyB64)) {
-    return null;
-  }
+  if (!isRoomId(room) || !isToken(token) || !isKeyB64(keyB64)) return null;
   return { room, token, keyB64, offer: parts.slice(4).join(":") };
 }
 
@@ -90,7 +74,7 @@ export async function decryptAnswer(rawKey, room, payload) {
 export async function openSignalRoom({ timeoutMs = 1500, onAnswer } = {}) {
   if (typeof WebSocket !== "function" || !crypto?.subtle) return null;
   const proto = location.protocol === "https:" ? "wss:" : "ws:";
-  const wsUrl = `${proto}//${location.host}/api/signal/open`;
+  const wsUrl = `${proto}//${location.host}${SIGNAL_PREFIX}open`;
   const rawKey = crypto.getRandomValues(new Uint8Array(16));
   const keyB64 = toB64Url(rawKey);
 
@@ -122,8 +106,7 @@ export async function openSignalRoom({ timeoutMs = 1500, onAnswer } = {}) {
       let msg;
       try { msg = JSON.parse(event.data); } catch { return; }
       if (!settled) {
-        if (typeof msg?.room === "string" && typeof msg?.token === "string"
-            && /^[a-f0-9]{16,64}$/.test(msg.room) && /^[A-Za-z0-9_-]{16,64}$/.test(msg.token)) {
+        if (isRoomId(msg?.room) && isToken(msg?.token)) {
           room = msg.room;
           finish({ room, token: msg.token, keyB64, close });
         } else {
@@ -150,9 +133,9 @@ export async function postSignalAnswer({ room, token, keyB64, answerText, timeou
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
     const encrypted = await encryptAnswer(keyB64, room, answerText);
-    const response = await fetch(`/api/signal/${room}`, {
+    const response = await fetch(`${SIGNAL_PREFIX}${room}`, {
       method: "POST",
-      headers: { "content-type": "application/json", "x-vit-token": token },
+      headers: { "content-type": "application/json", [TOKEN_HEADER]: token },
       body: JSON.stringify(encrypted),
       signal: controller.signal,
     });

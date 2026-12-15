@@ -1,8 +1,7 @@
 // Tables collected from Typst's frame documents for manifest.json.
-#import "@preview/elembic:1.1.1" as _elembic
-#import "elements.typ": _file, slide
-#import "transitions.typ": _bundles, _checked, _frame, _pair, _types
-#import "compose.typ": _anchor, _layer, _noted
+#import "elements.typ": _file
+#import "transitions.typ": _bundles, _frame, _slide-effects, _types
+#import "compose.typ": _anchor, _layer, _layer-labels, _mark-labels, _note-open
 
 /// Flatten a Typst string or content value into plain text for JSON metadata
 /// (document title and slide rail captions).
@@ -77,8 +76,7 @@
 ) = {
   let all = sets
   for fields in slides {
-    let own = _pair(fields.transition)
-    let effects = if own == none { _pair(fields.turn) } else { own }
+    let effects = _slide-effects(fields)
     if effects != none {
       for bundle in _bundles(effects) {
         if bundle not in all { all.push(bundle) }
@@ -103,8 +101,7 @@
   let cursor = 0
   for (page-index, fields) in slides.enumerate() {
     let page = page-index + 1
-    let own = _checked(_pair(fields.transition))
-    let effects = if own == none { _checked(_pair(fields.turn)) } else { own }
+    let effects = _slide-effects(fields)
     let frames = ()
     for frame-index in range(fields.frames.len()) {
       let transition = if frame-index > 0 {
@@ -143,16 +140,12 @@
       let at = record.location().position()
       let value = record.value
       let noted = (label: record.label, value: value, at: at)
-      for index in range(open.len()) {
-        if open.at(index).layer != none { open.at(index).layer = _noted(open.at(index).layer, noted) }
-      }
+      open = _note-open(open, noted)
       let layer = if value.stack == none { none } else { _layer(noted) }
       open.push((value: value, at: at, layer: layer))
-    } else if record.label in (<vit-layer>, <vit-anchor>, <vit-box>, <vit-drawn>) {
+    } else if record.label in _layer-labels {
       let noted = (label: record.label, value: record.value, at: record.location().position())
-      for index in range(open.len()) {
-        if open.at(index).layer != none { open.at(index).layer = _noted(open.at(index).layer, noted) }
-      }
+      open = _note-open(open, noted)
     } else if record.label == <vit-mark-end> {
       let region = open.pop()
       if region.value.shown {
@@ -194,8 +187,7 @@
 ) = {
   let frames = ()
   let records = query(selector.or(
-    <vit-frame>, <vit-mark>, <vit-mark-end>, <vit-layer>, <vit-anchor>, <vit-box>, <vit-drawn>,
-    <waapi-decl>, <waapi-at>, <waapi-end>, <vit-asset>,
+    <vit-frame>, .._mark-labels, <waapi-decl>, <waapi-at>, <waapi-end>, <vit-asset>,
   ).before(end))
   for record in records {
     if record.label == <vit-frame> { frames.push(()) } else if frames.len() > 0 { frames.at(-1).push(record) }

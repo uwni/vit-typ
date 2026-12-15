@@ -7,7 +7,7 @@
      node build.mjs            all targets + docs
      node build.mjs --typst    Typst package + docs only
      node build.mjs --watch    rebuild browser targets and docs on save */
-import { buildStandalone, buildWeb, uiOptions } from "./web/build.mjs";
+import { STANDALONE_OUT, WEB_OUT, buildStandalone, buildWeb, uiOptions } from "./web/build.mjs";
 import { execFileSync, spawn } from "node:child_process";
 import { cpSync, readFileSync, rmSync, watch, writeFileSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
@@ -26,7 +26,6 @@ export const version = () => {
 };
 
 export const output = () => join(ROOT, "dist", version());
-export const webOutput = () => join(ROOT, "dist", "web");
 
 const copy = directory => {
   cpSync(TYPST, directory, {
@@ -55,7 +54,7 @@ export const build = () => {
 
 const DOCS = ["--root", ROOT, join(ROOT, "docs/api.typ"), join(ROOT, "docs/api.pdf")];
 
-export const docs = () => execFileSync("typst", ["compile", ...DOCS], { stdio: "inherit" });
+const docs = () => execFileSync("typst", ["compile", ...DOCS], { stdio: "inherit" });
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const typstOnly = process.argv.includes("--typst");
@@ -65,14 +64,14 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const ui = await uiOptions();
   await buildStandalone(join(directory, "web"), ui);
   const publish = () => {
-    rmSync(join(TYPST, "web"), { recursive: true, force: true });
-    cpSync(join(directory, "web"), join(TYPST, "web"), { recursive: true });
+    rmSync(STANDALONE_OUT, { recursive: true, force: true });
+    cpSync(join(directory, "web"), STANDALONE_OUT, { recursive: true });
   };
   publish();
   console.log("built " + directory);
   if (!typstOnly) {
-    await buildWeb(webOutput(), ui);
-    console.log("built " + webOutput());
+    await buildWeb(WEB_OUT, ui);
+    console.log("built " + WEB_OUT);
   }
   if (process.argv.includes("--watch")) {
     let pending;
@@ -83,7 +82,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
           const freshUi = await uiOptions();
           await buildStandalone(join(directory, "web"), freshUi);
           publish();
-          if (!typstOnly) await buildWeb(webOutput(), freshUi);
+          if (!typstOnly) await buildWeb(WEB_OUT, freshUi);
         } catch (error) { console.error(error); }
       }, 80);
     };

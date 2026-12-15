@@ -1,4 +1,5 @@
-import { strokeWriter } from "../ink.js";
+import { INK_VIEWBOX, strokeWriter } from "../ink.js";
+import { TRAIL_FRAME_MS, laserHot, laserUrl } from "../transitions.js";
 import {
   session, root, vit, deck, store, fractionOf, chromes, chromeIn, inkChanged
 } from "./session.js";
@@ -39,7 +40,8 @@ const dot = (x, y) => {
    than the document left room for (the ceiling below), and it takes at most
    one point a frame, or a 1000 Hz mouse would spend the whole tracer inside a
    few milliseconds. */
-const FRAME = 16, TRAIL_MIN_DT = 12;
+const TRAIL_MIN_DT = 12;
+export const LASER_WIDTH_RATIO = 0.22;
 let segments = [], points = [], trailDuration = 0, trailRequest = 0, drawnSegments = 0;
 
 /* Kept ink is page content for this session. Coordinates are fractions of
@@ -187,7 +189,7 @@ const newStrokeChunk = width => {
 const keepStroke = (fraction, identity) => {
   if (!strokes || !fraction) { endStroke(); return; }
   if (stroke?.identity !== identity)
-    stroke = { identity, add: strokeWriter(laserPixels * .22, newStrokeChunk, strokeCopies) };
+    stroke = { identity, add: strokeWriter(laserPixels * LASER_WIDTH_RATIO, newStrokeChunk, strokeCopies) };
   stroke.add(fraction);
 };
 const mayPoint = windowDocument => {
@@ -199,7 +201,7 @@ const overControl = event => event.target.closest?.(
 const initializeStrokes = () => {
   strokes = document.querySelector(".vit-strokes");
   if (!strokes) return;
-  strokes.setAttribute("viewBox", "0 0 1000 1000");
+  strokes.setAttribute("viewBox", INK_VIEWBOX);
   strokes.setAttribute("preserveAspectRatio", "none");
   setTrailMode(store("vit-trail-mode"));
   showStrokes();
@@ -217,13 +219,10 @@ const initializeStrokes = () => {
 };
 
 /* ── what the laser looks like ───────────────────────────────────────
-   deck.css owns the drawing; this owns the colour and the size. Its URL and
-   its ink are read once, so no colour or size is written here. */
-/* All four are the document's: deck(laser:) writes them into the stylesheet
-   and findLaserLook() reads them back. There are no defaults here, because a
-   second copy of a value would be a second thing to change. */
-let laserUrl = "", laserInk = "", laserSize = 0, laserPixels = 0, laserTrail = 0;
-const encodeColor = color => "%23" + color.replace("#", "").toLowerCase();
+   buildTokensCss() initializes the --vit-laser-* tokens from manifest.json;
+   findLaserLook() reads the deck's defaults once, and this module owns all
+   localStorage overrides for laser colour, size, trail duration, and mode. */
+let laserInk = "", laserSize = 0, laserPixels = 0, laserTrail = 0;
 
 const applyLaser = () => {
   const ink = store("vit-ink") ?? laserInk;
@@ -232,15 +231,22 @@ const applyLaser = () => {
   const size = laserPixels = +(store("vit-size") ?? laserSize);
   root.style.setProperty("--vit-laser-ink", ink);
   root.style.setProperty("--vit-laser-size", `${size}px`);
-  root.style.setProperty("--vit-laser-hot", String(size / 2));
-  root.style.setProperty("--vit-laser", laserUrl
-    .replaceAll(encodeColor(laserInk), encodeColor(ink))
-    .replace(/width='\d+' height='\d+'/, `width='${size}' height='${size}'`));
+  root.style.setProperty("--vit-laser-hot", String(laserHot(size)));
+  root.style.setProperty("--vit-laser", laserUrl(ink, size));
+};
+
+const setLaserInk = value => { store("vit-ink", value); applyLaser(); };
+const setLaserSize = value => { store("vit-size", +value); applyLaser(); };
+
+const resetLaser = () => {
+  for (const key of ["vit-trail", "vit-trail-mode", "vit-ink", "vit-size"]) store(key, null);
+  setTrail(laserTrail);
+  setTrailMode("fade");
+  applyLaser();
 };
 
 const findLaserLook = () => {
   const css = getComputedStyle(root);
-  laserUrl = css.getPropertyValue("--vit-laser").trim();
   laserInk = css.getPropertyValue("--vit-laser-ink").trim();
   laserSize = parseFloat(css.getPropertyValue("--vit-laser-size")) || laserSize;
   laserTrail = parseFloat(css.getPropertyValue("--vit-laser-trail")) || 0;
@@ -254,7 +260,7 @@ const findTrail = () => {
 };
 
 const setTrail = duration => {
-  trailDuration = Math.min(Math.max(Math.round(duration) || 0, 0), segments.length * FRAME);
+  trailDuration = Math.min(Math.max(Math.round(duration) || 0, 0), segments.length * TRAIL_FRAME_MS);
   store("vit-trail", trailDuration);
   if (!trailDuration) clearTrail();
   syncSettings();
@@ -284,7 +290,7 @@ const drawTrail = () => {
     /* The tracer is the dot's own streak, so it is drawn to the dot's size,
        and it thins to nothing at the tail. That, and the oldest point
        dropping off, is the whole fade. */
-    segments[index].setAttribute("stroke-width", (laserPixels * 0.22 * left * left).toFixed(2));
+    segments[index].setAttribute("stroke-width", (laserPixels * LASER_WIDTH_RATIO * left * left).toFixed(2));
   }
   for (let index = count; index < drawnSegments; index++) segments[index].removeAttribute("d");
   drawnSegments = count;
@@ -397,8 +403,8 @@ export function pointAt(identity, x, y, message) {
 }
 
 export {
-  endStroke, trailDuration, setTrail, trailMode, setTrailMode, laserInk, applyLaser,
-  laserSize, strokePages, strokePage, laserTrail, toggleLaser, clearStrokes, inkClicks,
+  endStroke, trailDuration, setTrail, trailMode, setTrailMode, setLaserInk, setLaserSize,
+  resetLaser, strokePages, strokePage, toggleLaser, clearStrokes, inkClicks,
   guardInkClick, lasing, showStrokes, drawLaser, laserColor, laserPixels, stroke, pointOwner,
   stopPoint, keepStroke, svgNamespace, copyStrokes, fitStrokes, strokeCopies, mayPoint,
   overControl

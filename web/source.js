@@ -2,8 +2,40 @@
 // Local File Source (file:// folder picker, Hosted drag-and-drop / directory
 // picker, or speaker mirror MessageChannel). Both start from manifest.json.
 import { normalizeRelPath, requestMirrorFiles } from "./local.js";
+import { parseControllerUrl } from "./remote/protocol.js";
+import { DEFAULTS, finiteNumber } from "./transitions.js";
 
-const SAFE_REMOTE_URL = /^https:\/\/[^/?#@\s]+(?:\/[^?#\s]*)?$/;
+export const DEFAULT_PDF = "index.pdf";
+export const assetPath = name => "assets/" + name;
+export const flattenSteps = manifest => manifest.pages.flatMap(page => page.frames.map(frame => frame.steps || 0));
+export const resolvePdfPath = raw => (raw === "" ? DEFAULT_PDF : (raw ? normalizeRelPath(raw) : null));
+
+// Parse "#page" or "#page.pos" into 0-based { page, position } (null when absent/invalid).
+export function parseHash(hash) {
+  const match = /^#(\d+)(?:\.(\d+))?$/.exec(hash ?? "");
+  if (!match) return null;
+  return {
+    page: Math.max(parseInt(match[1], 10) - 1, 0),
+    position: match[2] ? Math.max(parseInt(match[2], 10) - 1, 0) : 0,
+  };
+}
+
+// Resolve the opening frame index straight from manifest.json before runtime init.
+export function frameForHash(manifest, hash) {
+  const parsed = parseHash(hash);
+  if (!parsed || !manifest.pages.length) return 0;
+  const targetPage = Math.min(parsed.page, manifest.pages.length - 1);
+  let base = 0;
+  for (let i = 0; i < targetPage; i++) base += manifest.pages[i].frames.length;
+  const frames = manifest.pages[targetPage].frames;
+  let offset = parsed.position;
+  for (let i = 0; i < frames.length; i++) {
+    const span = (frames[i].steps || 0) + 1;
+    if (offset < span || i === frames.length - 1) return base + i;
+    offset -= span;
+  }
+  return base;
+}
 
 export function parseManifest(raw) {
   const data = typeof raw === "string" ? JSON.parse(raw) : raw;
@@ -25,20 +57,23 @@ export function parseManifest(raw) {
   const notes = data.notes ? normalizeRelPath(data.notes) : null;
   let remote = false;
   if (data.remote === "offline") remote = "offline";
-  else if (typeof data.remote === "string" && SAFE_REMOTE_URL.test(data.remote)) remote = data.remote;
+  else {
+    const url = parseControllerUrl(data.remote);
+    if (url) remote = url.href;
+  }
   return {
     schema: 1,
     title: typeof data.title === "string" ? data.title : "vit",
     version: typeof data.version === "string" ? data.version : "",
     build: typeof data.build === "string" ? data.build : "",
     theme: data.theme === "dark" || data.theme === "light" ? data.theme : "auto",
-    duration: Number.isFinite(Number(data.duration)) ? Number(data.duration) : 700,
+    duration: finiteNumber(data.duration, DEFAULTS.duration),
     easing: Array.isArray(data.easing) && data.easing.length === 4 && data.easing.every(Number.isFinite)
-      ? data.easing : [0.32, 0.72, 0, 1],
+      ? data.easing : DEFAULTS.easing,
     laser: {
-      ink: typeof data.laser?.ink === "string" ? data.laser.ink : "#ff3c3c",
-      size: Number.isFinite(Number(data.laser?.size)) ? Number(data.laser.size) : 32,
-      trail: Number.isFinite(Number(data.laser?.trail)) ? Number(data.laser.trail) : 400,
+      ink: typeof data.laser?.ink === "string" ? data.laser.ink : DEFAULTS.laser.ink,
+      size: finiteNumber(data.laser?.size, DEFAULTS.laser.size),
+      trail: finiteNumber(data.laser?.trail, DEFAULTS.laser.trail),
     },
     pdf: data.pdf === null || data.pdf === undefined ? null : String(data.pdf),
     remote,
@@ -59,7 +94,7 @@ export function requiredPaths(manifest) {
   }
   for (const names of Object.values(manifest.pictures)) {
     for (const name of names ?? []) {
-      const path = normalizeRelPath("assets/" + name);
+      const path = normalizeRelPath(assetPath(name));
       if (path) paths.add(path);
     }
   }
@@ -126,7 +161,7 @@ export function createHttpSource(baseURL) {
 }
 
 // Validate a Map<path, File> against manifest.json and retain only referenced files
-// (plus optional PDF beside manifest.json). Returns { source } or { missing }.
+// (plus optional PDF beside manifest.json). Returns { source }, { missing }, or { error }.
 export async function createLocalSource(fileMap) {
   const manifestFile = fileMap.get("manifest.json");
   if (!manifestFile) return { missing: "manifest.json" };
@@ -143,7 +178,7 @@ export async function createLocalSource(fileMap) {
     if (!file) return { missing: path };
     retained.set(path, file);
   }
-  const pdfPath = manifest.pdf === "" ? "index.pdf" : (manifest.pdf ? normalizeRelPath(manifest.pdf) : null);
+  const pdfPath = resolvePdfPath(manifest.pdf);
   if (pdfPath && fileMap.has(pdfPath)) retained.set(pdfPath, fileMap.get(pdfPath));
   return {
     source: {

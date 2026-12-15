@@ -154,8 +154,8 @@ export function createRail(stepTo) {
   };
 
   /* Which frame a thumbnail shows: the one being previewed, else the current
-     frame while we are on that page, otherwise the last frame (which rests at
-     its last step; see stage). Nothing here moves the deck: it points each
+     frame while we are on that page, otherwise the last frame (resting at its
+     last step once staged). Nothing here moves the deck: it points each
      stand-in at a frame and writes what is on, which is all a rail is.
 
      `scroll` brings the current thumbnail into view: "center" when the

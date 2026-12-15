@@ -89,14 +89,14 @@ typst c --root . examples/tutorial.typ examples/tutorial/index.pdf
 
 Open `examples/tutorial/index.html` in Chrome. For a local file, choose
 the **tutorial** folder when prompted. This gives the browser access to
-the slide drawings under `frames/` and any pictures under `assets/`.
-The speaker window reuses that selection. For a hosted talk, keep the
-bundle together on a static site. The browser loads the drawings directly
-and skips the folder prompt. Keep `index.html` private if its notes are
-private. The toolbar looks for a handout named `index.pdf` beside it.
+the slide drawings under `frames/`, `manifest.json`, `notes.html`, and any
+pictures under `assets/`. The speaker window reuses that selection. For a
+hosted talk, serve the whole bundle (or pass its URL via `?src=` to the hosted
+player) and the browser skips the folder prompt. Keep `notes.html` private if
+its notes are private. The toolbar looks for `index.pdf` beside `index.html`.
 
-Press **S** for the speaker view. The tutorial enables [remote control](#remote-control)
-with `remote: true`, so you can also press **R** to pair a phone.
+Press **S** for the speaker view, or **R** to pair a phone ([remote control](#remote-control)
+is enabled by default).
 
 ## Quick start
 
@@ -184,7 +184,7 @@ or one object is moving**:
 | `,` | Settings: speed, laser colour and size, tracer length and mode, theme. Preferences are stored per presenter in `localStorage`, never in the file |
 | `?` | The key table |
 | Wheel | Next / previous page: one notch per page with a mouse, one gesture (inertia included) per page on a trackpad; in the overview it scrolls the grid |
-| Click / swipe | Left third goes back, the rest goes forward; swipe left / right on touch. A press on a link follows it instead (to the frame of the deck it names, or out of the deck). While a transition runs the page is a static image and ignores clicks |
+| Click / swipe | Left third goes back, the rest goes forward; swipe left / right on touch. A press on a link follows it instead (to the frame of the deck it names, or out of the deck). Clicks during a transition still route by coordinates |
 
 The deck opens on the **desk**: pages down the left as thumbnails, the selected
 one next to them, its notes underneath. Clicking a thumbnail or a dot in its
@@ -244,54 +244,51 @@ mid-presentation.
 
 ### Remote control
 
-Set `remote: true` on `deck` or `player` to include phone controls in the
-browser bundle. Compile with the same Typst command as usual.
+Remote control is enabled by default (`remote: auto` / `true`) on `deck` and
+`player`. It emits only a lazy desktop pairing script (`remote.js`, loaded the
+first time you press **R** or click the phone icon) and omits a duplicate phone
+`controller/` directory; the phone opens the hosted HTTPS remote PWA
+(`https://vit.app/remote/` by default, because iOS camera scan, motion aim, and
+offline PWA install require HTTPS).
 
 ```typst
-#show: deck.with(title: "My talk", remote: true)
+#show: deck.with(title: "My talk", remote: "https://example.org/remote/") // self-hosted
+#show: deck.with(title: "My talk", remote: "offline")                     // offline two-way QR only
+#show: deck.with(title: "My talk", remote: false)                         // disable remote and omit remote.js
 ```
 
-The default (`false`) omits the pairing code, toolbar button, shortcut and
-`controller/` directory, saving about 432 KiB per bundle. The setting has
-no effect on the PDF. When switching it off for an existing deck, compile
-to a fresh directory for distribution. Typst can leave older files in place.
-
-**S** opens the live speaker view, which can stay open alongside the
-remote. Open it before you start drawing so its previews have time to load.
-
-The player loads `controller/app.js` the first time you press **R** or
-click the phone icon. Keep the `controller/` directory beside `index.html`.
-The built-in scanner decodes QR codes locally. If WebAssembly is blocked,
-use **Pair without a camera** to paste the codes.
+When switching `remote: false` on an existing deck, compile to a fresh directory
+so stale `remote.js` files are not left behind. **S** opens the live speaker
+view alongside the remote. The built-in scanner decodes QR codes locally; if
+WebAssembly is blocked, use **Pair without a camera** to paste codes.
 
 #### Pair a phone or tablet
 
-With `remote: true`, a deck at `https://example.org/talk/` uses
-`https://example.org/talk/controller/`. For a local deck, you can host
-just the contents of `controller/` on a trusted static HTTPS site and
-give its address to Typst. Keep the trailing slash for a directory.
-
-```typst
-#show: deck.with(title: "My talk", remote: "https://example.org/controller/")
-```
+Anyone can self-host the remote PWA and optional signaling Worker from this repo
+(`npm run build:web` + `wrangler.toml`); hosted builds contain no hardcoded
+domain. When the deck and remote share an HTTPS origin with `/api/signal/*`
+available, pressing **R** opens a short-lived room (60 s TTL) and encodes an
+encrypted `vit2:` one-way pairing link. The phone posts the AES-GCM-encrypted
+answer back and connects in one scan. On static hosts, `file://`, `remote:
+"offline"`, or timeout/rate-limit, pairing falls back silently to two-way QR
+codes (`vit1:`).
 
 1. Put both devices on a network that lets them reach each other. Press
-   **R** on the Mac. Scan the QR with the phone's camera and open the
-   link. The controller reads the invitation from the URL fragment,
-   clears it from the address bar and displays the reply automatically.
-2. Choose **Scan reply** on the PC and show it the phone screen.
-   Pair before projecting and only accept a reply from your own device.
+   **R** on the Mac. Scan the QR with the phone's camera and open the link.
+   The remote reads the invitation from the URL fragment and clears it from the
+   address bar.
+2. In one-way (`vit2:`) mode it connects automatically. In offline two-way mode,
+   choose **Scan reply** on the PC and show it the phone screen. Pair before
+   projecting and only accept a reply from your own device.
 3. Choose **Present**. Use the arrows to move by step or tap the page number
    to jump. Tap the timer to restart it. **Blackout** and **Restore** affect
-   the audience's screen. **End** disconnects the phone. On the Mac, press
-   **R** again to disconnect.
+   the audience's screen. **End** disconnects the phone (or press **R** again).
 
-**Offline use.** In Safari, open the controller and add it to the Home
-Screen. Launch it once while online, wait for **Ready offline** and check
-that it reopens offline. For a local file with `remote: true`, open that
-app and choose **Scan PC code** for the first scan. The installed app
-also reads the combined QR directly without visiting the link. The same
-controller works across decks.
+**Offline use.** Open the remote PWA in Safari and add it to the Home Screen.
+Launch it once online, wait for **Ready offline**, and confirm it reopens
+offline. For offline or `file://` decks, open that app and choose **Scan PC
+code**; it reads both `vit1:` and `vit2:` fragments locally without visiting the
+URL. The same remote works across decks.
 
 On a phone, swipe left or right anywhere on the screen to turn the page;
 vertical swipes stay with native scrolling so the speaker notes scroll.
@@ -354,17 +351,12 @@ suspended mobile browser can interrupt the direct link.
   zero-length dash with a round or square cap is painted, and leaves a dot on
   the path's first point.
 - **The page total is the frame's own in the browser**: each frame is a
-  document of its own, and a document counts its own pages. The deck sets
-  every frame's page counter to the frame's number (n, or n.m on a page of
-  several frames), so `counter(page).get()` and `display()` agree with the
-  PDF, but `counter(page).final()` (as in "3 / 20") is the frame's own number
-  there. To say how many pages the deck has, use `page-count()`, which both
-  agree on.
-- **A page is not a link target itself**: `#slide(…)[…] <label>` labels the
-  page call, and the browser's compile lays a deck out twice (the frames, then
-  the player around them), so Typst finds the label twice and refuses a link
-  to it, where the PDF would accept it. Label something the page draws
-  instead, its heading or a bare point (`#metadata(none) <label>` in the
-  frame), which both accept.
+  document of its own, and a document counts its own pages. The deck sets each
+  frame's page counter to its page number (`n`), so `counter(page)` agrees with
+  the PDF; use `frame-number()` for `(n, m)` and `page-count()` for the deck
+  total (since `counter(page).final()` only sees that frame's single document).
+- **Label content inside the frame, not `#slide`**: attach `<label>` to a
+  heading or `#metadata(none) <label>` inside the slide body so links resolve
+  to the frame SVG in both browser and PDF builds.
 
 MIT.

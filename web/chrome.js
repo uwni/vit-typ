@@ -2,13 +2,14 @@ import { flushSync, mount, unmount } from "svelte";
 import Chrome from "./Chrome.svelte";
 import Folder from "./Folder.svelte";
 import { applyTheme as installTheme } from "./presenter.js";
+import { DEFAULT_PDF } from "./source.js";
 import {
   session, root, vit, deck, attach, store, chromes, chromeIn, refresh
 } from "./chrome/session.js";
 import {
-  initializeLaser, endStroke, trailDuration, setTrail, trailMode, setTrailMode, laserInk,
-  applyLaser, laserSize, strokePages, strokePage, laserTrail, toggleLaser, clearStrokes,
-  inkClicks, guardInkClick, lasing, showStrokes, drawLaser
+  initializeLaser, endStroke, trailDuration, setTrail, trailMode, setTrailMode,
+  setLaserInk, setLaserSize, resetLaser, laserColor, laserPixels, strokePages, strokePage,
+  toggleLaser, clearStrokes, inkClicks, guardInkClick, lasing, showStrokes, drawLaser
 } from "./chrome/laser.js";
 import { createSpeaker } from "./chrome/speaker.js";
 import { createConnector } from "./chrome/connections.js";
@@ -83,13 +84,13 @@ const DIALS = {
     write: value => setTrailMode(value),
   },
   ink: {
-    read: () => store("vit-ink") ?? laserInk,
-    write: value => { store("vit-ink", value); applyLaser(); },
+    read: () => laserColor,
+    write: value => setLaserInk(value),
     say: value => String(value).toUpperCase(),
   },
   size: {
-    read: () => +(store("vit-size") ?? laserSize),
-    write: value => { store("vit-size", +value); applyLaser(); },
+    read: () => laserPixels,
+    write: value => setLaserSize(value),
     say: value => `${+value} px`,
   },
   theme: {
@@ -128,11 +129,9 @@ const toggleSettings = windowDocument => {
 };
 
 const resetSettings = () => {
-  for (const key of ["vit-speed", "vit-trail", "vit-trail-mode", "vit-ink", "vit-size", "vit-theme"]) store(key, null);
+  for (const key of ["vit-speed", "vit-theme"]) store(key, null);
   setSpeed(1);
-  setTrail(laserTrail);
-  setTrailMode("fade");
-  applyLaser();
+  resetLaser();
   applyTheme();
   syncSettings();
 };
@@ -158,7 +157,7 @@ const pdfLink = () => {
     if (vitFrames.source?.baseURL) return new URL(raw, vitFrames.source.baseURL).href;
     return raw;
   }
-  if (vitFrames.source?.baseURL) return new URL("index.pdf", vitFrames.source.baseURL).href;
+  if (vitFrames.source?.baseURL) return new URL(DEFAULT_PDF, vitFrames.source.baseURL).href;
   const page = /^[^?#]*/.exec(location.href)[0].replace(/\/$/, "/index.html");
   const match = /^(.*)\.x?html?$/i.exec(page);
   return match ? `${match[1]}.pdf` : "";
@@ -170,7 +169,7 @@ const resolvePdfLink = async () => {
   const raw = deck.dataset.pdf;
   if (raw == null) return "";
   if (/^https?:\/\//i.test(raw)) return raw;
-  const blob = await vitFrames.source.blob?.(raw || "index.pdf");
+  const blob = await vitFrames.source.blob?.(raw || DEFAULT_PDF);
   if (blob) {
     if (localPdfUrl) URL.revokeObjectURL(localPdfUrl);
     localPdfUrl = URL.createObjectURL(blob);
@@ -266,7 +265,7 @@ const initializeTheme = () => {
 };
 
 /* ── the page's notes, beside it at the desk ─────────────────────────
-   Read off the deck; the layout carries them and never shows them. */
+   Fetched from notes.html, sanitized by sanitize.js, and exposed via vit.note(). */
 let notes = null;
 const syncNotes = () => { if (notes) notes.innerHTML = vit.note(); };
 
@@ -344,7 +343,6 @@ const { openSpeaker, initializeSpeaker, tellPace } = createSpeaker({ connect, wi
 const start = async () => {
   attach(window.vit);
   if (window.name.startsWith("vit-mirror")) {
-    for (const element of document.querySelectorAll("body > .vit-notes, .vit-laser, .vit-trail, .vit-strokes")) element.remove();
     let maker = null;
     try { maker = parent.opener; } catch { }
     addEventListener("message", event => {

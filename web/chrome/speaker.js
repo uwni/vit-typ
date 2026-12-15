@@ -1,4 +1,5 @@
 import { unmount } from "svelte";
+import { INK_VIEWBOX } from "../ink.js";
 import { presenter, windowPorts } from "../presenter.js";
 import {
   session, root, vit, deck, chromes, chromeIn, fractionOf
@@ -12,8 +13,9 @@ import {
    A separate window for another screen. "Current" and "next" are two iframes
    loading this very HTML, positioned by #hash, so there is no second renderer
    and the real transitions play there too. The window is about:blank and
-   same-origin, so its own DOM is built directly; the iframes are never
-   touched, only their src changes. Sync is the vit:move-here events. */
+   same-origin, so its own DOM is built directly; after initial load only the
+   iframes' fragments change (and local-folder files are sent over a
+   MessageChannel). Sync is driven by vit:move-begin and vit:move-here. */
 
 export function createSpeaker({ connect, wireChrome, guard, typing, KEYS, onKey, syncTools }) {
   const openSpeaker = () => {
@@ -48,7 +50,7 @@ export function createSpeaker({ connect, wireChrome, guard, typing, KEYS, onKey,
     };
     session.parts.strokes.classList.add("vit-strokes");
     session.parts.strokes.setAttribute("aria-hidden", "true");
-    session.parts.strokes.setAttribute("viewBox", "0 0 1000 1000");
+    session.parts.strokes.setAttribute("viewBox", INK_VIEWBOX);
     session.parts.strokes.setAttribute("preserveAspectRatio", "none");
     speakerDocument.body.appendChild(session.parts.strokes);
     session.parts.inkHit.className = "vit-ink-hit";
@@ -154,11 +156,9 @@ export function createSpeaker({ connect, wireChrome, guard, typing, KEYS, onKey,
     if (frame.getAttribute("src") !== url.href) frame.src = url.href;
   };
 
-  /* The "next" preview shows what the audience will see next: still within
-     this page (next frame, or next step of an element animation) it is the
-     next step; only past the page is it the next page. */
-  /* Their src changes by fragment alone after the first, which is no reload,
-     so `load` is the once each preview is ready to listen. */
+  /* `tellPace` pushes speed changes into both preview iframes; they also listen
+     for `vit:move-begin` (sent before capture so the mirror starts alongside the
+     audience) and `vit:move-here` (correcting aim if a move was overtaken). */
   const tellPace = () => {
     if (!session.parts || session.speaker.closed) return;
     for (const frame of [session.parts.now, session.parts.next]) {
@@ -177,9 +177,8 @@ export function createSpeaker({ connect, wireChrome, guard, typing, KEYS, onKey,
   };
 
   const initializeSpeaker = () => {
-    /* `begin` is where the deck is going, said before it captures: aimed at
-       then, the mirror starts alongside the audience rather than behind them.
-       `ready` is where it is, and corrects the aim when a move was overtaken. */
+    /* `vit:move-begin` targets the destination before capture; `vit:move-here`
+       settles the mirror once the move finishes or is overtaken. */
     deck.addEventListener("vit:move-begin", event => syncSpeaker(event.detail));
     deck.addEventListener("vit:move-here", () => syncSpeaker());
     /* close it when the main window goes, so no window is left out of sync */

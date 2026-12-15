@@ -1,11 +1,14 @@
 import qr from "qrcode-generator";
-import { createReader } from "./qr/reader.js";
+import { MAX_QR_SIDE, createReader } from "./qr/reader.js";
 import { mount } from "svelte";
 import Pair from "./Pair.svelte";
 import { applyTheme } from "../presenter.js";
 import {
   cameraScore, listCameras, openCamera, preferredCamera, readCameraPref, saveCameraPref
 } from "./camera.js";
+import {
+  buildPairingUrl, fromB64Url, isHttpUrl, isOfferFragment, isSessionId, stripUrlHash,
+} from "./protocol.js";
 import {
   buildVit2Url, canSignal, openSignalRoom, parseVit2, postSignalAnswer
 } from "./signal.js";
@@ -23,12 +26,12 @@ async function decode(text, type, expectedId) {
   text = text.trim();
   // An installed controller reads the same QR as the system camera, but
   // only consumes its fragment. Never navigate to a scanned or pasted URL.
-  if (type === "offer" && /^https?:\/\//.test(text)) text = new URL(text).hash.slice(1);
+  if (type === "offer") text = stripUrlHash(text) ?? "";
   const [version, kind, id, data, extra] = text.split(":");
-  if (version !== "vit1" || kind !== type || !/^[a-f\d]{16}$/.test(id) || !data || data.length > 4096 || extra != null)
+  if (version !== "vit1" || kind !== type || !isSessionId(id) || !data || data.length > 4096 || extra != null)
     throw new Error("Use the " + type + " code from vit remote.");
   if (expectedId && id !== expectedId) throw new Error("This reply belongs to an older session. Scan the new code.");
-  const bytes = Uint8Array.from(atob(data.replaceAll("-", "+").replaceAll("_", "/")), c => c.charCodeAt(0));
+  const bytes = fromB64Url(data);
   const stream = new Blob([bytes]).stream().pipeThrough(new DecompressionStream("deflate"));
   const reader = stream.getReader();
   let sdp = "";
@@ -49,19 +52,13 @@ async function decode(text, type, expectedId) {
 
 function invitation(address, text) {
   if (!address) return text;
-  const url = new URL(address);
-  const localSameOrigin = url.protocol === "http:" && url.origin === location.origin
-    && (url.hostname === "localhost" || url.hostname === "127.0.0.1");
-  if ((url.protocol !== "https:" && !localSameOrigin) || url.username || url.password || url.search || url.hash)
-    throw new Error("Check the HTTPS controller address.");
-  url.hash = text.replaceAll("+", "-").replaceAll("/", "_").replace(/=+$/, "");
   // Fall back to the compact code if the whole URL would overflow a QR.
-  return url.href.length <= 2331 ? url.href : text;
+  return buildPairingUrl(address, text, location.origin) ?? text;
 }
 
 function draw(canvas, text) {
   const code = qr(0, "M");
-  if (/^https?:\/\//.test(text)) code.addData(text);
+  if (isHttpUrl(text)) code.addData(text);
   else {
     // A reply or offline offer fits a smaller QR in binary mode.
     const split = text.lastIndexOf(":") + 1;
@@ -134,7 +131,7 @@ export function pair(panel, { host, controllerURL, offline = false, onOpen, onCl
     ui.code = ui.input = "";
     ui.signaling = false;
     code.width = 0;
-    ui.manual = ui.copied = false;
+    ui.manual = false;
     ui.phase = "start";
     if (session?.connected) onClose();
   }
@@ -335,7 +332,7 @@ export function pair(panel, { host, controllerURL, offline = false, onOpen, onCl
     while (camera === request) {
       const side = Math.min(video.videoWidth, video.videoHeight);
       if (side && video.readyState >= 2) {
-        const n = Math.round(Math.min(side, 960) * [1, .85, .7][attempt++ % 3]);
+        const n = Math.round(Math.min(side, MAX_QR_SIDE) * [1, .85, .7][attempt++ % 3]);
         let result = null;
         try {
           canvas.width = canvas.height = n;
@@ -353,7 +350,7 @@ export function pair(panel, { host, controllerURL, offline = false, onOpen, onCl
         }
         if (result) {
           const raw = String.fromCharCode(...result);
-          if (!host && /^https?:\/\/[^#]+#vit(?:1:offer|2):/.test(raw)) { accept(raw); return; }
+          if (!host && isHttpUrl(raw) && isOfferFragment(stripUrlHash(raw))) { accept(raw); return; }
           const prefix = /^vit1:(offer|answer):[a-f\d]{16}:/.exec(raw)?.[0];
           if (prefix) { accept(prefix + btoa(raw.slice(prefix.length))); return; }
         }

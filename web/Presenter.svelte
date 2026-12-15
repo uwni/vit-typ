@@ -6,6 +6,7 @@
   import Button from "./ui/Button.svelte";
   import NativeSelect from "./ui/NativeSelect.svelte";
   import Progress from "./ui/Progress.svelte";
+  import { INK_VIEWBOX } from "./ink.js";
   import Toggle from "./ui/Toggle.svelte";
 
   let { view, port, speaker, end, onTilt } = $props();
@@ -90,7 +91,7 @@
         {:else}
           <img alt="Current slide" draggable="false" hidden />
           <!-- SVGElement has no hidden setter; undefined removes the attribute, false would set hidden="false". -->
-          <svg id="ink" viewBox="0 0 1000 1000" preserveAspectRatio="none" hidden={showing ? undefined : ""}></svg>
+          <svg id="ink" viewBox={INK_VIEWBOX} preserveAspectRatio="none" hidden={showing ? undefined : ""}></svg>
           <i id="dot" hidden></i>
         {/if}
       </div>
