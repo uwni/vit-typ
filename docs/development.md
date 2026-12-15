@@ -62,7 +62,7 @@ web/runtime/        model, marks, steps, input and thumbnails
 web/chrome.js       per-window controls, preferences and shortcuts
 web/chrome/         session, laser, speaker, presenter connections and desk grips
 signal/core.js      platform-agnostic in-memory signaling core (/api/signal/* routing, room TTL, single-write lock)
-signal/cloudflare/  thin Cloudflare Workers + Durable Objects adapter (worker.js) and wrangler.toml
+signal/cloudflare/  thin Cloudflare Workers + Durable Objects adapter (worker.js, wrangler.toml, README.md)
 build.mjs           builds dist/<version>/, typst/web/, dist/web/, and docs/api.pdf (--typst, --watch)
 vite.config.ts      Vite scaffold config used by web/build.mjs
 components.json     shadcn-svelte CLI config for installing UI components
