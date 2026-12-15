@@ -6,7 +6,7 @@ import { createServer } from "node:http";
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { extname, join, resolve } from "node:path";
-import worker, { SignalRoom } from "../worker/index.js";
+import worker, { SignalRoom } from "../signal/cloudflare/worker.js";
 import { buildWeb, uiOptions } from "../web/build.mjs";
 import { buildRuleCss, buildTokensCss, laserUrl } from "../web/transitions.js";
 import { frameForHash } from "../web/source.js";

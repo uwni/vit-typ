@@ -1,6 +1,6 @@
 /* End-to-end Hosted Web App checks:
    1. Hosted Local Folder source + Speaker View dual-iframe MessageChannel reuse (?vit-local=1)
-   2. Real two-browser one-way signaling through worker/index.js + SignalRoom DO
+   2. Real two-browser one-way signaling through signal/cloudflare/worker.js + SignalRoom DO
       (desktop opens WS /api/signal/open → QR vit2 URL → phone opens /remote/#vit2:... →
       POST /api/signal/:room with AES-GCM encrypted Answer → desktop WS delivers Answer →
       WebRTC DataChannel connects without any second QR scan!)
@@ -11,7 +11,7 @@ import { createServer } from "node:http";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { extname, join, resolve } from "node:path";
-import worker, { SignalRoom } from "../worker/index.js";
+import worker, { SignalRoom } from "../signal/cloudflare/worker.js";
 import { buildWeb, uiOptions } from "../web/build.mjs";
 import { open } from "./cdp.mjs";
 
@@ -65,7 +65,7 @@ function makeTcpSocketAdapter(tcp) {
   };
 }
 
-// Wrap real worker/index.js + SignalRoom DO + dist/web static assets on a local HTTP+WS server.
+// Wrap real signal/cloudflare/worker.js + SignalRoom DO + dist/web static assets on a local HTTP+WS server.
 async function startHostedWithWorker(webDir) {
   const rooms = new Map();
   let nextId = 1;
@@ -263,7 +263,7 @@ try {
   await phone.evaluate(`document.querySelector("#next").click()`);
   await desktop.evaluate(`const e = Date.now() + 5000; while (vit.label() !== "2" && Date.now() < e) await new Promise(r => setTimeout(r, 40));`);
   const afterTurn = await desktop.evaluate(`return { label: vit.label(), mode: vit.mode };`);
-  const allRoomsClosed = [...hosted.rooms.values()].every(r => !r.hostSocket && r.written);
+  const allRoomsClosed = [...hosted.rooms.values()].every(r => !r.room.isOpen() && r.room.isWritten());
   check("one-way signaling pairs desktop and phone in a single scan via Worker + AES-GCM and closes WS",
     connected && phoneState.pos === "1 / 2" && phoneState.hashCleared && phoneState.note.includes("First page note")
       && afterTurn.label === "2" && afterTurn.mode === "present" && allRoomsClosed

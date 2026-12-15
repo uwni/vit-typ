@@ -61,8 +61,8 @@ web/runtime.js      navigation, rendering, transitions and window.vit
 web/runtime/        model, marks, steps, input and thumbnails
 web/chrome.js       per-window controls, preferences and shortcuts
 web/chrome/         session, laser, speaker, presenter connections and desk grips
-worker/             domain-agnostic Cloudflare Worker + SQLite-backed in-memory SignalRoom Durable Object (/api/signal/*)
-wrangler.toml       Cloudflare Workers Static Assets + Durable Object + rate-limit config
+signal/core.js      platform-agnostic in-memory signaling core (/api/signal/* routing, room TTL, single-write lock)
+signal/cloudflare/  thin Cloudflare Workers + Durable Objects adapter (worker.js) and wrangler.toml
 build.mjs           builds dist/<version>/, typst/web/, dist/web/, and docs/api.pdf (--typst, --watch)
 vite.config.ts      Vite scaffold config used by web/build.mjs
 components.json     shadcn-svelte CLI config for installing UI components
@@ -80,7 +80,7 @@ tests/invariants/    shared fixtures and checks grouped by feature
 tests/remote/        isolated package build, browser helpers and motion checks
 tests/links.typ     a deck that links from page to page and shows its page numbers
 tests/links.mjs     links pressed in the browser (pages, the desk's notes, the speaker view's), page numbers against the PDF's, and the passes they cost
-tests/worker.mjs    Worker + SignalRoom DO, AES-GCM signaling, ?src= sanitization, CSP, and static fallback
+tests/worker.mjs    signaling core + Cloudflare adapter, AES-GCM, ?src= sanitization, CSP, and static fallback
 tests/hosted.mjs    end-to-end hosted player + /remote/ PWA + one-way vit2 signaling in Chromium
 tools/paths.mjs     legacy tween paths.js check (expects moved ../packages/tween/)
 tools/check.mjs     region geometry at four window sizes, pairing chains, clone clean-up, console errors

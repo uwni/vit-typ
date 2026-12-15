@@ -1,9 +1,12 @@
+# Optional Cloudflare Workers deployment (Static Assets + in-memory signaling).
+# Build first with `npm run build:web`, then run:
+#   npx wrangler deploy -c signal/cloudflare/wrangler.toml
 name = "vit"
-main = "worker/index.js"
+main = "worker.js"
 compatibility_date = "2026-01-01"
 
 [assets]
-directory = "./dist/web"
+directory = "../../dist/web"
 binding = "ASSETS"
 run_worker_first = ["/api/signal/*"]
 

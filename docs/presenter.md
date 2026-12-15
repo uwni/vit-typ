@@ -117,10 +117,11 @@ from the same source using Vite `define` flags (`__VIT_HOSTED__`, `__VIT_PWA__`,
   service workers are rendered from the parameterized `web/sw.js` template.
 
 **QR pairing and one-way signaling.** Shared constants and URL validation live
-in `web/remote/protocol.js` (zero DOM, imported by both `web/` and `worker/`).
+in `web/remote/protocol.js` (zero DOM, imported by `web/` and `signal/`).
 When the deck's origin matches the remote URL over HTTPS (or same-origin local
-HTTP) and `/api/signal/*` is reachable (`worker/index.js` + `SignalRoom` Durable
-Object, pure in-memory, 60 s TTL, single-write lock, 8 KiB cap, IP rate limits),
+HTTP) and `/api/signal/*` is reachable (platform-agnostic `signal/core.js` with
+the thin Cloudflare adapter in `signal/cloudflare/`: pure in-memory, 60 s TTL,
+single-write lock, 8 KiB cap, IP rate limits),
 pressing **R** opens a WebSocket room (1.5 s timeout) and encodes a `vit2:` URL
 carrying the 64-hex room ID, write token, 128-bit AES-GCM key, and deflated
 WebRTC offer in the fragment. The phone strips the fragment, POSTs the

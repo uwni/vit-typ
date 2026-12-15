@@ -264,9 +264,9 @@ WebAssembly is blocked, use **Pair without a camera** to paste codes.
 
 #### Pair a phone or tablet
 
-Anyone can self-host the remote PWA and optional signaling Worker from this repo
-(`npm run build:web` + `wrangler.toml`); hosted builds contain no hardcoded
-domain. When the deck and remote share an HTTPS origin with `/api/signal/*`
+Anyone can self-host the remote PWA and optional signaling server from this repo
+(`npm run build:web`; Cloudflare adapter in `signal/cloudflare/`); hosted builds
+contain no hardcoded domain. When the deck and remote share an HTTPS origin with `/api/signal/*`
 available, pressing **R** opens a short-lived room (60 s TTL) and encodes an
 encrypted `vit2:` one-way pairing link. The phone posts the AES-GCM-encrypted
 answer back and connects in one scan. On static hosts, `file://`, `remote:
