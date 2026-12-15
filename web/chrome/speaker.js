@@ -20,12 +20,15 @@ import {
 export function createSpeaker({ connect, wireChrome, guard, typing, KEYS, onKey, syncTools }) {
   const openSpeaker = () => {
     if (session.speaker && !session.speaker.closed) { session.speaker.focus(); return; }
-    session.speaker = open("", "vit-speaker", "popup,width=1040,height=640");
+    session.speaker = open(__VIT_HOSTED__ ? "speaker.html" : "", "vit-speaker", "popup,width=1040,height=640");
     if (!session.speaker) { console.warn("[vit] the speaker view was blocked by the browser; allow pop-ups for this page."); return; }
 
-    /* Keep the deck's size, easing, toolbar and theme in the popup. */
-    const speakerDocument = session.speaker.document;
-    speakerDocument.head.replaceChildren();
+    const mountSpeaker = () => {
+      if (!session.speaker || session.speaker.closed) return;
+      /* Keep the deck's size, easing, toolbar and theme in the popup. */
+      const speakerDocument = session.speaker.document;
+      speakerDocument.head.replaceChildren();
+      speakerDocument.body.replaceChildren();
     for (const link of document.querySelectorAll('link[rel="stylesheet"]')) {
       const copy = speakerDocument.createElement("link");
       copy.rel = "stylesheet";
@@ -139,11 +142,20 @@ export function createSpeaker({ connect, wireChrome, guard, typing, KEYS, onKey,
     session.speaker.addEventListener("blur", lift);
     speakerDocument.documentElement.addEventListener("pointerleave", lift);
 
-    syncSpeaker();
-    syncTools();
-    /* The audience's screen wants nothing on it, and still believes the
-       pointer is on its toolbar. */
-    chromeIn(document).bar?.classList.remove("is-reached");
+      syncSpeaker();
+      syncTools();
+      /* The audience's screen wants nothing on it, and still believes the
+         pointer is on its toolbar. */
+      chromeIn(document).bar?.classList.remove("is-reached");
+    };
+
+    if (!__VIT_HOSTED__) {
+      mountSpeaker();
+    } else if (session.speaker.document.readyState === "complete" && session.speaker.location.pathname.endsWith("speaker.html")) {
+      mountSpeaker();
+    } else {
+      session.speaker.addEventListener("load", mountSpeaker, { once: true });
+    }
   };
 
   /* Only the src changes: a navigation that differs from the current URL by

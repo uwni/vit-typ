@@ -286,11 +286,13 @@ export async function buildWeb(outDir, ui) {
     '<link rel="stylesheet" href="player.css">',
     '<script id="vit-player" src="player.js" defer></script>\n<script id="vit-chrome" src="chrome.js" defer></script>',
   ));
+  // Real same-origin shell for the Speaker View popup so Safari satisfies `frame-ancestors 'self'`.
+  writeFileSync(join(outDir, "speaker.html"), '<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Speaker view</title></head><body></body></html>');
 
   writeServiceWorker(outDir, {
     cachePrefix: "vit-player/",
     ignorePrefixes: ["api/", "remote/", "registry.json"],
-    files: ["index.html", "player.css", "player.js", "chrome.js", "remote.js"],
+    files: ["index.html", "speaker.html", "player.css", "player.js", "chrome.js", "remote.js"],
   });
   writeFileSync(join(outDir, "_headers"), HOSTED_HEADERS);
 
