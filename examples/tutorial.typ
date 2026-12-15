@@ -22,7 +22,7 @@
   include "lessons/applications.typ"
 }
 
-#let mode = sys.inputs.at("player", default: "standalone")
+#let mode = sys.inputs.at("player", default: "online")
 #deck(
   title: "vit: a tutorial",
   player: if mode == "false" { false } else if mode == "none" { none } else { mode },
