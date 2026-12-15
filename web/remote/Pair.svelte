@@ -11,12 +11,13 @@
   import CardFooter from "../ui/CardFooter.svelte";
   import CardHeader from "../ui/CardHeader.svelte";
   import CardTitle from "../ui/CardTitle.svelte";
+  import NativeSelect from "../ui/NativeSelect.svelte";
   import Textarea from "../ui/Textarea.svelte";
   import * as CodeBlock from "../ui/code-block/index.js";
 
-  let { host, scan, accept, start, disconnect, dismiss } = $props();
+  let { host, scan, selectCamera, accept, start, disconnect, dismiss } = $props();
   export const ui = $state({
-    phase: "start", camera: null, notice: "", manual: false, input: "", code: "",
+    phase: "start", camera: null, cameras: [], cameraId: "", notice: "", manual: false, input: "", code: "",
   });
   let showing = $derived(ui.phase === "code");
   let receiving = $derived(host ? showing : ui.phase === "start");
@@ -50,6 +51,14 @@
   <CardContent class="grid gap-3">
     <canvas class="code rounded-lg" aria-label="Pairing QR code" hidden={!showing || ui.camera === "live"}></canvas>
     <video muted playsinline class="rounded-lg" hidden={ui.camera !== "live"}></video>
+    {#if ui.camera === "live" && ui.cameras.length > 1}
+      <NativeSelect class="camera-select w-full" aria-label="Camera" value={ui.cameraId}
+        onchange={event => selectCamera(event.currentTarget.value)}>
+        {#each ui.cameras as item}
+          <option value={item.id}>{item.label}</option>
+        {/each}
+      </NativeSelect>
+    {/if}
     <p class="notice text-destructive text-sm empty:hidden" role="status">{ui.notice}</p>
     <Button class="scan" hidden={!receiving} onclick={scan}>
       <ScanQrCode />

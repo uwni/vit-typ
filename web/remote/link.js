@@ -90,6 +90,45 @@ async function localCode(pc, description, id) {
   return encode(pc.localDescription, id);
 }
 
+const CAMERA_KEY = "vit-remote-camera";
+const VIRTUAL_CAMERA = /\b(obs|virtual|snap|manycam|camtwist|mmhmm|epoccam|iriun|droidcam|ndi|screen|dummy)\b/i;
+const CONTINUITY_CAMERA = /\b(iphone|ipad|continuity|desk view)\b/i;
+const BUILTIN_CAMERA = /\b(facetime|built-in|integrated|macbook|imac|studio display)\b/i;
+
+function readCameraPref() {
+  try { return localStorage.getItem(CAMERA_KEY) || ""; } catch { return ""; }
+}
+function saveCameraPref(id) {
+  try {
+    if (id) localStorage.setItem(CAMERA_KEY, id);
+    else localStorage.removeItem(CAMERA_KEY);
+  } catch { }
+}
+function cameraScore(label) {
+  if (!label) return 0;
+  if (VIRTUAL_CAMERA.test(label)) return -100;
+  if (CONTINUITY_CAMERA.test(label)) return -20;
+  if (BUILTIN_CAMERA.test(label)) return 20;
+  return 10;
+}
+function preferredCamera(cameras, savedId, avoidVirtual) {
+  if (savedId && cameras.some(item => item.deviceId === savedId)) return savedId;
+  if (!avoidVirtual) return "";
+  let best = null, bestScore = -Infinity;
+  for (const item of cameras) {
+    const score = cameraScore(item.label);
+    if (score > bestScore) { best = item; bestScore = score; }
+  }
+  return bestScore > 0 ? best.deviceId : "";
+}
+async function listCameras() {
+  if (!navigator.mediaDevices?.enumerateDevices) return [];
+  try {
+    return (await navigator.mediaDevices.enumerateDevices())
+      .filter(device => device.kind === "videoinput" && device.deviceId);
+  } catch { return []; }
+}
+
 // A single session owns the camera, peer and channel. A late permission
 // response or SDP operation must never resume a cancelled pairing.
 export function pair(panel, { host, controllerURL, onOpen, onClose }) {
@@ -100,7 +139,7 @@ export function pair(panel, { host, controllerURL, onOpen, onClose }) {
   const { ui } = mount(Pair, {
     target: panel,
     props: {
-      host, scan, start, accept,
+      host, scan: () => scan(), selectCamera: id => switchCamera(id), start, accept,
       dismiss: () => panel.close(),
       disconnect: () => { close(); panel.close(); },
     },
@@ -113,6 +152,8 @@ export function pair(panel, { host, controllerURL, onOpen, onClose }) {
     video.srcObject?.getTracks().forEach(track => track.stop());
     video.srcObject = null;
     ui.camera = null;
+    ui.cameras = [];
+    ui.cameraId = "";
   }
 
   function close() {
@@ -173,7 +214,7 @@ export function pair(panel, { host, controllerURL, onOpen, onClose }) {
         ui.input = ui.code = ui.notice = "";
         code.width = 0;
         ui.phase = "connected";
-        onOpen(channel, pc, fast);
+        onOpen(channel, fast);
       };
       if (host) {
         session.id = crypto.getRandomValues(new Uint8Array(8)).reduce((s, n) => s + n.toString(16).padStart(2, "0"), "");
@@ -210,7 +251,23 @@ export function pair(panel, { host, controllerURL, onOpen, onClose }) {
   }
 
   const canvas = document.createElement("canvas"), ctx = canvas.getContext("2d", { willReadFrequently: true });
-  async function scan() {
+  async function openCamera(deviceId) {
+    const base = { width: { ideal: 1280 } };
+    if (deviceId) {
+      try {
+        return await navigator.mediaDevices.getUserMedia({ audio: false, video: { ...base, deviceId: { exact: deviceId } } });
+      } catch { }
+    }
+    return navigator.mediaDevices.getUserMedia({
+      audio: false, video: { ...base, facingMode: { ideal: host ? "user" : "environment" } },
+    });
+  }
+  function switchCamera(deviceId) {
+    saveCameraPref(deviceId);
+    stopCamera();
+    scan(deviceId);
+  }
+  async function scan(selectedId = "") {
     if (camera) { stopCamera(); return; }
     const request = camera = {};
     let problem = "Allow camera access or paste a code below.";
@@ -219,10 +276,42 @@ export function pair(panel, { host, controllerURL, onOpen, onClose }) {
     let readQR;
     try {
       if (!navigator.mediaDevices?.getUserMedia) throw new Error("Camera unavailable");
-      const stream = await navigator.mediaDevices.getUserMedia({
-        audio: false, video: { facingMode: { ideal: host ? "user" : "environment" }, width: { ideal: 1280 } },
-      });
+      const savedId = readCameraPref();
+      const before = selectedId ? [] : await listCameras();
+      if (camera !== request) return;
+      const initialId = selectedId || preferredCamera(before, savedId, host);
+      let stream = await openCamera(initialId);
       if (camera !== request) { stream.getTracks().forEach(track => track.stop()); return; }
+      const cameras = await listCameras();
+      if (camera !== request) { stream.getTracks().forEach(track => track.stop()); return; }
+      let track = stream.getVideoTracks()[0];
+      let activeId = track?.getSettings?.().deviceId || initialId;
+      const activeLabel = track?.label || cameras.find(device => device.deviceId === activeId)?.label || "";
+      const hasSaved = !!savedId && cameras.some(device => device.deviceId === savedId);
+      // On first grant, labels appear only after getUserMedia resolves. If the
+      // OS handed over a virtual/continuity camera on desktop, switch to a real one.
+      if (host && !selectedId && !hasSaved && cameras.length > 1 && cameraScore(activeLabel) < 0) {
+        const betterId = preferredCamera(cameras, "", true);
+        if (betterId && betterId !== activeId) {
+          try {
+            const better = await openCamera(betterId);
+            if (camera !== request) {
+              stream.getTracks().forEach(t => t.stop());
+              better.getTracks().forEach(t => t.stop());
+              return;
+            }
+            stream.getTracks().forEach(t => t.stop());
+            stream = better;
+            track = stream.getVideoTracks()[0];
+            activeId = track?.getSettings?.().deviceId || betterId;
+          } catch { }
+        }
+      }
+      ui.cameras = cameras.map((device, index) => ({
+        id: device.deviceId,
+        label: device.label || "Camera " + (index + 1),
+      }));
+      ui.cameraId = cameras.some(device => device.deviceId === activeId) ? activeId : (ui.cameras[0]?.id ?? "");
       ui.camera = "live";
       video.srcObject = stream;
       await video.play();

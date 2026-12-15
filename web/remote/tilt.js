@@ -26,22 +26,20 @@ export function tilt(view, move, release, notice, onGrant) {
     const point = aim.point(event, angle, event.timeStamp);
     if (!point) return;
     clearTimeout(timeout);
-    move(point.x, point.y, { time: event.timeStamp, ...aim.meta });
+    move(point.x, point.y, event.timeStamp);
   }
   function detach() {
-    const summary = aim?.stats ?? null;
     held = false;
     aim = null;
     clearTimeout(timeout);
     view.removeEventListener("deviceorientation", sample);
     view.removeEventListener("devicemotion", rotate);
-    return summary;
   }
   function stop() {
     holdRequest++;
     if (!held) return;
-    const summary = detach();
-    release(summary);
+    detach();
+    release();
   }
   function start() {
     held = true;
@@ -97,8 +95,8 @@ export function tilt(view, move, release, notice, onGrant) {
     }
     const current = ++holdRequest;
     if (held) {
-      const summary = detach();
-      release(summary);
+      detach();
+      release();
     }
     if (!granted) {
       if (!pending) return false;

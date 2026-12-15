@@ -8,7 +8,7 @@ export function pairing(vit, status) {
   document.body.append(panel);
   let channel, fastChannel, detach;
 
-  function connect(peer, pc, fast) {
+  function connect(peer, fast) {
     const port = rtcPort(peer, fast), cache = new Map();
     let label;
     async function image(slot, index, step, target) {
@@ -35,19 +35,19 @@ export function pairing(vit, status) {
         image("now", index, step, label).catch(failed);
         if (after) image("next", after.index, after.step, label).catch(failed);
       },
-    }, { stats: pc ? () => pc.getStats() : null });
+    });
   }
 
   const link = pair(panel, {
     host: true,
     controllerURL: vit.deck.dataset.controller ||
       (location.protocol === "https:" ? new URL("./controller/", location.href).href : null),
-    onOpen(peer, pc, fast) {
+    onOpen(peer, fast) {
       channel = peer;
       fastChannel = fast;
       status("connected");
       panel.close();
-      detach = connect(peer, pc, fast);
+      detach = connect(peer, fast);
     },
     onClose() {
       channel.onmessage = null;

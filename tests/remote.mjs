@@ -7,7 +7,7 @@ import { open } from "./cdp.mjs";
 import { serve } from "./serve.mjs";
 import { checkPen } from "./pen.mjs";
 import { scratch, out, address, compile } from "./remote/package.mjs";
-import { monitor, requests, wait, click, chooseFolder, shot, speakerShot, scan, scannerFallback, scannerRecovers, enterCode, checkChrome, paste, touchSlide, swipe } from "./remote/browser.mjs";
+import { monitor, requests, wait, click, chooseFolder, shot, speakerShot, scan, scannerFallback, scannerRecovers, checkCameraSelect, enterCode, checkChrome, paste, touchSlide, swipe } from "./remote/browser.mjs";
 import { checkMotion, checkTapPermission } from "./remote/motion.mjs";
 
 const file = path => pathToFileURL(join(out, path)).href;
@@ -251,6 +251,7 @@ try {
     document.querySelector(".vit-pair .dismiss").click();
     remote.click();`);
   await wait(mac, 'document.querySelector(".vit-pair").open && document.querySelector(".code:not([hidden])")');
+  await checkCameraSelect(mac);
   await click(mac, ".vit-pair .dismiss");
   assert.deepEqual(requests, []);
   console.log("Reopening the pairing dialog handles the queued close event.");

@@ -12,7 +12,6 @@ import {
 } from "./chrome/laser.js";
 import { createSpeaker } from "./chrome/speaker.js";
 import { createConnector } from "./chrome/connections.js";
-import { createDiagControl } from "./chrome/laser-diag.js";
 import { initializeSplit } from "./chrome/desk.js";
 
 /* ── vit · chrome ──────────────────────────────────────────────────
@@ -351,7 +350,6 @@ const start = () => {
   initializeSplit();
   initializeSpeaker();
   vit.connect = connect;
-  vit.diag = createDiagControl();
   document.addEventListener("keydown", guard, true);
   document.addEventListener("keydown", onKey);
   /* the deck draws itself and says so; everything here is drawn from that */

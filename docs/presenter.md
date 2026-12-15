@@ -121,8 +121,11 @@ the QR byte limit, the PC falls back to the binary offer.
 The controller script embeds the compressed [ZXing-C++ QR reader](../web/remote/qr/README.md).
 Starting a camera scan inflates and instantiates it locally, including
 when the deck is opened from a file. Each scan reuses one WebAssembly
-buffer for the square RGBA crop and the decoded bytes. Both the camera
-and manual input accept the link or the original code format.
+buffer for the square RGBA crop and the decoded bytes. When more than one
+video input is available, the pairing dialog shows a camera selector and
+remembers the chosen device; on the desktop host it prefers physical cameras
+over virtual or Continuity cameras when no preference is stored. Both the
+camera and manual input accept the link or the original code format.
 The two paths share the same session and description checks.
 
 **Presenter connections.** The speaker popup and the phone share the

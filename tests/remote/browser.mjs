@@ -269,4 +269,97 @@ async function tap(page, target = "body") {
   `);
 }
 
-export { monitor, requests, wait, click, chooseFolder, shot, speakerShot, scan, scannerFallback, scannerRecovers, enterCode, checkChrome, paste, touchSlide, swipe, tap };
+async function checkCameraSelect(mac) {
+  // Desktop pairing must skip virtual cameras (e.g. OBS) by default, let the
+  // presenter switch cameras live, remember the choice, and recover on first
+  // permission grant if the OS initially hands over a virtual camera.
+  const result = await mac.evaluate(`
+    const origGet = navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices);
+    const origEnum = navigator.mediaDevices.enumerateDevices.bind(navigator.mediaDevices);
+    const devices = [
+      { kind: "videoinput", deviceId: "obs-1", label: "OBS Virtual Camera" },
+      { kind: "videoinput", deviceId: "cam-2", label: "FaceTime HD Camera" },
+      { kind: "videoinput", deviceId: "usb-3", label: "Logitech Brio" },
+    ];
+    let hideLabels = false;
+    const requested = [], tracks = [];
+    const makeStream = id => {
+      const c = document.createElement("canvas");
+      c.width = c.height = 64;
+      c.getContext("2d").fillRect(0, 0, 64, 64);
+      const stream = c.captureStream(2);
+      const track = stream.getVideoTracks()[0];
+      const info = devices.find(d => d.deviceId === id) ?? devices[0];
+      Object.defineProperty(track, "label", { value: info.label });
+      track.getSettings = () => ({ deviceId: info.deviceId });
+      tracks.push({ id: info.deviceId, track });
+      return stream;
+    };
+    navigator.mediaDevices.enumerateDevices = async () =>
+      devices.map(d => hideLabels ? { ...d, label: "" } : d);
+    navigator.mediaDevices.getUserMedia = async constraints => {
+      const id = constraints?.video?.deviceId?.exact ?? "";
+      requested.push(id);
+      if (hideLabels) hideLabels = false;
+      return makeStream(id || "obs-1");
+    };
+    const poll = async fn => {
+      for (let i = 0; i < 60; i++) {
+        if (fn()) return;
+        await new Promise(r => setTimeout(r, 30));
+      }
+      throw new Error("camera check timed out");
+    };
+    try {
+      localStorage.removeItem("vit-remote-camera");
+      document.querySelector(".vit-pair .scan").click();
+      await poll(() => document.querySelector(".vit-pair .camera-select select")?.value === "cam-2");
+      const firstSelect = document.querySelector(".vit-pair .camera-select select");
+      const initialOptions = [...firstSelect.options].map(o => [o.value, o.textContent]);
+      const firstTrack = tracks.at(-1).track;
+
+      firstSelect.value = "usb-3";
+      firstSelect.dispatchEvent(new Event("change", { bubbles: true }));
+      await poll(() => document.querySelector(".vit-pair .camera-select select")?.value === "usb-3");
+      const firstStopped = firstTrack.readyState;
+      const saved = localStorage.getItem("vit-remote-camera");
+
+      // Stop and reopen: saved choice should be reused.
+      document.querySelector(".vit-pair .scan").click();
+      await poll(() => !document.querySelector(".vit-pair .camera-select"));
+      document.querySelector(".vit-pair .scan").click();
+      await poll(() => document.querySelector(".vit-pair .camera-select select")?.value === "usb-3");
+      document.querySelector(".vit-pair .scan").click();
+      await poll(() => !document.querySelector(".vit-pair .camera-select"));
+
+      // First-time permission grant where labels are blank beforehand and OS hands over OBS.
+      localStorage.removeItem("vit-remote-camera");
+      hideLabels = true;
+      const beforeFirstGrant = requested.length;
+      document.querySelector(".vit-pair .scan").click();
+      await poll(() => document.querySelector(".vit-pair .camera-select select")?.value === "cam-2");
+      const firstGrantCalls = requested.slice(beforeFirstGrant);
+      const obsTrackStopped = tracks.find(t => t.id === "obs-1")?.track.readyState;
+      document.querySelector(".vit-pair .scan").click();
+      await poll(() => !document.querySelector(".vit-pair .camera-select"));
+      return { requested, initialOptions, firstStopped, saved, firstGrantCalls, obsTrackStopped };
+    } finally {
+      localStorage.removeItem("vit-remote-camera");
+      navigator.mediaDevices.getUserMedia = origGet;
+      navigator.mediaDevices.enumerateDevices = origEnum;
+    }
+  `);
+  assert.deepEqual(result.requested.slice(0, 3), ["cam-2", "usb-3", "usb-3"]);
+  assert.deepEqual(result.initialOptions, [
+    ["obs-1", "OBS Virtual Camera"],
+    ["cam-2", "FaceTime HD Camera"],
+    ["usb-3", "Logitech Brio"],
+  ]);
+  assert.equal(result.firstStopped, "ended");
+  assert.equal(result.saved, "usb-3");
+  assert.deepEqual(result.firstGrantCalls, ["", "cam-2"]);
+  assert.equal(result.obsTrackStopped, "ended");
+  console.log("Camera picker skips virtual cameras, switches live and remembers selection.");
+}
+
+export { monitor, requests, wait, click, chooseFolder, shot, speakerShot, scan, scannerFallback, scannerRecovers, checkCameraSelect, enterCode, checkChrome, paste, touchSlide, swipe, tap };

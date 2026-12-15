@@ -2,7 +2,6 @@ import { strokeWriter } from "../ink.js";
 import {
   session, root, vit, deck, store, fractionOf, chromes, chromeIn, inkChanged
 } from "./session.js";
-import { recordDiagPoint, recordDiagRender, finishDiagHold } from "./laser-diag.js";
 import { createPlayout } from "./laser-playout.js";
 
 let syncTools, syncSettings, updatePanels;
@@ -321,15 +320,12 @@ const stepPlayout = () => {
   const sample = playout.step(now);
   if (sample) {
     const bounds = strokeBounds ?? deck.getBoundingClientRect();
-    const px = bounds.left + sample.x * bounds.width, py = bounds.top + sample.y * bounds.height;
-    dot(px, py);
-    recordDiagRender(pointOwner, px, py, sample.mode, sample.delayMs, now);
+    dot(bounds.left + sample.x * bounds.width, bounds.top + sample.y * bounds.height);
   }
   playoutRaf = requestAnimationFrame(stepPlayout);
 };
 const stopPoint = () => {
   stopPlayout();
-  if (pointOwner) finishDiagHold(pointOwner);
   pointOwner = null;
   document.body.classList.remove("vit-pointing");
   laser.classList.remove("is-on");
@@ -386,7 +382,6 @@ export function pointAt(identity, x, y, message) {
     document.body.classList.add("vit-pointing");
   }
   const px = bounds.left + x * bounds.width, py = bounds.top + y * bounds.height;
-  recordDiagPoint(identity, x, y, px, py, message);
   if (identity?.live) {
     dot(px, py);
     return;
