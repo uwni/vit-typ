@@ -17,7 +17,7 @@
 
   let { host, scan, selectCamera, accept, start, disconnect, dismiss } = $props();
   export const ui = $state({
-    phase: "start", camera: null, cameras: [], cameraId: "", notice: "", manual: false, input: "", code: "",
+    phase: "start", camera: null, cameras: [], cameraId: "", notice: "", manual: false, input: "", code: "", signaling: false,
   });
   let showing = $derived(ui.phase === "code");
   let receiving = $derived(host ? showing : ui.phase === "start");
@@ -25,11 +25,13 @@
     start: host ? ["Creating a code…", ""] :
       ["Pair with your Mac", "Join the same Wi-Fi. Press R in the deck, then scan the code on the Mac."],
     code: host
-      ? ["Pair a remote", ui.code.startsWith("https://")
-          ? "Scan with your phone’s camera to open " + new URL(ui.code).host + ". Then scan its reply here."
-          : "Open vit remote on your phone or tablet. Scan this code there, then scan its reply here."]
+      ? ["Pair a remote", ui.signaling
+          ? "Scan with your phone’s camera to connect automatically. Or choose Scan reply below for offline pairing."
+          : /^https?:\/\//.test(ui.code)
+            ? "Scan with your phone’s camera to open " + new URL(ui.code).host + ". Then scan its reply here."
+            : "Open vit remote on your phone or tablet. Scan this code there, then scan its reply here."]
       : ["Show this to your Mac", "Choose Scan reply on the PC and hold this code in front of its camera."],
-    connecting: [host ? "Connecting…" : "Preparing your reply…", ""],
+    connecting: [host ? "Connecting…" : "Connecting to your Mac…", ""],
     connected: ["Remote connected", "This device can change slides and see the current and next slide, and your notes."],
     failed: ["Pair again", "Keep both devices on the same network with the remote open."],
   }[ui.phase]);

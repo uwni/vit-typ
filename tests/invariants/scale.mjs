@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { open } from "../cdp.mjs";
@@ -15,7 +15,9 @@ export async function checkScale({ labels, html, file }) {
     const cut = bare.length < html.length;
     const directory = mkdtempSync(join(tmpdir(), "vit-bare-"));
     writeFileSync(join(directory, "index.html"), bare);
-    for (const files of ["frames", "assets"]) symlinkSync(join(file, files), join(directory, files));
+    for (const entry of ["frames", "assets", "manifest.json", "notes.html"]) {
+      if (existsSync(join(file, entry))) symlinkSync(join(file, entry), join(directory, entry));
+    }
     const bareDeck = await serve(directory);
     const barePage = await open({ width: 1280, height: 800, port: 9352 });
     let walked = null;
@@ -81,8 +83,8 @@ export async function checkScale({ labels, html, file }) {
       const pdf = paperRun.status === 0 ? traced(paperTrace).passes : null;
       check("and on paper it settles in at most two", pdf !== null && pdf <= 2, `${pdf} passes`);
       /* one row per region in the table the browser makes the elements from */
-      const big = readFileSync(join(out, "index.html"), "utf8");
-      const rows = Object.keys(JSON.parse(/const vitRegions = (\{.*?\});<\/script>/s.exec(big)?.[1] ?? "{}"));
+      const bigManifest = JSON.parse(readFileSync(join(out, "manifest.json"), "utf8"));
+      const rows = Object.keys(bigManifest.regions ?? {});
       const shells = rows.length;
       check("a two-hundred-page deck has an element per region", shells === 1000, `${shells} regions`);
       const scaleDeck = await serve(out);

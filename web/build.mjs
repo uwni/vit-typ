@@ -1,10 +1,13 @@
-// Maintainer step. Ship one classic script for the phone and the deck's
-// on-demand WebRTC host.
+// Dual-target browser build for vit:
+//   1. Standalone (typst/web/): single-file index.html + lazy desktop remote.js + deck.css
+//   2. Hosted Web App (dist/web/): online player (/ + /sw.js) + phone remote PWA (/remote/ + /remote/sw.js) + _headers
+// Depends solely on Node.js, Vite, and @uwni/tween — zero typst CLI required.
 import { build as viteBuild } from "vite";
 import postcss from "postcss";
 import tailwind from "@tailwindcss/postcss";
 import { createHash } from "node:crypto";
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { dirname, extname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { deflateSync } from "node:zlib";
@@ -12,6 +15,7 @@ import { deflateSync } from "node:zlib";
 const root = fileURLToPath(new URL("../", import.meta.url));
 const read = path => readFileSync(join(root, path), "utf8");
 const source = file => read("web/remote/" + file);
+const tweenRead = file => readFileSync(fileURLToPath(import.meta.resolve(`@uwni/tween/${file}`)), "utf8");
 
 const fontTypes = { ".woff2": "font/woff2", ".woff": "font/woff" };
 const inlineUrls = (css, from) => css.replace(/url\((['"]?)([^'")]+)\1\)/g, (match, _, href) => {
@@ -44,7 +48,20 @@ const viteBase = {
   },
 };
 
-// Both entry points run standalone, including in a file:// window.
+const hash12 = content => createHash("sha256").update(content).digest("hex").slice(0, 12);
+const escapeInlineScript = code => code.replace(/<\/script/gi, "<\\/script");
+
+function qrAssets() {
+  const reader = deflateSync(readFileSync(join(root, "web/remote/qr/reader.wasm")), { level: 9 });
+  const licenses = [
+    "ZXing-C++ 3.2.2 (QR reader compiled to WebAssembly)",
+    "https://github.com/zxing-cpp/zxing-cpp", source("qr/LICENSE"),
+    "qrcode-generator (bundled and minified)",
+    read("LICENSE").replace("2026 choei", "2009 Kazuhiko Arase"),
+  ].join("\n");
+  return { wasmB64: reader.toString("base64"), licenses };
+}
+
 export async function uiOptions() {
   const theme = "web/ui/theme.css";
   const { css } = await postcss([tailwind({ base: root, optimize: true })])
@@ -77,7 +94,7 @@ export async function buildScript(directory, entry, file, options = {}) {
       rollupOptions: {
         checks: { bundlerTimings: false },
         preserveEntrySignatures: "strict",
-        input: join(root, entry),
+        input: resolve(root, entry),
         output: {
           format: "iife",
           name: options.name,
@@ -91,71 +108,216 @@ export async function buildScript(directory, entry, file, options = {}) {
   });
 }
 
-export async function buildStylesheet(directory) {
-  await viteBuild({
-    ...viteBase,
-    build: {
-      ...viteBase.build,
-      outDir: directory,
-      minify: false,
-      rollupOptions: {
-        checks: { bundlerTimings: false },
-        preserveEntrySignatures: "strict",
-        input: join(root, "web/deck.css"),
-        output: {
-          format: "es",
-          assetFileNames: "web/[name][extname]",
+async function buildCss(minify) {
+  const scratch = mkdtempSync(join(tmpdir(), "vit-css-"));
+  try {
+    await viteBuild({
+      ...viteBase,
+      build: {
+        ...viteBase.build,
+        outDir: scratch,
+        minify: false,
+        cssMinify: minify,
+        rollupOptions: {
+          checks: { bundlerTimings: false },
+          preserveEntrySignatures: "strict",
+          input: join(root, "web/deck.css"),
+          output: { format: "es", assetFileNames: "[name][extname]" },
         },
       },
-    },
-  });
+    });
+    return readFileSync(join(scratch, "deck.css"), "utf8");
+  } finally {
+    rmSync(scratch, { recursive: true, force: true });
+  }
 }
 
-export async function buildController(web, ui) {
-  // A file:// deck cannot fetch a separate WASM file. Keep the decoder
-  // compressed inside the optional controller until a camera scan starts.
-  const reader = deflateSync(readFileSync(join(root, "web/remote/qr/reader.wasm")), { level: 9 });
-  const licenses = [
-    "ZXing-C++ 3.2.2 (QR reader compiled to WebAssembly)",
-    "https://github.com/zxing-cpp/zxing-cpp", source("qr/LICENSE"),
-    "qrcode-generator (bundled and minified)",
-    read("LICENSE").replace("2026 choei", "2009 Kazuhiko Arase"),
-  ].join("\n");
-  await viteBuild({
-    ...viteBase,
-    define: { ...ui.define, __VIT_QR_WASM__: JSON.stringify(reader.toString("base64")) },
-    build: {
-      ...viteBase.build,
-      outDir: web,
-      rollupOptions: {
-        checks: { bundlerTimings: false },
-        preserveEntrySignatures: "strict",
-        input: join(root, "web/remote/install.js"),
-        output: {
-          format: "iife",
-          name: "vitRemote",
-          charset: "ascii",
-          entryFileNames: "controller/app.js",
-          banner: `/*!\n${licenses}\n*/\n${ui.banner}`,
-          comments: { legal: true },
+async function buildTweenRuntime() {
+  // Concatenate waapi.js + paths.js + tween.js in one lexical scope so tween.js
+  // sees `const tweenPaths` cleanly, then minify through Vite.
+  const scratch = mkdtempSync(join(tmpdir(), "vit-tween-"));
+  try {
+    const combined = join(scratch, "tween-bundle.js");
+    const rawJs = "(function(){\n"
+      + tweenRead("waapi.js") + "\n"
+      + tweenRead("paths.js") + "\n"
+      + tweenRead("tween.js") + "\n})();\n";
+    writeFileSync(combined, rawJs);
+    await viteBuild({
+      ...viteBase,
+      build: {
+        ...viteBase.build,
+        outDir: scratch,
+        rollupOptions: {
+          checks: { bundlerTimings: false },
+          input: combined,
+          output: { format: "iife", charset: "ascii", entryFileNames: "tween.min.js" },
         },
       },
-    },
+    });
+    const css = tweenRead("tween.css")
+      .replace(/\/\*[\s\S]*?\*\//g, "")
+      .replace(/\s+/g, " ")
+      .replace(/\s*([{:;,}])\s*/g, "$1")
+      .trim();
+    return { js: readFileSync(join(scratch, "tween.min.js"), "utf8"), css };
+  } finally {
+    rmSync(scratch, { recursive: true, force: true });
+  }
+}
+
+async function buildHostRemote(outDir, file, ui, qr, defines) {
+  await buildScript(outDir, "web/remote/host-entry.js", file, {
+    name: "vitRemote",
+    define: { ...ui.define, ...defines, __VIT_QR_WASM__: JSON.stringify(qr.wasmB64) },
+    banner: `/*!\n${qr.licenses}\n*/\n${ui.banner}`,
   });
-  const files = {
-    "app.js": readFileSync(join(web, "controller/app.js"), "utf8"),
-    "index.html": source("index.html").replace("</body>",
-      '<script src="app.js"></script><script>vitRemote.install()</script>\n</body>'),
+  return hash12(readFileSync(join(outDir, file), "utf8"));
+}
+
+// Target 1: Prebuilt static assets packaged inside Typst (typst/web/).
+// Writes:
+//   web/index.html   static passthrough single-file player
+//   web/remote.js    static passthrough lazy desktop pairing bundle
+//   web/deck.css     unminified CSS read by typst/transitions.typ for --vit-* knobs
+export async function buildStandalone(webDir, ui) {
+  mkdirSync(webDir, { recursive: true });
+  const qr = qrAssets();
+  const [deckRefCss, deckMinCss, tween] = await Promise.all([
+    buildCss(false),
+    buildCss(true),
+    buildTweenRuntime(),
+  ]);
+  writeFileSync(join(webDir, "deck.css"), deckRefCss);
+
+  const flags = {
+    __VIT_HOSTED__: "false",
+    __VIT_PWA__: "false",
+    __VIT_SIGNAL__: JSON.stringify("same-origin"),
+  };
+  const remoteVersion = await buildHostRemote(webDir, "remote.js", ui, qr, flags);
+
+  const scratch = mkdtempSync(join(tmpdir(), "vit-standalone-"));
+  try {
+    await buildScript(scratch, "web/boot.js", "player.js", {
+      define: { ...flags, __VIT_REMOTE_VERSION__: JSON.stringify(remoteVersion) },
+    });
+    await buildScript(scratch, "web/chrome.js", "chrome.js", {
+      define: { ...ui.define, ...flags },
+      banner: ui.banner,
+    });
+    const playerJs = escapeInlineScript(tween.js + "\n" + readFileSync(join(scratch, "player.js"), "utf8"));
+    const chromeJs = escapeInlineScript(readFileSync(join(scratch, "chrome.js"), "utf8"));
+    const style = `<style id="vit-style">${tween.css}\n${deckMinCss}</style>`;
+    const scripts = `<script id="vit-player">${playerJs}</script>\n<script id="vit-chrome">${chromeJs}</script>`;
+    const html = read("web/player.html")
+      .replace("<!--__HEAD__-->", () => style)
+      .replace("<!--__BODY__-->", () => scripts);
+    writeFileSync(join(webDir, "index.html"), html);
+  } finally {
+    rmSync(scratch, { recursive: true, force: true });
+  }
+}
+
+const HOSTED_HEADERS = `/*
+  Content-Security-Policy: default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self' https: wss: http://localhost:* http://127.0.0.1:* ws://localhost:* ws://127.0.0.1:*; object-src 'none'; base-uri 'none'; frame-ancestors 'self'
+  X-Content-Type-Options: nosniff
+  Referrer-Policy: no-referrer
+
+/remote/*
+  Content-Security-Policy: default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'
+  X-Content-Type-Options: nosniff
+  Referrer-Policy: no-referrer
+
+/sw.js
+  Cache-Control: no-cache
+
+/remote/sw.js
+  Cache-Control: no-cache
+`;
+
+// Target 2: Hosted Web App (dist/web/) for Cloudflare Workers Static Assets
+// or any static file server — zero hardcoded domains, zero inline scripts.
+export async function buildWeb(outDir, ui) {
+  rmSync(outDir, { recursive: true, force: true });
+  mkdirSync(join(outDir, "remote"), { recursive: true });
+  const qr = qrAssets();
+  const [deckMinCss, tween] = await Promise.all([
+    buildCss(true),
+    buildTweenRuntime(),
+  ]);
+
+  const playerFlags = {
+    __VIT_HOSTED__: "true",
+    __VIT_PWA__: "true",
+    __VIT_SIGNAL__: JSON.stringify("same-origin"),
+  };
+  const remoteVersion = await buildHostRemote(outDir, "remote.js", ui, qr, playerFlags);
+
+  const scratch = mkdtempSync(join(tmpdir(), "vit-hosted-"));
+  try {
+    await buildScript(scratch, "web/boot.js", "player.js", {
+      define: { ...playerFlags, __VIT_REMOTE_VERSION__: JSON.stringify(remoteVersion) },
+    });
+    const playerJs = tween.js + "\n" + readFileSync(join(scratch, "player.js"), "utf8");
+    writeFileSync(join(outDir, "player.js"), playerJs);
+  } finally {
+    rmSync(scratch, { recursive: true, force: true });
+  }
+
+  await buildScript(outDir, "web/chrome.js", "chrome.js", {
+    define: { ...ui.define, ...playerFlags },
+    banner: ui.banner,
+  });
+  writeFileSync(join(outDir, "player.css"), tween.css + "\n" + deckMinCss);
+
+  const indexHtml = read("web/player.html")
+    .replace("<!--__HEAD__-->", () => '<link rel="stylesheet" href="player.css">')
+    .replace("<!--__BODY__-->", () => '<script id="vit-player" src="player.js" defer></script>\n<script id="vit-chrome" src="chrome.js" defer></script>');
+  writeFileSync(join(outDir, "index.html"), indexHtml);
+
+  const playerPrecache = ["index.html", "player.css", "player.js", "chrome.js", "remote.js"];
+  const playerVersion = hash12(JSON.stringify(playerPrecache.map(f => readFileSync(join(outDir, f), "utf8"))));
+  writeFileSync(join(outDir, "sw.js"), read("web/sw.js")
+    .replace("__VERSION__", () => playerVersion)
+    .replace("__PRECACHE__", () => JSON.stringify(playerPrecache)));
+  writeFileSync(join(outDir, "_headers"), HOSTED_HEADERS);
+
+  // Phone Remote PWA under /remote/ (independent SW & manifest scope).
+  const remoteDir = join(outDir, "remote");
+  const phoneFlags = {
+    __VIT_HOSTED__: "false",
+    __VIT_PWA__: "true",
+    __VIT_SIGNAL__: JSON.stringify("same-origin"),
+  };
+  await buildScript(remoteDir, "web/remote/install.js", "app.js", {
+    name: "vitRemote",
+    define: { ...ui.define, ...phoneFlags, __VIT_QR_WASM__: JSON.stringify(qr.wasmB64) },
+    banner: `/*!\n${qr.licenses}\n*/\n${ui.banner}`,
+  });
+  const remoteFiles = {
+    "app.js": readFileSync(join(remoteDir, "app.js"), "utf8"),
+    "index.html": source("index.html"),
     "manifest.webmanifest": source("manifest.webmanifest"),
     "icon.svg": source("icon.svg"),
   };
-  // The worker ships with the bundle, but never caches itself.
-  const version = createHash("sha256").update(JSON.stringify(files)).digest("hex").slice(0, 12);
-  files["sw.js"] = source("sw.js").replace("__VERSION__", version)
-    .replace("__PRECACHE__", JSON.stringify(Object.keys(files)));
-  const directory = join(web, "controller");
-  mkdirSync(directory, { recursive: true });
-  for (const [name, text] of Object.entries(files)) writeFileSync(join(directory, name), text);
-  writeFileSync(join(web, "controller.json"), JSON.stringify(Object.keys(files)) + "\n");
-  return version;
+  const phoneVersion = hash12(JSON.stringify(remoteFiles));
+  remoteFiles["sw.js"] = source("sw.js")
+    .replace("__VERSION__", () => phoneVersion)
+    .replace("__PRECACHE__", () => JSON.stringify(Object.keys(remoteFiles)));
+  for (const [name, text] of Object.entries(remoteFiles)) writeFileSync(join(remoteDir, name), text);
+}
+
+if (process.argv[1] === fileURLToPath(import.meta.url)) {
+  const ui = await uiOptions();
+  const targetIdx = process.argv.indexOf("--target");
+  const target = targetIdx >= 0 ? process.argv[targetIdx + 1] : "web";
+  if (target === "web" || target === "all") {
+    await buildWeb(join(root, "dist/web"), ui);
+    console.log("built dist/web");
+  }
+  if (target === "standalone" || target === "all") {
+    await buildStandalone(join(root, "typst/web"), ui);
+    console.log("built typst/web");
+  }
 }

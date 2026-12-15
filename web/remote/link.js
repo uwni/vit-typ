@@ -3,6 +3,12 @@ import { createReader } from "./qr/reader.js";
 import { mount } from "svelte";
 import Pair from "./Pair.svelte";
 import { applyTheme } from "../presenter.js";
+import {
+  cameraScore, listCameras, openCamera, preferredCamera, readCameraPref, saveCameraPref
+} from "./camera.js";
+import {
+  buildVit2Url, canSignal, openSignalRoom, parseVit2, postSignalAnswer
+} from "./signal.js";
 import styles from "./pair.css?raw";
 
 // Both directions carry the complete local description, including ICE
@@ -17,7 +23,7 @@ async function decode(text, type, expectedId) {
   text = text.trim();
   // An installed controller reads the same QR as the system camera, but
   // only consumes its fragment. Never navigate to a scanned or pasted URL.
-  if (type === "offer" && text.startsWith("https://")) text = new URL(text).hash.slice(1);
+  if (type === "offer" && /^https?:\/\//.test(text)) text = new URL(text).hash.slice(1);
   const [version, kind, id, data, extra] = text.split(":");
   if (version !== "vit1" || kind !== type || !/^[a-f\d]{16}$/.test(id) || !data || data.length > 4096 || extra != null)
     throw new Error("Use the " + type + " code from vit remote.");
@@ -44,7 +50,9 @@ async function decode(text, type, expectedId) {
 function invitation(address, text) {
   if (!address) return text;
   const url = new URL(address);
-  if (url.protocol !== "https:" || url.username || url.password || url.search || url.hash)
+  const localSameOrigin = url.protocol === "http:" && url.origin === location.origin
+    && (url.hostname === "localhost" || url.hostname === "127.0.0.1");
+  if ((url.protocol !== "https:" && !localSameOrigin) || url.username || url.password || url.search || url.hash)
     throw new Error("Check the HTTPS controller address.");
   url.hash = text.replaceAll("+", "-").replaceAll("/", "_").replace(/=+$/, "");
   // Fall back to the compact code if the whole URL would overflow a QR.
@@ -53,7 +61,7 @@ function invitation(address, text) {
 
 function draw(canvas, text) {
   const code = qr(0, "M");
-  if (text.startsWith("https://")) code.addData(text);
+  if (/^https?:\/\//.test(text)) code.addData(text);
   else {
     // A reply or offline offer fits a smaller QR in binary mode.
     const split = text.lastIndexOf(":") + 1;
@@ -90,48 +98,8 @@ async function localCode(pc, description, id) {
   return encode(pc.localDescription, id);
 }
 
-const CAMERA_KEY = "vit-remote-camera";
-const VIRTUAL_CAMERA = /\b(obs|virtual|snap|manycam|camtwist|mmhmm|epoccam|iriun|droidcam|ndi|screen|dummy)\b/i;
-const CONTINUITY_CAMERA = /\b(iphone|ipad|continuity|desk view)\b/i;
-const BUILTIN_CAMERA = /\b(facetime|built-in|integrated|macbook|imac|studio display)\b/i;
-
-function readCameraPref() {
-  try { return localStorage.getItem(CAMERA_KEY) || ""; } catch { return ""; }
-}
-function saveCameraPref(id) {
-  try {
-    if (id) localStorage.setItem(CAMERA_KEY, id);
-    else localStorage.removeItem(CAMERA_KEY);
-  } catch { }
-}
-function cameraScore(label) {
-  if (!label) return 0;
-  if (VIRTUAL_CAMERA.test(label)) return -100;
-  if (CONTINUITY_CAMERA.test(label)) return -20;
-  if (BUILTIN_CAMERA.test(label)) return 20;
-  return 10;
-}
-function preferredCamera(cameras, savedId, avoidVirtual) {
-  if (savedId && cameras.some(item => item.deviceId === savedId)) return savedId;
-  if (!avoidVirtual) return "";
-  let best = null, bestScore = -Infinity;
-  for (const item of cameras) {
-    const score = cameraScore(item.label);
-    if (score > bestScore) { best = item; bestScore = score; }
-  }
-  return bestScore > 0 ? best.deviceId : "";
-}
-async function listCameras() {
-  if (!navigator.mediaDevices?.enumerateDevices) return [];
-  try {
-    return (await navigator.mediaDevices.enumerateDevices())
-      .filter(device => device.kind === "videoinput" && device.deviceId);
-  } catch { return []; }
-}
-
-// A single session owns the camera, peer and channel. A late permission
-// response or SDP operation must never resume a cancelled pairing.
-export function pair(panel, { host, controllerURL, onOpen, onClose }) {
+// A single session owns the camera, signaling socket, peer, and channels.
+export function pair(panel, { host, controllerURL, offline = false, onOpen, onClose }) {
   const document = panel.ownerDocument;
   applyTheme(document);
   panel.classList.add("vit-pair");
@@ -161,8 +129,10 @@ export function pair(panel, { host, controllerURL, onOpen, onClose }) {
     active = null;
     clearTimeout(timeout);
     stopCamera();
+    session?.signal?.close();
     session?.pc.close();
     ui.code = ui.input = "";
+    ui.signaling = false;
     code.width = 0;
     ui.manual = ui.copied = false;
     ui.phase = "start";
@@ -175,12 +145,42 @@ export function pair(panel, { host, controllerURL, onOpen, onClose }) {
     ui.notice = error.message || "Could not read the code. Try pairing again.";
   }
 
-  async function showCode(session, description) {
-    const text = await localCode(session.pc, description, session.id);
-    if (session !== active) return;
-    const value = host ? invitation(controllerURL, text) : text;
+  async function showHostCode(session, description) {
+    const offerPromise = localCode(session.pc, description, session.id);
+    const signalPromise = canSignal(controllerURL, offline)
+      ? openSignalRoom({
+        timeoutMs: 1500,
+        onAnswer: answerText => { if (active === session) accept(answerText); },
+      })
+      : Promise.resolve(null);
+    const [text, signal] = await Promise.all([offerPromise, signalPromise]);
+    if (session !== active) { signal?.close(); return; }
+    session.signal = signal;
+    let value = null;
+    if (signal) {
+      value = buildVit2Url(controllerURL, signal, text);
+      if (!value) { signal.close(); session.signal = null; }
+    }
+    if (!value) value = invitation(controllerURL, text);
+    ui.signaling = !!session.signal;
     draw(code, value);
     ui.code = value;
+    ui.phase = "code";
+  }
+
+  async function replyAsController(session, description) {
+    const text = await localCode(session.pc, description, session.id);
+    if (session !== active) return;
+    if (session.signalTarget && __VIT_SIGNAL__) {
+      const sent = await postSignalAnswer({ ...session.signalTarget, answerText: text });
+      if (session !== active || session.connected) return;
+      if (sent) {
+        ui.phase = "connecting";
+        return;
+      }
+    }
+    draw(code, text);
+    ui.code = text;
     ui.phase = "code";
   }
 
@@ -210,15 +210,18 @@ export function pair(panel, { host, controllerURL, onOpen, onClose }) {
         if (active !== session) return;
         clearTimeout(timeout);
         stopCamera();
+        session.signal?.close();
+        session.signal = null;
         session.connected = true;
         ui.input = ui.code = ui.notice = "";
+        ui.signaling = false;
         code.width = 0;
         ui.phase = "connected";
         onOpen(channel, fast);
       };
       if (host) {
         session.id = crypto.getRandomValues(new Uint8Array(8)).reduce((s, n) => s + n.toString(16).padStart(2, "0"), "");
-        await showCode(session, await pc.createOffer());
+        await showHostCode(session, await pc.createOffer());
       }
     } catch (error) { if (!session || active === session) fail(error); }
   }
@@ -230,14 +233,29 @@ export function pair(panel, { host, controllerURL, onOpen, onClose }) {
     stopCamera();
     ui.notice = "";
     try {
-      const { id, description } = await decode(text, host ? "answer" : "offer", session.id);
+      let offerOrAnswer = text;
+      if (!host) {
+        const vit2 = parseVit2(text);
+        if (vit2) {
+          session.signalTarget = { room: vit2.room, token: vit2.token, keyB64: vit2.keyB64 };
+          offerOrAnswer = vit2.offer;
+        } else {
+          session.signalTarget = null;
+        }
+      }
+      const { id, description } = await decode(offerOrAnswer, host ? "answer" : "offer", session.id);
       if (active !== session) return;
       session.id = id;
+      if (host) {
+        session.signal?.close();
+        session.signal = null;
+        ui.signaling = false;
+      }
       await session.pc.setRemoteDescription(description);
       if (active !== session || session.connected) return;
       ui.input = ui.code = "";
       ui.phase = "connecting";
-      if (!host) await showCode(session, await session.pc.createAnswer());
+      if (!host) await replyAsController(session, await session.pc.createAnswer());
       if (active !== session || session.connected) return;
       timeout = setTimeout(() => fail(new Error("Connection timed out. Guest Wi-Fi may block direct connections.")), host ? 20000 : 120000);
     } catch (error) {
@@ -251,17 +269,6 @@ export function pair(panel, { host, controllerURL, onOpen, onClose }) {
   }
 
   const canvas = document.createElement("canvas"), ctx = canvas.getContext("2d", { willReadFrequently: true });
-  async function openCamera(deviceId) {
-    const base = { width: { ideal: 1280 } };
-    if (deviceId) {
-      try {
-        return await navigator.mediaDevices.getUserMedia({ audio: false, video: { ...base, deviceId: { exact: deviceId } } });
-      } catch { }
-    }
-    return navigator.mediaDevices.getUserMedia({
-      audio: false, video: { ...base, facingMode: { ideal: host ? "user" : "environment" } },
-    });
-  }
   function switchCamera(deviceId) {
     saveCameraPref(deviceId);
     stopCamera();
@@ -280,7 +287,7 @@ export function pair(panel, { host, controllerURL, onOpen, onClose }) {
       const before = selectedId ? [] : await listCameras();
       if (camera !== request) return;
       const initialId = selectedId || preferredCamera(before, savedId, host);
-      let stream = await openCamera(initialId);
+      let stream = await openCamera(initialId, host);
       if (camera !== request) { stream.getTracks().forEach(track => track.stop()); return; }
       const cameras = await listCameras();
       if (camera !== request) { stream.getTracks().forEach(track => track.stop()); return; }
@@ -288,13 +295,11 @@ export function pair(panel, { host, controllerURL, onOpen, onClose }) {
       let activeId = track?.getSettings?.().deviceId || initialId;
       const activeLabel = track?.label || cameras.find(device => device.deviceId === activeId)?.label || "";
       const hasSaved = !!savedId && cameras.some(device => device.deviceId === savedId);
-      // On first grant, labels appear only after getUserMedia resolves. If the
-      // OS handed over a virtual/continuity camera on desktop, switch to a real one.
       if (host && !selectedId && !hasSaved && cameras.length > 1 && cameraScore(activeLabel) < 0) {
         const betterId = preferredCamera(cameras, "", true);
         if (betterId && betterId !== activeId) {
           try {
-            const better = await openCamera(betterId);
+            const better = await openCamera(betterId, host);
             if (camera !== request) {
               stream.getTracks().forEach(t => t.stop());
               better.getTracks().forEach(t => t.stop());
@@ -330,8 +335,6 @@ export function pair(panel, { host, controllerURL, onOpen, onClose }) {
     while (camera === request) {
       const side = Math.min(video.videoWidth, video.videoHeight);
       if (side && video.readyState >= 2) {
-        // Sampling the same grid at a different scale can recover a code
-        // whose module edges fell on pixel boundaries on the first pass.
         const n = Math.round(Math.min(side, 960) * [1, .85, .7][attempt++ % 3]);
         let result = null;
         try {
@@ -342,7 +345,6 @@ export function pair(panel, { host, controllerURL, onOpen, onClose }) {
             result = readQR(frame);
           } catch (error) {
             console.warn("[vit remote] QR frame skipped", error);
-            // An escaped Wasm trap or C++ exception can leave stack state dirty.
             readQR = await createReader();
             if (camera !== request) return;
           }
@@ -351,7 +353,7 @@ export function pair(panel, { host, controllerURL, onOpen, onClose }) {
         }
         if (result) {
           const raw = String.fromCharCode(...result);
-          if (!host && /^https:\/\/[^#]+#vit1:offer:/.test(raw)) { accept(raw); return; }
+          if (!host && /^https?:\/\/[^#]+#vit(?:1:offer|2):/.test(raw)) { accept(raw); return; }
           const prefix = /^vit1:(offer|answer):[a-f\d]{16}:/.exec(raw)?.[0];
           if (prefix) { accept(prefix + btoa(raw.slice(prefix.length))); return; }
         }

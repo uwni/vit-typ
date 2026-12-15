@@ -23,7 +23,16 @@ export function createSpeaker({ connect, wireChrome, guard, typing, KEYS, onKey,
 
     /* Keep the deck's size, easing, toolbar and theme in the popup. */
     const speakerDocument = session.speaker.document;
-    speakerDocument.head.innerHTML = `<style>${document.getElementById("vit-style").textContent}</style>`;
+    speakerDocument.head.replaceChildren();
+    for (const link of document.querySelectorAll('link[rel="stylesheet"]')) {
+      const copy = speakerDocument.createElement("link");
+      copy.rel = "stylesheet";
+      copy.href = link.href;
+      speakerDocument.head.append(copy);
+    }
+    const style = speakerDocument.createElement("style");
+    style.textContent = document.getElementById("vit-style")?.textContent ?? "";
+    speakerDocument.head.append(style);
     speakerDocument.documentElement.className = "vit-speaker";
     speakerDocument.documentElement.dataset.theme = root.dataset.theme;
     speakerDocument.title = `Speaker view · ${document.title}`;
@@ -140,6 +149,7 @@ export function createSpeaker({ connect, wireChrome, guard, typing, KEYS, onKey,
      follows. */
   const show = (frame, hash) => {
     const url = new URL(location.href);
+    if (vitFrames.local) url.searchParams.set("vit-local", "1");
     url.hash = hash;
     if (frame.getAttribute("src") !== url.href) frame.src = url.href;
   };

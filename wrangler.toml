@@ -1,0 +1,34 @@
+name = "vit"
+main = "worker/index.js"
+compatibility_date = "2026-01-01"
+
+[assets]
+directory = "./dist/web"
+binding = "ASSETS"
+run_worker_first = ["/api/signal/*"]
+
+[[durable_objects.bindings]]
+name = "SIGNAL_ROOM"
+class_name = "SignalRoom"
+
+# SQLite-backed Durable Object required for Cloudflare Workers Free Tier.
+# SignalRoom is purely in-memory and performs zero storage reads or writes.
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["SignalRoom"]
+
+[[ratelimits]]
+name = "SIGNAL_OPEN_LIMIT"
+namespace_id = "1001"
+
+[ratelimits.simple]
+limit = 20
+period = 60
+
+[[ratelimits]]
+name = "SIGNAL_POST_LIMIT"
+namespace_id = "1002"
+
+[ratelimits.simple]
+limit = 30
+period = 60

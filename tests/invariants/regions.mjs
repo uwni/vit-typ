@@ -1,6 +1,6 @@
 import { check, PATHMODE, unavailable, applicable } from "./context.mjs";
 
-export async function checkRegions({ page, html, drawings }) {
+export async function checkRegions({ page, html, manifest, drawings }) {
   /* Where a region sits on its page is worked out when the document is
      compiled, from the layout, and written into the element. Nothing in the
      browser measures it any more, so nothing else can put it right: if the
@@ -172,9 +172,7 @@ export async function checkRegions({ page, html, drawings }) {
        around one page gives that page's mark the effect, which reaches the
        browser through the marks table and the class the runtime writes. */
     {
-      const table = /const vitMarks = (\{[\s\S]*?\});<\/script>/.exec(html);
-      let marks = {};
-      try { marks = JSON.parse(table?.[1] ?? "{}"); } catch { }
+      const marks = manifest.marks ?? {};
       const classes = await page.evaluate(`
         await vitFrames.all();
         return [...document.querySelectorAll('.vit-mark[data-vit-key=ruled]')].map(mark => mark.style.viewTransitionClass);`);
@@ -193,7 +191,7 @@ export async function checkRegions({ page, html, drawings }) {
         const all = [...document.querySelectorAll('.vit-deck .vit-slide')];
         const frame = all.findIndex((slide, index) => window.vit.title(index) === 'Node');
         return { frame, hosts: document.querySelectorAll('.vit-mark[data-vit-key=node]').length };`);
-      const steps = (/data-steps="([^"]*)"/.exec(/<div class="vit-deck"[^>]*>/.exec(html)?.[0] ?? "")?.[1] ?? "").split(" ");
+      const steps = manifest.pages.flatMap(p => p.frames.map(f => String(f.steps)));
       check("a mark inside a drawing's states is a node of it",
         result.frame >= 0 && result.hosts === 0 && !/data-typst-label="vit:node"/.test(drawings) && steps[result.frame] === "2",
         `frame ${result.frame}: ${result.hosts} host(s), steps ${steps[result.frame]}`);

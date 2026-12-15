@@ -4,14 +4,14 @@
    its regions are rows of the table hoist.js reads (`vitRegions`), and its
    drawing is announced the way frames.js announces one (`vit:frame`). */
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { fileURLToPath, pathToFileURL } from "node:url";
+import { fileURLToPath } from "node:url";
 import { open } from "./cdp.mjs";
+import { serve } from "./serve.mjs";
 
 const ROOT = dirname(dirname(fileURLToPath(import.meta.url)));
-const hoist = readFileSync(join(ROOT, "web/hoist.js"), "utf8");
 const cases = [
   {
     name: "unclipped transforms keep one wrapper",
@@ -113,19 +113,25 @@ const html = `<!doctype html><html><head><style>
   + `<div class="sample vit-page" style="left:120px;top:${index * 110}px">`
   + svg(test, `lift-${index}`) + "</div>").join("")
   + `<script>window.originalRegions = [...document.querySelectorAll('.vit-page [data-typst-label]')];</script>`
-  + `<script>const vitRegions = ${JSON.stringify(table)};</script>`
-  + `<script>${hoist}</script>`
-  + `<script>document.querySelectorAll('.vit-page').forEach((page, frame) =>
-      document.dispatchEvent(new CustomEvent('vit:frame', { detail: { frame } })));</script></body></html>`;
+  + `<script type="module">
+      import { initHoist } from "./hoist.js";
+      initHoist({ regions: ${JSON.stringify(table)}, plays: {} });
+      document.querySelectorAll('.vit-page').forEach((page, frame) =>
+        document.dispatchEvent(new CustomEvent('vit:frame', { detail: { frame } })));
+      window.__hoistDone = true;
+    </script></body></html>`;
 
 const scratch = mkdtempSync(join(tmpdir(), "vit-hoist-"));
-let page;
+let page, server;
 try {
+  copyFileSync(join(ROOT, "web/hoist.js"), join(scratch, "hoist.js"));
   const file = join(scratch, "clips.html");
   writeFileSync(file, html);
+  server = await serve(scratch);
   page = await open({ width: 360, height: cases.length * 110 + 80,
     port: +(process.env.VIT_HOIST_CDP_PORT ?? 9462) });
-  await page.goto(pathToFileURL(file).href);
+  await page.goto(server.url("clips.html"));
+  await page.evaluate("while (!window.__hoistDone) await new Promise(r => setTimeout(r, 10));");
   const screenshot = await page.send("Page.captureScreenshot", { format: "png" });
   const results = await page.evaluate(`
     const image = new Image(); image.src = 'data:image/png;base64,${screenshot.data}'; await image.decode();
@@ -167,5 +173,6 @@ try {
   console.log(`all ${cases.length} hoist checks passed`);
 } finally {
   page?.close();
+  await server?.close();
   rmSync(scratch, { recursive: true, force: true });
 }

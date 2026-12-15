@@ -1,9 +1,9 @@
 // The stage and its speaker popup share one deck and one presentation clock.
 export const session = { black: false, began: 0, speaker: null, parts: null };
 export const root = document.documentElement;
-export const deck = document.querySelector(".vit-deck");
+export let deck = null;
 export let vit;
-export const attach = player => { vit = player; };
+export const attach = player => { vit = player; deck = player.deck; };
 
 /* One reader and one writer for everything the presenter chooses. */
 export const store = (key, value) => {

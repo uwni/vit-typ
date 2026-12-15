@@ -8,6 +8,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { build, output } from "../build.mjs";
+import { buildRulesCss } from "../web/transitions.js";
 import { open } from "./cdp.mjs";
 
 const scratch = mkdtempSync(join(tmpdir(), "vit-transition-settings-"));
@@ -28,10 +29,9 @@ try {
     leave: (effect: "fade", duration: 800), duration: "inherit", easing: "var(--custom-easing)")),
   ("mixed", (effect: "zoom", zoom: 4, background: "rgb(calc(var(--vit-zoom) * 40) 0 0)")),
 )
-#metadata((effects: vit._effects, cases: cases.map(((name, input)) => {
+#metadata((cases: cases.map(((name, input)) => {
   let pair = vit._checked(vit._pair(input))
-  (name: name, types: vit._types(pair), css: vit._bundles(pair)
-    .map(bundle => vit._rule(bundle.role, bundle.settings)).join())
+  (name: name, types: vit._types(pair), rules: vit._bundles(pair))
 })))<settings-rules>
 `);
   const generated = JSON.parse(execFileSync("typst", ["eval", "--root", "/", "--features", "html",
@@ -43,8 +43,7 @@ try {
   --vit-background: rgb(17,19,24); --vit-width: 640; --vit-height: 360; --vit-zoom: 1;
   --vit-box: 640px; --custom-easing: cubic-bezier(.1,.2,.3,1); }
 ${readFileSync(join(output(), "web", "deck.css"), "utf8")}
-${generated.effects}
-${generated.cases.map(entry => entry.css).join("\n")}
+${generated.cases.map(entry => buildRulesCss(entry.rules)).join("\n")}
 body { display: block; padding: 20px; }
 #stage { width: 640px; height: 360px; background: #223; }
 #live { width: calc(var(--vit-width) * 1px); height: 40px; background: var(--vit-background);

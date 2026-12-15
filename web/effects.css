@@ -1,0 +1,253 @@
+/* ── a transition is a pair of effects ────────────────────────────────
+   deck/slide/mark(transition: (enter:, leave:)): how the new side comes in,
+   how the old side goes out; a string is the same effect both ways. The
+   Typst side writes the pair as the transition's types on every frame
+   and as a one-sided mark's view-transition-class (the runtime adds the
+   side the mark has, vit-only-new or vit-only-old); the runtime adds fwd
+   or back. Going back replays the pair in reverse.
+
+   Every side runs one animation, vit-enter from where the variables put it
+   to rest, vit-leave from rest to where they put it: --vit-opacity,
+   --vit-transform, --vit-clip (with --vit-clip-rest), --vit-scale-away,
+   --vit-timing. Only an image that exists gets an animation (WebKit styles
+   both images of every named element whether or not they exist). */
+
+::view-transition-new(root),
+::view-transition-new(vit-page),
+::view-transition-new(.vit-only-new) {
+  animation: vit-enter calc(var(--vit-duration) / var(--vit-speed)) var(--vit-timing, var(--vit-easing)) both;
+}
+::view-transition-old(root),
+::view-transition-old(vit-page),
+::view-transition-old(.vit-only-old) {
+  animation: vit-leave calc(var(--vit-duration) / var(--vit-speed)) var(--vit-timing, var(--vit-easing)) both;
+}
+
+::view-transition-old(.vit-mo),
+::view-transition-new(.vit-mo) {
+  animation-timing-function: var(--vit-easing);
+}
+
+::view-transition-old(.vit-mo),
+::view-transition-new(.vit-mo),
+::view-transition-old(.vit-only-old),
+::view-transition-new(.vit-only-new) {
+  object-fit: var(--vit-fit, fill);
+  object-position: var(--vit-anchor, 50% 50%);
+}
+
+html:active-view-transition-type(overview)::view-transition-new(root) {
+  --vit-opacity: 0;
+}
+
+/* fade */
+html:active-view-transition-type(fwd):active-view-transition-type(enter-fade)::view-transition-new(root),
+html:active-view-transition-type(back):active-view-transition-type(enter-fade)::view-transition-old(root),
+html:active-view-transition-type(fwd):active-view-transition-type(enter-fade)::view-transition-new(vit-page),
+html:active-view-transition-type(back):active-view-transition-type(enter-fade)::view-transition-old(vit-page),
+html:active-view-transition-type(fwd)::view-transition-new(.enter-fade),
+html:active-view-transition-type(back)::view-transition-old(.enter-fade),
+html:active-view-transition-type(fwd):active-view-transition-type(leave-fade)::view-transition-old(root),
+html:active-view-transition-type(back):active-view-transition-type(leave-fade)::view-transition-new(root),
+html:active-view-transition-type(fwd):active-view-transition-type(leave-fade)::view-transition-old(vit-page),
+html:active-view-transition-type(back):active-view-transition-type(leave-fade)::view-transition-new(vit-page),
+html:active-view-transition-type(fwd)::view-transition-old(.leave-fade),
+html:active-view-transition-type(back)::view-transition-new(.leave-fade) {
+  --vit-opacity: 0;
+}
+html:active-view-transition-type(enter-fade):active-view-transition-type(leave-fade)::view-transition-old(root),
+html:active-view-transition-type(enter-fade):active-view-transition-type(leave-fade)::view-transition-old(vit-page) {
+  --vit-opacity: 1;
+}
+
+/* none */
+html:active-view-transition-type(fwd):active-view-transition-type(enter-none)::view-transition-new(root),
+html:active-view-transition-type(back):active-view-transition-type(enter-none)::view-transition-old(root),
+html:active-view-transition-type(fwd):active-view-transition-type(enter-none)::view-transition-new(vit-page),
+html:active-view-transition-type(back):active-view-transition-type(enter-none)::view-transition-old(vit-page),
+html:active-view-transition-type(fwd)::view-transition-new(.enter-none),
+html:active-view-transition-type(back)::view-transition-old(.enter-none),
+html:active-view-transition-type(fwd):active-view-transition-type(leave-none)::view-transition-old(root),
+html:active-view-transition-type(back):active-view-transition-type(leave-none)::view-transition-new(root),
+html:active-view-transition-type(fwd):active-view-transition-type(leave-none)::view-transition-old(vit-page),
+html:active-view-transition-type(back):active-view-transition-type(leave-none)::view-transition-new(vit-page),
+html:active-view-transition-type(fwd)::view-transition-old(.leave-none),
+html:active-view-transition-type(back)::view-transition-new(.leave-none) {
+  --vit-opacity: 0;
+  --vit-timing: step-start;
+}
+
+/* slide / rise */
+html:active-view-transition-type(fwd):active-view-transition-type(enter-slide)::view-transition-new(root),
+html:active-view-transition-type(back):active-view-transition-type(enter-slide)::view-transition-old(root),
+html:active-view-transition-type(fwd):active-view-transition-type(enter-slide)::view-transition-new(vit-page),
+html:active-view-transition-type(back):active-view-transition-type(enter-slide)::view-transition-old(vit-page),
+html:active-view-transition-type(fwd)::view-transition-new(.enter-slide),
+html:active-view-transition-type(back)::view-transition-old(.enter-slide) {
+  --vit-transform: translateX(var(--vit-push, 100%));
+}
+html:active-view-transition-type(fwd):active-view-transition-type(leave-slide)::view-transition-old(root),
+html:active-view-transition-type(back):active-view-transition-type(leave-slide)::view-transition-new(root),
+html:active-view-transition-type(fwd):active-view-transition-type(leave-slide)::view-transition-old(vit-page),
+html:active-view-transition-type(back):active-view-transition-type(leave-slide)::view-transition-new(vit-page),
+html:active-view-transition-type(fwd)::view-transition-old(.leave-slide),
+html:active-view-transition-type(back)::view-transition-new(.leave-slide) {
+  --vit-transform: translateX(calc(-1 * var(--vit-push, 100%)));
+}
+html:active-view-transition-type(fwd):active-view-transition-type(enter-rise)::view-transition-new(root),
+html:active-view-transition-type(back):active-view-transition-type(enter-rise)::view-transition-old(root),
+html:active-view-transition-type(fwd):active-view-transition-type(enter-rise)::view-transition-new(vit-page),
+html:active-view-transition-type(back):active-view-transition-type(enter-rise)::view-transition-old(vit-page),
+html:active-view-transition-type(fwd)::view-transition-new(.enter-rise),
+html:active-view-transition-type(back)::view-transition-old(.enter-rise) {
+  --vit-transform: translateY(var(--vit-push, 100%));
+}
+html:active-view-transition-type(fwd):active-view-transition-type(leave-rise)::view-transition-old(root),
+html:active-view-transition-type(back):active-view-transition-type(leave-rise)::view-transition-new(root),
+html:active-view-transition-type(fwd):active-view-transition-type(leave-rise)::view-transition-old(vit-page),
+html:active-view-transition-type(back):active-view-transition-type(leave-rise)::view-transition-new(vit-page),
+html:active-view-transition-type(fwd)::view-transition-old(.leave-rise),
+html:active-view-transition-type(back)::view-transition-new(.leave-rise) {
+  --vit-transform: translateY(calc(-1 * var(--vit-push, 100%)));
+}
+html:active-view-transition-type(fwd)::view-transition-new(.enter-slide),
+html:active-view-transition-type(back)::view-transition-old(.enter-slide),
+html:active-view-transition-type(fwd)::view-transition-new(.enter-rise),
+html:active-view-transition-type(back)::view-transition-old(.enter-rise),
+html:active-view-transition-type(fwd)::view-transition-old(.leave-slide),
+html:active-view-transition-type(back)::view-transition-new(.leave-slide),
+html:active-view-transition-type(fwd)::view-transition-old(.leave-rise),
+html:active-view-transition-type(back)::view-transition-new(.leave-rise) {
+  --vit-opacity: 0;
+}
+
+/* zoom */
+html:active-view-transition-type(fwd):active-view-transition-type(enter-zoom)::view-transition-new(root),
+html:active-view-transition-type(back):active-view-transition-type(enter-zoom)::view-transition-old(root),
+html:active-view-transition-type(fwd):active-view-transition-type(enter-zoom)::view-transition-new(vit-page),
+html:active-view-transition-type(back):active-view-transition-type(enter-zoom)::view-transition-old(vit-page),
+html:active-view-transition-type(fwd)::view-transition-new(.enter-zoom),
+html:active-view-transition-type(back)::view-transition-old(.enter-zoom),
+html:active-view-transition-type(fwd):active-view-transition-type(leave-zoom)::view-transition-old(root),
+html:active-view-transition-type(back):active-view-transition-type(leave-zoom)::view-transition-new(root),
+html:active-view-transition-type(fwd):active-view-transition-type(leave-zoom)::view-transition-old(vit-page),
+html:active-view-transition-type(back):active-view-transition-type(leave-zoom)::view-transition-new(vit-page),
+html:active-view-transition-type(fwd)::view-transition-old(.leave-zoom),
+html:active-view-transition-type(back)::view-transition-new(.leave-zoom) {
+  --vit-aperture: calc(var(--vit-box, var(--vit-stage)) / 4);
+  --vit-opacity: 0;
+  --vit-transform: scale(var(--vit-zoom, 3));
+  --vit-scale-away: var(--vit-zoom, 3);
+  filter: blur(calc(var(--vit-aperture) / 4 * (var(--vit-scale) - 1) / var(--vit-scale)));
+}
+
+/* wipe-* */
+html:active-view-transition-type(fwd):active-view-transition-type(enter-wipe-left)::view-transition-new(root),
+html:active-view-transition-type(back):active-view-transition-type(enter-wipe-left)::view-transition-old(root),
+html:active-view-transition-type(fwd):active-view-transition-type(enter-wipe-left)::view-transition-new(vit-page),
+html:active-view-transition-type(back):active-view-transition-type(enter-wipe-left)::view-transition-old(vit-page),
+html:active-view-transition-type(fwd)::view-transition-new(.enter-wipe-left),
+html:active-view-transition-type(back)::view-transition-old(.enter-wipe-left) {
+  --vit-clip: inset(0 0 0 100%);
+  --vit-clip-rest: inset(0);
+}
+html:active-view-transition-type(fwd):active-view-transition-type(leave-wipe-left)::view-transition-old(root),
+html:active-view-transition-type(back):active-view-transition-type(leave-wipe-left)::view-transition-new(root),
+html:active-view-transition-type(fwd):active-view-transition-type(leave-wipe-left)::view-transition-old(vit-page),
+html:active-view-transition-type(back):active-view-transition-type(leave-wipe-left)::view-transition-new(vit-page),
+html:active-view-transition-type(fwd)::view-transition-old(.leave-wipe-left),
+html:active-view-transition-type(back)::view-transition-new(.leave-wipe-left) {
+  --vit-clip: inset(0 100% 0 0);
+  --vit-clip-rest: inset(0);
+}
+html:active-view-transition-type(fwd):active-view-transition-type(enter-wipe-right)::view-transition-new(root),
+html:active-view-transition-type(back):active-view-transition-type(enter-wipe-right)::view-transition-old(root),
+html:active-view-transition-type(fwd):active-view-transition-type(enter-wipe-right)::view-transition-new(vit-page),
+html:active-view-transition-type(back):active-view-transition-type(enter-wipe-right)::view-transition-old(vit-page),
+html:active-view-transition-type(fwd)::view-transition-new(.enter-wipe-right),
+html:active-view-transition-type(back)::view-transition-old(.enter-wipe-right) {
+  --vit-clip: inset(0 100% 0 0);
+  --vit-clip-rest: inset(0);
+}
+html:active-view-transition-type(fwd):active-view-transition-type(leave-wipe-right)::view-transition-old(root),
+html:active-view-transition-type(back):active-view-transition-type(leave-wipe-right)::view-transition-new(root),
+html:active-view-transition-type(fwd):active-view-transition-type(leave-wipe-right)::view-transition-old(vit-page),
+html:active-view-transition-type(back):active-view-transition-type(leave-wipe-right)::view-transition-new(vit-page),
+html:active-view-transition-type(fwd)::view-transition-old(.leave-wipe-right),
+html:active-view-transition-type(back)::view-transition-new(.leave-wipe-right) {
+  --vit-clip: inset(0 0 0 100%);
+  --vit-clip-rest: inset(0);
+}
+html:active-view-transition-type(fwd):active-view-transition-type(enter-wipe-up)::view-transition-new(root),
+html:active-view-transition-type(back):active-view-transition-type(enter-wipe-up)::view-transition-old(root),
+html:active-view-transition-type(fwd):active-view-transition-type(enter-wipe-up)::view-transition-new(vit-page),
+html:active-view-transition-type(back):active-view-transition-type(enter-wipe-up)::view-transition-old(vit-page),
+html:active-view-transition-type(fwd)::view-transition-new(.enter-wipe-up),
+html:active-view-transition-type(back)::view-transition-old(.enter-wipe-up) {
+  --vit-clip: inset(100% 0 0 0);
+  --vit-clip-rest: inset(0);
+}
+html:active-view-transition-type(fwd):active-view-transition-type(leave-wipe-up)::view-transition-old(root),
+html:active-view-transition-type(back):active-view-transition-type(leave-wipe-up)::view-transition-new(root),
+html:active-view-transition-type(fwd):active-view-transition-type(leave-wipe-up)::view-transition-old(vit-page),
+html:active-view-transition-type(back):active-view-transition-type(leave-wipe-up)::view-transition-new(vit-page),
+html:active-view-transition-type(fwd)::view-transition-old(.leave-wipe-up),
+html:active-view-transition-type(back)::view-transition-new(.leave-wipe-up) {
+  --vit-clip: inset(0 0 100% 0);
+  --vit-clip-rest: inset(0);
+}
+html:active-view-transition-type(fwd):active-view-transition-type(enter-wipe-down)::view-transition-new(root),
+html:active-view-transition-type(back):active-view-transition-type(enter-wipe-down)::view-transition-old(root),
+html:active-view-transition-type(fwd):active-view-transition-type(enter-wipe-down)::view-transition-new(vit-page),
+html:active-view-transition-type(back):active-view-transition-type(enter-wipe-down)::view-transition-old(vit-page),
+html:active-view-transition-type(fwd)::view-transition-new(.enter-wipe-down),
+html:active-view-transition-type(back)::view-transition-old(.enter-wipe-down) {
+  --vit-clip: inset(0 0 100% 0);
+  --vit-clip-rest: inset(0);
+}
+html:active-view-transition-type(fwd):active-view-transition-type(leave-wipe-down)::view-transition-old(root),
+html:active-view-transition-type(back):active-view-transition-type(leave-wipe-down)::view-transition-new(root),
+html:active-view-transition-type(fwd):active-view-transition-type(leave-wipe-down)::view-transition-old(vit-page),
+html:active-view-transition-type(back):active-view-transition-type(leave-wipe-down)::view-transition-new(vit-page),
+html:active-view-transition-type(fwd)::view-transition-old(.leave-wipe-down),
+html:active-view-transition-type(back)::view-transition-new(.leave-wipe-down) {
+  --vit-clip: inset(100% 0 0 0);
+  --vit-clip-rest: inset(0);
+}
+
+html:active-view-transition-type(overview) .vit-mark {
+  view-transition-name: none !important;
+}
+@property --vit-scale {
+  syntax: "<number>";
+  inherits: false;
+  initial-value: 1;
+}
+@keyframes vit-enter {
+  from {
+    opacity: var(--vit-opacity, 1);
+    transform: var(--vit-transform, none);
+    clip-path: var(--vit-clip, none);
+    --vit-scale: var(--vit-scale-away, 1);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+    clip-path: var(--vit-clip-rest, none);
+    --vit-scale: 1;
+  }
+}
+@keyframes vit-leave {
+  from {
+    opacity: 1;
+    transform: none;
+    clip-path: var(--vit-clip-rest, none);
+    --vit-scale: 1;
+  }
+  to {
+    opacity: var(--vit-opacity, 1);
+    transform: var(--vit-transform, none);
+    clip-path: var(--vit-clip, none);
+    --vit-scale: var(--vit-scale-away, 1);
+  }
+}

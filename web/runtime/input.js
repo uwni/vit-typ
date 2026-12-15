@@ -112,24 +112,24 @@ export function createInput({ move, go, goto, next, previous }) {
   };
 
   /* ── links ──────────────────────────────────────────────────────────
-     A link or a reference to an element of the deck is written by Typst's
-     export as the file of the frame that holds the element, and an anchor in
-     it: `3.1.svg#goal` in another frame's drawing (relative to that drawing's
-     own file), `#goal` within one frame, `frames/3.1.svg#goal` in the notes.
-     In the deck that is a place: the frame whose file it names, landed on as
-     any page turn is, and on the frame already on stage nothing moves. A link
-     to anything else (a page elsewhere, the PDF) is the browser's to follow. */
+     Typst writes frame links relative to the frame (`3.1.svg#goal`) and note
+     links relative to the bundle root (`frames/3.1.svg#goal`). Resolve against
+     a virtual deck origin so matching works identically across Standalone HTTP,
+     file://, Hosted ?src=, and about:blank speaker popups. */
+  const DECK_ORIGIN = "https://vit.local/";
   let frameOfFile;
   const follow = link => {
     const href = link?.getAttribute("href");
     if (!href) return false;
     const page = link.closest(".vit-page");
     let target;
-    /* a link the layout wrote by hand may not be a URL at all: the browser's */
-    try { target = new URL(href, page ? new URL(page.dataset.src, document.baseURI) : link.ownerDocument.baseURI); }
-    catch { return false; }
+    try {
+      const base = page ? new URL(page.dataset.src, DECK_ORIGIN) : DECK_ORIGIN;
+      target = new URL(href, base);
+    } catch { return false; }
+    if (target.origin !== "https://vit.local") return false;
     target.hash = "";
-    const frame = frameOfFile.get(target.href);
+    const frame = frameOfFile.get(target.pathname);
     if (frame == null) return false;
     go(frame);
     return true;
@@ -185,7 +185,7 @@ export function createInput({ move, go, goto, next, previous }) {
 
   const initializeInput = () => {
     frameOfFile = new Map(slides.map((slide, frame) =>
-      [new URL(slide.querySelector(".vit-page").dataset.src, document.baseURI).href, frame]));
+      [new URL(slide.querySelector(".vit-page").dataset.src, DECK_ORIGIN).pathname, frame]));
     document.addEventListener("keydown", onKey);
     deck.addEventListener("vit:drawn", () => cacheInputBounds());
     new ResizeObserver(() => cacheInputBounds(true)).observe(deck);

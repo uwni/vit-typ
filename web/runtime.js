@@ -284,6 +284,7 @@ const arrive = frame => {
 };
 
 /* the frame the address bar names goes on stage; from here on the deck is live */
+let readyHook = null;
 const land = landing => {
   landed = true;
   deck.setAttribute("data-ready", "");
@@ -355,11 +356,13 @@ const land = landing => {
     get moving() { return state.busy > 0; },
     deck,
   };
+  readyHook?.(window.vit);
   document.dispatchEvent(new CustomEvent("vit:ready", { detail: window.vit }));
 };
 
-const initialize = () => {
-  if (!initializeModel()) return;
+export function initRuntime(manifest, notesMap, onReady) {
+  readyHook = onReady ?? null;
+  if (!initializeModel(manifest, notesMap)) return;
   readDots();
   initializeThumbnails();
   initializeInput();
@@ -368,13 +371,7 @@ const initialize = () => {
   slides.forEach((_, frame) => { if (arrived(frame)) arrive(frame); });
   document.addEventListener("vit:frame", event => arrive(event.detail.frame));
   const landing = fromHash();
-  vitFrames.need(landing.frame).then(() => land(landing));
-};
-
-/* land() measures the deck (`render` reads `clientWidth`, `waapi.refit`
-   re-reads the boxes), so wait for the browser's own first pass: forcing one
-   while the parser is still filling the document lays the whole deck out
-   twice. `DOMContentLoaded` is before that pass, and `requestAnimationFrame`
-   never runs in a background tab. */
-if (document.readyState === "complete") initialize();
-else addEventListener("load", initialize, { once: true });
+  const ready = () => vitFrames.need(landing.frame).then(() => land(landing));
+  if (document.readyState === "complete") ready();
+  else addEventListener("load", ready, { once: true });
+}

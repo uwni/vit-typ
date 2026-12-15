@@ -6,7 +6,7 @@ import { pathToFileURL } from "node:url";
 import { open } from "./cdp.mjs";
 import { serve } from "./serve.mjs";
 import { checkPen } from "./pen.mjs";
-import { scratch, out, address, compile } from "./remote/package.mjs";
+import { scratch, out, webDir, address, compile } from "./remote/package.mjs";
 import { monitor, requests, wait, click, chooseFolder, shot, speakerShot, scan, scannerFallback, scannerRecovers, checkCameraSelect, enterCode, checkChrome, paste, touchSlide, swipe } from "./remote/browser.mjs";
 import { checkMotion, checkTapPermission } from "./remote/motion.mjs";
 
@@ -32,10 +32,10 @@ try {
       && keys.includes("s") && !keys.includes("r");`));
   compile("examples/tutorial.typ", "slides");
   console.log("Compiled a fresh bundle with Typst alone.");
-  await Promise.all([mac.goto(file("index.html")), phone.goto(file("controller/index.html"))]);
+  await Promise.all([mac.goto(file("index.html")), phone.goto(pathToFileURL(join(webDir, "remote/index.html")).href)]);
   await wait(mac, 'document.querySelector(".vit-local input")');
   await shot(mac, "folder");
-  await chooseFolder(mac, join(out, "controller"));
+  await chooseFolder(mac, join(out, "frames"));
   await wait(mac, 'document.querySelector(".vit-local [role=status]")?.textContent.includes("Missing")');
   await chooseFolder(mac, out);
   await wait(mac, 'window.vit && document.querySelector("[data-act=remote]")');
@@ -261,7 +261,7 @@ try {
   server = await serve(out);
   await mac.goto(server.url());
   await wait(mac, 'window.vit && document.querySelector(".vit-dl")');
-  const appURL = server.url("controller/app.js");
+  const appURL = server.url("remote.js");
   assert.ok(!requests.some(url => url.split("?")[0] === appURL));
   await click(mac, "[data-act=remote]");
   await wait(mac, 'document.querySelector(".vit-pair")?.open && document.querySelector(".code:not([hidden])")');
@@ -270,8 +270,8 @@ try {
   server = null;
   console.log("Local and hosted Typst bundles both support pairing.");
 
-  // Separate install test. Only serve public files, then remove that origin.
-  server = await serve(join(out, "controller"));
+  // Separate install test. Serve /remote/ PWA from dist/web/remote, then remove that origin.
+  server = await serve(join(webDir, "remote"));
   const url = server.url();
   await phone.goto(url);
   await wait(phone, 'document.querySelector("#offline").textContent.includes("Ready offline") && navigator.serviceWorker.controller');

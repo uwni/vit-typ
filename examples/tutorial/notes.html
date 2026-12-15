@@ -1,0 +1,75 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>vit: a tutorial</title><style>/* Alignment */
+mtable.right-align > mtr > mtd,
+mtable > mtr > mtd.right-align,
+mtable.left-align > mtr > mtd.right-align,
+mtable.aligned > mtr > mtd:nth-child(odd) {
+  justify-items: end;
+  text-align: right;
+}
+mtable.cases > mtr > mtd,
+mtable.left-align > mtr > mtd,
+mtable > mtr > mtd.left-align,
+mtable.aligned > mtr > mtd:nth-child(even),
+math:is(:not([display])) > mtable.multiline-equation > mtr > mtd {
+  justify-items: start;
+  text-align: left;
+}
+mtable.cases > mtr > mtd,
+mtable.aligned > mtr > mtd,
+mtable > mtr > mtd.flushed,
+mtable > mtr > mtd.left-flush {
+  padding-left: 0;
+}
+mtable.cases > mtr > mtd,
+mtable.aligned > mtr > mtd,
+mtable > mtr > mtd.flushed,
+mtable > mtr > mtd.right-flush {
+  padding-right: 0;
+}
+
+/* Tables */
+mtable {
+  math-style: inherit;
+}
+mtd {
+  math-depth: auto-add;
+  math-style: compact;
+  math-shift: compact;
+}
+
+/* Equations */
+mtable.multiline-equation > mtr > mtd {
+  math-depth: inherit;
+  math-style: inherit;
+  math-shift: inherit;
+  padding: 0;
+}
+math > mtable.multiline-equation > mtr:not(:last-child) > mtd {
+  padding-bottom: 0.5em;
+}
+
+/* Fractions */
+mfrac {
+  padding-inline: 0;
+  margin-inline: 0.1em;
+}
+
+/* Accents */
+mover[accent="true" i] > :first-child {
+  font-feature-settings: "dtls";
+}
+mover.dotted[accent="true" i] > :first-child {
+  font-feature-settings: "dtls" 0;
+}
+
+/* Other rules for scriptlevel, displaystyle and math-shift */
+munder > :nth-child(2),
+munderover > :nth-child(2) {
+  math-shift: compact
+}
+munder[accentunder="true" i] > :not(:first-child),
+mover[accent="true" i] > :not(:first-child) {
+  math-depth: inherit;
+  math-style: inherit;
+  math-shift: inherit;
+}</style></head><body><aside data-page="0"><p>The deck opens on the desk: thumbnails on the left, the page beside them, these notes underneath. <span style="display: inline-block">Enter</span> presents, <span style="display: inline-block">Esc</span> comes back, <span style="display: inline-block">?</span> lists every key.</p><p>→: the title shrinks into the corner and stays there for the rest of the deck. One <code>mark</code> is one object.</p></aside><aside data-page="1"><code>#show: deck.with(title: "…")</code> at the top of a file, with the slides below, is the same thing written the other way round. The PDF and the HTML come out of the same source and are compared pixel by pixel by <code>tools/verify.mjs</code>.</aside><aside data-page="2">Everything in this deck is one of these three. The test is a single sentence, and it decides which API you are looking for.</aside><aside data-page="3">Press → twice: the chip does not disappear and reappear, it goes. Position, size and colour are all interpolated, because the browser is given two boxes with one name. Keys are letters, digits, <code>_</code> and <code>-</code>; nothing is inferred from what is inside.</aside><aside data-page="4">The counter in the toolbar, the dots in the overview, the progress bar and the speaker view’s “next step” all count positions, not pages.</aside><aside data-page="5">What stays on the page is written once; the source then reads as what each step adds.</aside><aside data-page="6">D arrives and nothing else moves, because D’s space was already there. Identical layout on every frame is what lets the marks morph instead of the page reflowing under them. <code>build</code> stacks, <code>reveal</code> holds still.</aside><aside data-page="7">One name pairs one couple, so the runtime clones the shorter side for the length of the transition and takes the clones away afterwards. Any counts work, not only 1 ↔ N.</aside><aside data-page="8">The inner mark is lifted out of the outer snapshot, as the View Transitions API specifies: two groups, each flying on its own.</aside><aside data-page="9">The environments are theorion’s, the boxes are the deck’s. Definition wipes down, theorem wipes up, proof wipes in from the right; ← plays each one back, and leaving the page the proof zooms out. A mark with no effect of its own folds into the page and travels with it.</aside><aside data-page="10">This page came in with <code>slide</code>: press ← and → to watch it again. These nine names are all the effects; everything else is a setting. Between frames of one page the root always cross-fades and elements enter by <code>mark(transition:)</code> instead.</aside><aside data-page="11">This page was given <code>(effect: "zoom", duration: 900, zoom: 4)</code>, so it comes in slower and from further away than the deck’s default. The presenter’s speed keys still divide it.</aside><aside data-page="12">When X’s layer arrives the square glides over as one picture, because it <strong>is</strong> one picture: its own layer, laid out as the whole diagram with X hidden, so it sits exactly where the whole diagram puts it. While its box grows around it, it is held by the first thing fletcher draws for it, which the deck anchors on its own, and the PDF shows the same diagram.</aside><aside data-page="13">→ steps through the six states and ← steps back; the page turns only once they are exhausted. Nothing here cross-fades: the curve bends, the ball slides, the colour blends. A transition would only cross-fade the two pictures.</aside><aside data-page="14">Nothing here is drawn specially: the polygon gains a side, the line a segment, the dot a fill, the straight line becomes a curve. The runtime rewrites the shorter or simpler path so the two are the same list of commands: <code>H</code>/<code>V</code> against <code>L</code>, <code>S</code>/<code>T</code> against <code>C</code>/<code>Q</code>, a line as the straight curve it is, and zero-length segments to make up the count.</aside><aside data-page="15">Liu Hui’s exhaustion, and a lesson in writing states: every state is 96 points, the spare ones stacked on the corners, so a step swings half of every stack forward and the polygon opens like a fan.</aside><aside data-page="16">Both of these are one property. Growing a line from its end needs no dash (pad the states with points and <code>paths.js</code> aligns them), but a pattern cannot be written in points at all, and a piece of ink sliding along a path would mean re-listing that path’s vertices in every state, which is geometry in motion and judders at the state rate. Here the box and the ring are the same points in every state and only four numbers move.</aside><aside data-page="17">Five marks, five keyframe animations: piecewise easing plays gravity, a scale squash lands them, a delay staggers them. Each ball says so itself; the page only starts them after the transition and pauses them when it is left.</aside><aside data-page="18">The track and the ball are independent of each other; the ball may be placed anywhere, because <code>offset-path</code> puts its centre on the track. <code>orient: true</code> turns it with the tangent. Neither is a mark: nothing here is about the page.</aside><aside data-page="19"><p>A treble clef, outlined the way a handwriting tutorial draws one: the pen’s own outline, crossing itself wherever the stroke does, so it is a single closed curve. Sampled at 128 points and turned into 45 rotating vectors by komet’s FFT, a WASM plugin run at compile time, so the HTML carries only the states it produced. The end of the chain is the pen.</p><p>One turn of the series is one period, so the last state <strong>is</strong> the first and the loop has no seam to hide: <code>direction</code> stays <code>normal</code>. The outline is cut into 120 pieces that never move (one per state, so a piece spans exactly what the pen travels between two of them), and what the states move is the light on each piece and how much of it is inked. Nothing is displaced from one state to the next, so there is no geometry for the browser to interpolate; the first version of this page listed the trail’s strokes relative to the pen, moved 180 vertices every state, and juddered at exactly the keyframe rate. The piece the pen is crossing carries its own dash, and the browser fills that dash over exactly the keyframe in which the pen crosses it, so the ink ends on the pen at every instant and not only on the states. How finely a piece is drawn is a separate question: each is a polyline of 3 samples of the curve, so the outline is smooth and the corners inside a piece are proper joins.</p></aside><aside data-page="20">Three layers of summed sines, each with its own wavelength and speed, and a boat whose height and heading come from the front layer. The first and last state are equal, so the loop has no seam.</aside><aside data-page="21">One key for the whole canvas: the box interpolates, the picture cross-fades. Elements that must move apart from each other want a canvas and a key each.</aside><aside data-page="22">→ turns every arrow round. Both states are the same drawing, so the arrowheads slide along the arrows instead of fading. This is an element animation on someone else’s diagram.</aside><aside data-page="23">→ adds <math><msup><mrow><mo>(</mo><mfrac><mi>𝑏</mi><mn>2</mn></mfrac><mo>)</mo></mrow><mn>2</mn></msup></math> to both sides, then folds the left one up. The two left terms carry one key, so they converge into the square; the one added on the left leaves the way it came. What is left unmarked is the page’s: <code>+</code> and <code>=</code> cross-fade, so a formula whose operators travel wants them marked too.</aside><aside data-page="24">Everything the player needs is decided here, on the Typst side: the runtime reads these and decides nothing of its own.</aside><aside data-page="25">The deck opens on the desk, not in the show. Press <span style="display: inline-block">?</span> at any time for this table; <span style="display: inline-block">s</span> opens the speaker view, which you can drag to another screen.</aside><aside data-page="26">The map: which question sends you to which call. Out of reach: a marked region is drawn over the page rather than in it, overflow is clipped silently, a view transition is a bitmap halfway through a large size change, and glyph-level morphing between two different pieces of text is not attempted.</aside></body></html>

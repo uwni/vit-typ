@@ -1,7 +1,7 @@
 import { rapidInput } from "../input.mjs";
 import { check, PATHMODE, unavailable, applicable } from "./context.mjs";
 
-export async function checkInteractions({ page, labels, html }) {
+export async function checkInteractions({ page, labels, html, manifest }) {
   /* The desk's two boundaries are the presenter's to move: the width of the
      rail, and the height the deck leaves the notes. A drag sets a length, the
      stylesheet says how far it may be taken, and the deck follows because it is
@@ -107,9 +107,7 @@ export async function checkInteractions({ page, labels, html }) {
         const at = title => { const index = all.findIndex((slide, position) => window.vit.title(position) === title); return index < 0 ? null : all[index].dataset.transition; };
         return { inner: at('Inner run'), fields: at('Fields') };`);
       const fixture = result.inner != null && result.fields != null;
-      const table = /const vitMarks = (\{[\s\S]*?\});<\/script>/.exec(html);
-      let marks = {};
-      try { marks = JSON.parse(table?.[1] ?? "{}"); } catch { }
+      const marks = manifest.marks ?? {};
       check("a run inside a run turns the inner way, not a mix of the two",
         !fixture ? false : result.inner === "enter-rise leave-rise", `Inner run: ${result.inner}`);
       check("a mark's own transition replaces the one set for its scope, settings and all",
@@ -171,14 +169,15 @@ export async function checkInteractions({ page, labels, html }) {
 
   }
 
-  /* Every settings word the markup uses, on a page's frames or in the marks'
-     table, names a rule the deck's stylesheet has: the deck writes them all,
-     once, from what the pages and the marks resolved to. */
+  /* Every settings word manifest.json uses, on a page's frames or in the marks'
+     table, names a rule the hydrated stylesheet carries. */
   {
-    const sheet = /<style id="vit-style">([\s\S]*?)<\/style>/.exec(html)?.[1] ?? "";
-    const table = /const vitMarks = (\{[\s\S]*?\});<\/script>/.exec(html)?.[1] ?? "{}";
-    const words = new Set([...html.matchAll(/data-transition="([^"]*)"/g), ...table.matchAll(/"transition": "([^"]*)"/g)]
-      .flatMap(match => match[1].split(" ")).filter(word => word.startsWith("set-")));
+    const sheet = await page.evaluate(`return document.getElementById('vit-style')?.textContent ?? '';`);
+    const transitions = [
+      ...manifest.pages.flatMap(p => p.frames.map(f => f.transition).filter(Boolean)),
+      ...Object.values(manifest.marks ?? {}).map(m => m.transition).filter(Boolean),
+    ];
+    const words = new Set(transitions.flatMap(t => t.split(" ")).filter(word => word.startsWith("set-")));
     const missing = [...words].filter(word => !sheet.includes("(" + word + ")") && !sheet.includes("(." + word + ")"));
     check("every settings word in the markup has its rule in the stylesheet", words.size === 0 ? unavailable() : missing.length === 0,
       `${words.size} words, missing: ${missing.join(" ")}`);

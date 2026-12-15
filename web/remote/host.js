@@ -2,7 +2,7 @@ import { rtcPort } from "./transport.js";
 import { pair } from "./link.js";
 import { preview } from "./preview.js";
 
-export function pairing(vit, status) {
+export function pairing(vit, status, options = {}) {
   const panel = document.createElement("dialog");
   panel.setAttribute("aria-label", "Pair remote");
   document.body.append(panel);
@@ -38,10 +38,14 @@ export function pairing(vit, status) {
     });
   }
 
+  const controllerURL = options.offline ? null
+    : (options.controllerURL && options.controllerURL !== "offline"
+      ? options.controllerURL
+      : (vit.deck.dataset.controller || null));
   const link = pair(panel, {
     host: true,
-    controllerURL: vit.deck.dataset.controller ||
-      (location.protocol === "https:" ? new URL("./controller/", location.href).href : null),
+    offline: !!options.offline,
+    controllerURL,
     onOpen(peer, fast) {
       channel = peer;
       fastChannel = fast;

@@ -10,7 +10,7 @@
 #set par(justify: false)
 
 #let docs = tidy.parse-module(
-  ("lib", "transitions", "elements", "compose", "player").map(module => read("../typst/" + module + ".typ")).join("\n"),
+  ("lib", "transitions", "elements", "marks", "compose", "player").map(module => read("../typst/" + module + ".typ")).join("\n"),
   name: "vit",
   require-all-parameters: true,
 )

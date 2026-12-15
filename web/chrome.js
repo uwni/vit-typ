@@ -151,9 +151,32 @@ const resetSettings = () => {
    #12.3 is the ordinary case. A deck is a directory with its page in
    index.html, which a server also gives at the directory's own address. */
 const pdfLink = () => {
+  const raw = deck.dataset.pdf;
+  if (raw == null) return "";
+  if (raw !== "") {
+    if (/^https?:\/\//i.test(raw)) return raw;
+    if (vitFrames.source?.baseURL) return new URL(raw, vitFrames.source.baseURL).href;
+    return raw;
+  }
+  if (vitFrames.source?.baseURL) return new URL("index.pdf", vitFrames.source.baseURL).href;
   const page = /^[^?#]*/.exec(location.href)[0].replace(/\/$/, "/index.html");
   const match = /^(.*)\.x?html?$/i.exec(page);
   return match ? `${match[1]}.pdf` : "";
+};
+
+let localPdfUrl = "";
+const resolvePdfLink = async () => {
+  if (vitFrames.source?.kind !== "local") return pdfLink();
+  const raw = deck.dataset.pdf;
+  if (raw == null) return "";
+  if (/^https?:\/\//i.test(raw)) return raw;
+  const blob = await vitFrames.source.blob?.(raw || "index.pdf");
+  if (blob) {
+    if (localPdfUrl) URL.revokeObjectURL(localPdfUrl);
+    localPdfUrl = URL.createObjectURL(blob);
+    return localPdfUrl;
+  }
+  return location.protocol === "file:" ? pdfLink() : "";
 };
 
 // Mount the same controls in both windows. Commands act on the shared
@@ -172,7 +195,7 @@ const wireChrome = (windowDocument, target = windowDocument.body) => {
   };
   const ui = mount(Chrome, { target, props: {
     speaker: windowDocument !== document, actions, remoteHelp: vit.pair?.help,
-    pdf: deck.dataset.pdf === "" ? pdfLink() : deck.dataset.pdf,
+    pdf: localPdfUrl || (vitFrames.source?.kind === "local" && location.protocol !== "file:" ? "" : pdfLink()),
     about: `vit ${deck.dataset.version} build ${deck.dataset.build}`,
     change(key, value) {
       DIALS[key].write(value);
@@ -233,7 +256,7 @@ const flash = text => {
 const onStage = () => { if (!session.began && vit.mode === "present") session.began = Date.now(); };
 /* Both windows select the same ui/theme.css palette via <html data-theme>. */
 const applyTheme = () => {
-  const theme = store("vit-theme") ?? deck.dataset.theme;
+  const theme = store("vit-theme") ?? deck?.dataset.theme ?? window.vitManifest?.theme ?? "auto";
   root.dataset.theme = theme === "auto" ? (prefersLight.matches ? "light" : "dark") : theme;
   if (session.speaker && !session.speaker.closed) session.speaker.document.documentElement.dataset.theme = root.dataset.theme;
 };
@@ -318,17 +341,10 @@ const { openSpeaker, initializeSpeaker, tellPace } = createSpeaker({ connect, wi
    The deck says when it is live. Either preview inside the speaker view is
    driven by the window that opened it, so it skips all of this. */
 
-const start = () => {
+const start = async () => {
   attach(window.vit);
   if (window.name.startsWith("vit-mirror")) {
     for (const element of document.querySelectorAll("body > .vit-notes, .vit-laser, .vit-trail, .vit-strokes")) element.remove();
-    /* A preview shows what the audience is shown, so it needs the pace the
-       presenter set, since speed divides a transition and a drawing alike.
-       The pace is sent to it rather than looked up: over file:// every other window is another
-       origin. Its maker is the deck's window, not the one it sits in, and
-       the speaker view holds no script, so the sender to trust is
-       `parent.opener`, readable across origins when nothing else there is.
-       Nothing else the presenter chooses reaches a preview. */
     let maker = null;
     try { maker = parent.opener; } catch { }
     addEventListener("message", event => {
@@ -336,6 +352,8 @@ const start = () => {
     });
     return;
   }
+  applyTheme();
+  if (vitFrames.source?.kind === "local") await resolvePdfLink();
   notes = document.querySelector("body > .vit-notes");
   document.addEventListener("fullscreenchange", syncTools);
   if (vit.pair) KEYS.r = KEYS.R = vit.pair;
@@ -367,14 +385,19 @@ const start = () => {
   syncNotes();
 };
 
+let chooser = null;
+const mountChooser = open => {
+  if (chooser) { unmount(chooser); chooser = null; }
+  chooser = mount(Folder, { target: document.body, props: {
+    open, done: () => { if (chooser) { unmount(chooser); chooser = null; } },
+  } });
+};
+
 if (!window.name.startsWith("vit-mirror")) {
   installTheme(document);
   initializeTheme();
-  if (vitFrames.chooseFolder) {
-    const chooser = mount(Folder, { target: document.body, props: {
-      choose: vitFrames.chooseFolder, done: () => unmount(chooser),
-    } });
-  }
+  if (window.vitOpen) mountChooser(window.vitOpen);
+  document.addEventListener("vit:need-source", event => mountChooser(event.detail));
 }
 if (window.vit) start();
 else document.addEventListener("vit:ready", start, { once: true });

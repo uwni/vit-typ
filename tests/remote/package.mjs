@@ -6,12 +6,15 @@ import { createRequire } from "node:module";
 import { delimiter, join, resolve } from "node:path";
 import { tmpdir } from "node:os";
 import { buildInto } from "../../build.mjs";
+import { buildWeb, uiOptions } from "../../web/build.mjs";
 
 const scratch = mkdtempSync(join(tmpdir(), "vit-remote-"));
 process.once("exit", () => rmSync(scratch, { recursive: true, force: true }));
 const out = join(scratch, "slides");
+const webDir = join(scratch, "web");
 // Build from source as a maintainer, then check the package a user would get.
 const fresh = await buildInto(join(scratch, "typst"));
+await buildWeb(webDir, await uiOptions());
 const assets = dir => readdirSync(dir, { recursive: true })
   .filter(file => !file.endsWith(".DS_Store") && statSync(join(dir, file)).isFile()).sort();
 const built = join(fresh, "web"), shipped = "typst/web";
@@ -113,29 +116,50 @@ const sample = (args, dest) => {
     #slide[Hello]
     #slide[Next]`);
   compile("sample.typ", dest);
-  return readFileSync(join(scratch, dest, "index.html"), "utf8");
+  return {
+    html: readFileSync(join(scratch, dest, "index.html"), "utf8"),
+    manifest: JSON.parse(readFileSync(join(scratch, dest, "manifest.json"), "utf8")),
+  };
 };
-const plain = sample("", "plain");
-assert.equal(sample("remote: false", "off"), plain);
-assert.doesNotMatch(plain, /id="vit-remote"|controller\/app\.js|Pair or disconnect/);
-for (const dir of ["plain", "off"]) assert.ok(!existsSync(join(scratch, dir, "controller")));
-const enabled = sample("remote: true", "on");
-assert.match(enabled, /id="vit-remote"/);
-const address = "https://controller.test/vit/";
+
+// Default zero-config enables remote (default public HTTPS URL), ships remote.js,
+// and never bundles the phone's controller/ directory.
+const defaults = sample("", "on");
+assert.equal(typeof defaults.manifest.remote, "string");
+assert.match(defaults.manifest.remote, /^https:\/\//);
+assert.ok(existsSync(join(scratch, "on/remote.js")));
+assert.ok(!existsSync(join(scratch, "on/controller")));
+
+const off = sample("remote: false", "off");
+assert.equal(off.manifest.remote, false);
+assert.ok(!existsSync(join(scratch, "off/remote.js")));
+assert.ok(!existsSync(join(scratch, "off/controller")));
+
+const offline = sample('remote: "offline"', "offline");
+assert.equal(offline.manifest.remote, "offline");
+assert.ok(existsSync(join(scratch, "offline/remote.js")));
+
+const address = "https://controller.test/remote/";
 const linked = sample(`remote: "${address}"`, "linked");
-assert.ok(linked.includes('data-controller="' + address + '"'));
+assert.equal(linked.manifest.remote, address);
+assert.ok(existsSync(join(scratch, "linked/remote.js")));
+
+// Static passthrough guarantee: index.html is identical across every deck config.
+assert.equal(defaults.html, off.html);
+assert.equal(defaults.html, offline.html);
+assert.equal(defaults.html, linked.html);
+
 for (const url of ["http://controller.test", "https://user@controller.test", address + "?code=", address + "#old"]) {
   assert.throws(() => sample(`remote: "${url}"`, "invalid"), /trusted HTTPS controller URL/);
 }
-for (const frame of readdirSync(join(scratch, "plain/frames"))) {
-  assert.deepEqual(readFileSync(join(scratch, "on/frames", frame)), readFileSync(join(scratch, "plain/frames", frame)));
+for (const frame of readdirSync(join(scratch, "off/frames"))) {
+  assert.deepEqual(readFileSync(join(scratch, "on/frames", frame)), readFileSync(join(scratch, "off/frames", frame)));
 }
-const controllerDir = join(scratch, "on/controller");
-assert.deepEqual(assets(controllerDir), assets(join(built, "controller")));
-const extra = readdirSync(controllerDir).reduce((n, name) => n + readFileSync(join(controllerDir, name)).length,
-  Buffer.byteLength(enabled) - Buffer.byteLength(plain));
-console.log("Opt-in remote adds", extra, "bytes. Identical frames.");
-// Typst can leave old files in the directory when recompiling in place.
-assert.equal(sample("remote: false", "on"), plain);
+console.log("Decoupled index.html identical across all remote modes. No controller/ in deck bundles.");
 
-export { scratch, out, address, compile };
+// Typst can leave old files (e.g. remote.js) in the directory when recompiling in place.
+const recompiled = sample("remote: false", "on");
+assert.equal(recompiled.manifest.remote, false);
+assert.ok(existsSync(join(scratch, "on/remote.js")), "stale remote.js remains on disk");
+
+export { scratch, out, webDir, address, compile };

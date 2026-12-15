@@ -34,6 +34,7 @@ import { checkScale } from "./invariants/scale.mjs";
    what only they carry, the labels the SVG export writes). */
 const file = process.argv[2] ? resolve(process.argv[2]).replace(/\/index\.html$/, "") : await build();
 const html = readFileSync(join(file, "index.html"), "utf8");
+const manifest = JSON.parse(readFileSync(join(file, "manifest.json"), "utf8"));
 const drawings = readdirSync(join(file, "frames")).map(name => readFileSync(join(file, "frames", name), "utf8")).join("\n");
 const served = await serve(file);
 const address = served.url("index.html");
@@ -75,43 +76,34 @@ const markup = html.replace(/<script[\s\S]*?<\/script>/g, "").replace(/<style[\s
 }
 
 {
-  /* The deck's own constants. What the page is, its size and its fill, is the
-     drawings' to say and is not repeated here (the browser reads the size off
-     them, checked below). */
-  const tokens = /:root\{([^}]*)\}/.exec(html)?.[1] ?? "";
-  const names = [...tokens.matchAll(/--vit-([\w-]+)\s*:/g)].map(match => match[1]);
-  const need = ["duration", "easing"], repeated = ["page", "width", "height"].filter(token => names.includes(token));
-  check("the deck's constants reach the stylesheet, and the page's are left to the drawings",
-    need.every(token => names.includes(token)) && repeated.length === 0,
-    `:root has ${names.length} tokens, missing ${need.filter(token => !names.includes(token)).join(" ") || "none"}, repeated ${repeated.join(" ") || "none"}`);
+  /* Manifest carries the deck's constants (duration, easing, theme, version)
+     and leaves page size (width/height) to the drawings' viewBox. */
+  const repeated = ["page", "width", "height"].filter(token => token in manifest);
+  check("the deck's constants reach the manifest, and the page's are left to the drawings",
+    Number.isFinite(manifest.duration) && Array.isArray(manifest.easing) && manifest.easing.length === 4 && repeated.length === 0,
+    `duration=${manifest.duration}, easing=${JSON.stringify(manifest.easing)}, repeated=${repeated.join(" ") || "none"}`);
 }
 {
-  /* What the deck itself says, for the runtime to read back. A value the Typst
-     side stops writing, or writes in another shape, is a player that quietly
-     falls back to a default. */
-  const deck = /<div class="vit-deck"([^>]*)>/.exec(markup)?.[1] ?? "";
-  const attribute = name => new RegExp(`data-${name}="([^"]*)"`).exec(deck)?.[1];
+  /* What manifest.json says for the runtime to read back. */
   const shape = {
-    duration: value => /^\d+$/.test(value),
-    easing: value => value?.split(" ").length === 4 && value.split(" ").every(part => !Number.isNaN(+part)),
+    schema: value => value === 1,
+    duration: value => Number.isInteger(value) && value >= 0,
+    easing: value => Array.isArray(value) && value.length === 4 && value.every(Number.isFinite),
     theme: value => ["auto", "light", "dark"].includes(value),
     version: value => /^\d+\.\d+\.\d+$/.test(value),
   };
-  const wrong = Object.entries(shape).filter(([name, ok]) => !ok(attribute(name))).map(([name]) => `${name}=${attribute(name)}`);
+  const wrong = Object.entries(shape).filter(([name, ok]) => !ok(manifest[name])).map(([name]) => `${name}=${JSON.stringify(manifest[name])}`);
   check("the deck says what the runtime reads off it", wrong.length === 0, wrong.join(" "));
 
-  const frames = [...markup.matchAll(/<section class="vit-slide"([^>]*)>/g)].map(match => match[1]);
+  const frames = manifest.pages.flatMap(page => page.frames);
   const bad = frames.filter(frame =>
-    /data-transition/.test(frame) && !/data-transition="(enter-[\w-]+ leave-[\w-]+)( [\w-]+)*"/.test(frame));
+    frame.transition != null && !/^(enter-[\w-]+ leave-[\w-]+)( [\w-]+)*$/.test(frame.transition));
   check("and every frame says how it comes in",
     frames.length > 0 && bad.length === 0, `${frames.length} frames, ${bad.length} malformed`);
 
-  /* How far each frame steps is one list on the deck, in document order: a page
-     that stated its own frames' counts would be putting the answer to a query
-     into what another query reads, which costs the document a pass. */
-  const steps = (attribute("steps") ?? "").split(" ").filter(Boolean);
+  const steps = frames.map(frame => frame.steps);
   check("and the deck says how far every frame steps",
-    steps.length === frames.length && steps.every(step => /^\d+$/.test(step)),
+    steps.length === frames.length && steps.every(step => Number.isInteger(step) && step >= 0),
     `${steps.length} counts for ${frames.length} frames: ${steps.join(" ")}`);
 }
 
@@ -123,10 +115,16 @@ const markup = html.replace(/<script[\s\S]*?<\/script>/g, "").replace(/<style[\s
      dipped. (The mode zoom's own rules and `boxed` are keyed on those types
      instead, and mean root alone.) */
   const sheet = /<style id="vit-style">([\s\S]*?)<\/style>/.exec(html)?.[1] ?? "";
-  const orphans = [...sheet.matchAll(/([^{}]*)\{[^{}]*\}/g)]
-    .map(match => match[1].trim())
-    .filter(selector => /active-view-transition-type\((?:enter|leave|set)-/.test(selector))
-    .filter(selector => /::view-transition-(?:old|new)\(root\)/.test(selector) && !selector.includes("(vit-page)"));
+  const rules = [...sheet.matchAll(/([^{}]*)\{([^{}]*)\}/g)].map(([, sel, body]) => [sel.trim(), body.trim()]);
+  const hasPartner = (selector, body) => {
+    const partner = selector.replace("(root)", "(vit-page)");
+    return rules.some(([s, b]) => b === body && s.split(",").map(x => x.trim()).includes(partner));
+  };
+  const orphans = rules.flatMap(([selectors, body]) =>
+    selectors.split(",").map(s => s.trim())
+      .filter(s => /active-view-transition-type\((?:enter|leave|set)-/.test(s) && /::view-transition-(?:old|new)\(root\)/.test(s))
+      .filter(s => !hasPartner(s, body))
+  );
   check("an effect names the page, whichever snapshot the page is",
     sheet.length > 0 && orphans.length === 0, orphans.slice(0, 2).join(" | "));
 }
@@ -247,7 +245,7 @@ try {
   labels = model.flatMap(group => group.labels);
   const frameCount = model.reduce((total, group) => total + group.frames, 0);
 
-  const deck = { page, address, model, labels, frameCount, html, drawings, file };
+  const deck = { page, address, model, labels, frameCount, html, manifest, drawings, file };
   await checkPositions(deck);
   await checkRail(deck);
   await checkLoading(deck);
@@ -274,7 +272,7 @@ await checkScale({ labels, html, file });
 /* Real pointer state belongs to its own browser, after the invariant browser
    has closed, so ink tests cannot change the toolbar-hover probes above. */
 {
-  const supported = /class="vit-strokes"/.test(markup) && settings.includes("trail-mode");
+  const supported = settings.includes("trail-mode");
   const run = supported ? spawnSync(process.execPath, [join(ROOT, "tests/laser.mjs"), file], { encoding: "utf8" }) : null;
   check("persistent laser ink stays visible, separate by page, and controllable",
     !supported ? unavailable() : run.status === 0,

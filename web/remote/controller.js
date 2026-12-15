@@ -388,7 +388,7 @@ export async function controller(view) {
   // Remove it before pairing so reload and bookmarking cannot replay it.
   const join = () => {
     const offer = view.location.hash.slice(1);
-    if (!offer.startsWith("vit1:offer:")) return;
+    if (!offer.startsWith("vit1:offer:") && !offer.startsWith("vit2:")) return;
     view.history.replaceState(null, "", view.location.pathname + view.location.search);
     if (!dispose) link.accept(offer);
   };
