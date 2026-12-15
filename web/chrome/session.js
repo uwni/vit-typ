@@ -15,14 +15,7 @@ export const store = (key, value) => {
   return value;
 };
 
-/* Where in a box a pointer is, as two fractions; outside it, nothing. The
-   speaker view's preview is a box like any other. */
-export const fractionOf = (pointer, element) => {
-  const bounds = element.getBoundingClientRect();
-  const x = (pointer.clientX - bounds.left) / bounds.width;
-  const y = (pointer.clientY - bounds.top) / bounds.height;
-  return x >= 0 && x <= 1 && y >= 0 && y <= 1 ? { x, y } : null;
-};
+export { fractionOf } from "../runtime/input.js";
 
 export const chromes = [];
 export const chromeIn = windowDocument =>

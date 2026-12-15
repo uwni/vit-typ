@@ -6,7 +6,7 @@ import { pathToFileURL } from "node:url";
 import { open } from "./cdp.mjs";
 import { serve } from "./serve.mjs";
 import { checkPen } from "./pen.mjs";
-import { scratch, out, webDir, address, compile } from "./remote/package.mjs";
+import { scratch, out, webDir, compile } from "./remote/package.mjs";
 import { monitor, requests, wait, click, chooseFolder, shot, speakerShot, scan, scannerFallback, scannerRecovers, checkCameraSelect, enterCode, checkChrome, paste, touchSlide, swipe } from "./remote/browser.mjs";
 import { checkMotion, checkTapPermission } from "./remote/motion.mjs";
 
@@ -30,7 +30,7 @@ try {
     return !key.defaultPrevented && !vit.pair && !window.vitRemote && !document.querySelector(".vit-pair")
       && !!document.querySelector("[data-act=speaker]") && !document.querySelector("[data-act=remote]")
       && keys.includes("s") && !keys.includes("r");`));
-  compile("examples/tutorial.typ", "slides");
+  compile("examples/tutorial.typ", "slides", ["--input", "player=standalone"]);
   console.log("Compiled a fresh bundle with Typst alone.");
   await Promise.all([mac.goto(file("index.html")), phone.goto(pathToFileURL(join(webDir, "remote/index.html")).href)]);
   await wait(mac, 'document.querySelector(".vit-local input")');
@@ -282,38 +282,26 @@ try {
   await wait(phone, 'document.querySelector(".scan") && document.querySelector("#offline").textContent.includes("Ready offline")');
   console.log("Controller reopened from its offline cache.");
 
-  // A file: deck can point to a trusted copy of the app. A preinstalled
-  // controller reads the URL directly from the QR without following it.
-  const local = join(scratch, "linked");
-  await mac.goto(pathToFileURL(join(local, "index.html")).href);
-  await chooseFolder(mac, local);
+  // An offline-cached controller PWA also accepts an offer in its URL fragment on launch.
+  await mac.goto(file("index.html"));
+  await chooseFolder(mac, out);
   await wait(mac, 'window.vit && document.querySelector("[data-act=remote]")');
   await click(mac, "[data-act=remote]");
   await wait(mac, 'document.querySelector(".code:not([hidden])")');
-  await shot(mac, "invitation");
-  await scan(mac, phone);
-  await scan(phone, mac);
-  await wait(phone, 'document.querySelector("#position")?.textContent === "1 / 2"');
-  await click(phone, "#end");
-  await wait(mac, 'document.querySelector("[data-act=remote]").ariaPressed === "false"');
-
-  // Simulate opening the system camera's URL with the offline copy above.
-  // Only the origin/path differs from the link on the Mac.
-  await click(mac, "[data-act=remote]");
-  await wait(mac, 'document.querySelector(".code:not([hidden])")');
-  const invitation = new URL(await mac.evaluate('return document.querySelector(".sent pre").textContent'));
-  assert.equal(invitation.href.split("#")[0], address);
-  assert.match(invitation.hash, /^#vit1:offer:[a-f\d]{16}:[\w-]+$/);
+  const rawOffer = await mac.evaluate('return document.querySelector(".sent pre").textContent');
+  assert.match(rawOffer, /^vit1:offer:[a-f\d]{16}:/);
   await phone.goto("about:blank");
-  await phone.goto(url + invitation.hash);
+  await phone.goto(url + "#" + rawOffer.replaceAll("+", "-").replaceAll("/", "_").replaceAll("=", ""));
   await wait(phone, 'document.querySelector(".code:not([hidden])")');
   assert.ok(await phone.evaluate('return !location.hash && !document.querySelector("video").srcObject'));
   await scan(phone, mac);
-  await wait(phone, 'document.querySelector("#position")?.textContent === "1 / 2"');
+  await wait(phone, `document.querySelector("#position")?.textContent === "1 / ${pages}"`);
+  await click(phone, "#mode");
+  await wait(mac, 'vit.mode === "present" && !vit.moving');
   await click(phone, "#next");
-  await wait(mac, 'vit.label() === "2"');
-  assert.ok(requests.every(url => !url.startsWith(address) && !url.includes("vit1:")));
-  console.log("Combined QR accepted in-app and on launch. No second phone scan or network signaling.");
+  await wait(mac, 'vit.label() === "2.1"');
+  assert.ok(requests.every(u => !u.includes("vit1:")));
+  console.log("Offline offer accepted on launch from cached controller PWA. Zero network signaling.");
   assert.deepEqual(mac.errors.concat(phone.errors), []);
 } finally {
   if (mac.errors.length || phone?.errors.length) console.error(mac.errors, phone?.errors);

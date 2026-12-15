@@ -13,12 +13,11 @@
 /// -> version
 #let version = version(toml("typst.toml").package.version.split(".").map(int))
 
-/// Default public HTTPS remote controller URL used when `remote` is left at
-/// `auto`. Hosted Web deployments and signaling Workers have no hardcoded
-/// domain; this default exists only so zero-config local bundles can open a
-/// hosted remote PWA directly from a phone camera. Override with
-/// `remote: "https://..."`, `remote: "offline"`, or `remote: false`.
-#let _default-remote = "https://vit.app/remote/"
+/// Default online player URL used when `player` is set to `"online"`.
+/// Override with `player: "https://..."` for a self-hosted online player,
+/// `player: "standalone"` (the default) for a self-contained offline bundle, or
+/// `player: false` / `none` for pure content (frames + manifest only).
+#let _default-player = "https://uwni.github.io/vit-typ/"
 
 /// The player: wraps a document's slides and compiles browser bundles into
 /// pure content (`frames/*.svg`, `manifest.json`, `notes.html`, `assets/*`)
@@ -51,13 +50,20 @@
   /// `auto` follows the system, `"dark"` / `"light"` fix it.
   /// -> auto | str
   theme: auto,
-  /// Remote control configuration for browser bundles. Press `R` to pair.
-  /// `auto` (the default, or `true`) uses the default HTTPS remote URL;
-  /// `false` disables remote pairing and omits `remote.js`; `"offline"` forces
-  /// local two-way QR pairing with no external network requests; an HTTPS URL
-  /// points to a custom remote root.
-  /// -> auto | bool | str
-  remote: auto,
+  /// Player packaging mode for browser bundles.
+  /// `"standalone"` (the default) embeds the full local player (`index.html`
+  /// and optional `remote.js`) for offline use; `"online"` emits a thin
+  /// `index.html` redirecting to the default online player
+  /// (`https://uwni.github.io/vit-typ/`); an HTTPS URL redirects to a custom
+  /// online player; `false` or `none` emits pure deck content only (no
+  /// `index.html` or `remote.js`, while preserving `manifest.remote`).
+  /// -> none | bool | str
+  player: "standalone",
+  /// Whether remote control pairing (`R`) is enabled. Preserved in
+  /// `manifest.json` across all `player` modes; in `"standalone"` mode, `true`
+  /// emits `remote.js` for offline two-way QR pairing and `false` omits it.
+  /// -> bool
+  remote: true,
   /// Starting appearance of the laser pointer: `ink` (colour), `size` (width
   /// of the dot), and `trail` (tracer duration in milliseconds, `0` for none).
   /// -> dictionary
@@ -69,17 +75,19 @@
   let _ = _pair(transition)
   _bezier(easing)
   assert(theme in (auto, "dark", "light"), message: "theme must be auto, \"dark\" or \"light\"")
-  let remote-value = if remote == auto or remote == true {
-    _default-remote
-  } else if remote == false or remote == "offline" {
-    remote
+  let player-mode = if player == "online" {
+    _default-player
+  } else if player == false or player == none or player == "standalone" {
+    player
   } else {
     assert(
-      type(remote) == str and remote.match(regex("^https://[^/?#@\\s]+(/[^?#\\s]*)?$")) != none,
-      message: "remote must be auto, true, false, \"offline\", or a trusted HTTPS controller URL without a query or fragment",
+      type(player) == str and player.match(regex("^https://[^/?#@\\s\"'<>\\\\&]+(/[^?#\\s\"'<>\\\\&]*)?$")) != none,
+      message: "player must be \"standalone\", \"online\", false, none, or a trusted HTTPS online player URL without a query or fragment",
     )
-    remote
+    if player.ends-with("/") { player } else { player + "/" }
   }
+  assert(type(remote) == bool, message: "remote must be true or false")
+  let remote-enabled = remote
   context {
     show: turning(transition)
     show: _elembic.set_(slide, inside: true)
@@ -95,10 +103,17 @@
         show: _tween.hosting(places: true)
         body
       }
-      // Static passthrough player shell (and optional host-only pairing bundle).
-      asset("index.html", read("web/index.html", encoding: none))
-      if remote-value != false {
-        asset("remote.js", read("web/remote.js", encoding: none))
+      // Emit player shell according to `player-mode`:
+      // - "standalone": full offline player `index.html` + optional `remote.js`
+      // - HTTPS URL: thin redirect `index.html` to the online player
+      // - false / none: pure content only (no HTML / JS)
+      if player-mode == "standalone" {
+        asset("index.html", read("web/index.html", encoding: none))
+        if remote-enabled {
+          asset("remote.js", read("web/remote.js", encoding: none))
+        }
+      } else if type(player-mode) == str {
+        asset("index.html", bytes(read("web/redirect.html").replace("__VIT_PLAYER_URL__", player-mode)))
       }
       // Clash assertion in an isolated context so a failure never empties the
       // deck on alternate introspection passes.
@@ -129,7 +144,7 @@
             trail: laser.trail,
           ),
           pdf: if pdf == none { none } else if pdf == auto { "" } else { pdf },
-          remote: remote-value,
+          remote: remote-enabled,
           notes: if has-notes { "notes.html" } else { none },
           pages: _pages(slides, all-steps),
           marks: marks.table,

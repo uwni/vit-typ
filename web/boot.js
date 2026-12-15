@@ -41,16 +41,14 @@ function applyStylesheet(manifest, notesCss = "") {
 }
 
 function resolveControllerUrl(manifest) {
-  if (manifest.remote === false) return false;
-  if (manifest.remote === "offline") return "offline";
-  if (__VIT_HOSTED__) return new URL("/remote/", location.origin).href;
-  return manifest.remote;
+  return __VIT_HOSTED__ && manifest.remote
+    ? new URL("remote/", new URL("./", location.href)).href
+    : null;
 }
 
-function hydrateDeckDom(manifest, mirror) {
+function hydrateDeckDom(manifest, mirror, controller) {
   document.title = manifest.title || "vit";
   const allSteps = flattenSteps(manifest);
-  const controller = resolveControllerUrl(manifest);
   const deckAttrs = {
     class: "vit-deck",
     "data-steps": allSteps.join(" "),
@@ -60,9 +58,7 @@ function hydrateDeckDom(manifest, mirror) {
     "data-version": manifest.version,
     "data-build": manifest.build,
   };
-  if (typeof controller === "string" && controller !== "offline") {
-    deckAttrs["data-controller"] = controller;
-  }
+  if (controller) deckAttrs["data-controller"] = controller;
   if (manifest.pdf !== null) deckAttrs["data-pdf"] = manifest.pdf;
 
   const deck = el("div", deckAttrs);
@@ -130,11 +126,12 @@ async function launchWithSource(source, mirror) {
   window.vitRegions = manifest.regions;
   window.vitPictures = manifest.pictures;
   applyStylesheet(manifest, notesCss);
-  hydrateDeckDom(manifest, mirror);
+  const controller = resolveControllerUrl(manifest);
+  hydrateDeckDom(manifest, mirror, controller);
   initFrames(manifest, source);
   initHoist(manifest);
-  const remoteConfig = !mirror && manifest.remote !== false
-    ? { controllerURL: resolveControllerUrl(manifest), offline: manifest.remote === "offline" }
+  const remoteConfig = !mirror && manifest.remote
+    ? { controllerURL: controller, offline: !__VIT_HOSTED__ }
     : null;
   initRuntime(manifest, notesMap, vit => {
     if (remoteConfig) initRemoteEntry(vit, remoteConfig);

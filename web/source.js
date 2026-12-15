@@ -2,8 +2,8 @@
 // Local File Source (file:// folder picker, Hosted drag-and-drop / directory
 // picker, or speaker mirror MessageChannel). Both start from manifest.json.
 import { normalizeRelPath, requestMirrorFiles } from "./local.js";
-import { parseControllerUrl } from "./remote/protocol.js";
-import { DEFAULTS, finiteNumber } from "./transitions.js";
+import { isLocalHttp } from "./remote/protocol.js";
+import { DEFAULTS, finiteNumber, validEasing } from "./transitions.js";
 
 export const DEFAULT_PDF = "index.pdf";
 export const assetPath = name => "assets/" + name;
@@ -55,12 +55,7 @@ export function parseManifest(raw) {
     }) : [],
   }));
   const notes = data.notes ? normalizeRelPath(data.notes) : null;
-  let remote = false;
-  if (data.remote === "offline") remote = "offline";
-  else {
-    const url = parseControllerUrl(data.remote);
-    if (url) remote = url.href;
-  }
+  const remote = data.remote === true;
   return {
     schema: 1,
     title: typeof data.title === "string" ? data.title : "vit",
@@ -68,8 +63,7 @@ export function parseManifest(raw) {
     build: typeof data.build === "string" ? data.build : "",
     theme: data.theme === "dark" || data.theme === "light" ? data.theme : "auto",
     duration: finiteNumber(data.duration, DEFAULTS.duration),
-    easing: Array.isArray(data.easing) && data.easing.length === 4 && data.easing.every(Number.isFinite)
-      ? data.easing : DEFAULTS.easing,
+    easing: validEasing(data.easing),
     laser: {
       ink: typeof data.laser?.ink === "string" ? data.laser.ink : DEFAULTS.laser.ink,
       size: finiteNumber(data.laser?.size, DEFAULTS.laser.size),
@@ -111,9 +105,7 @@ export function parseSrcUrl(input) {
   } catch {
     throw new Error("Enter a valid deck URL.");
   }
-  const localHttp = url.protocol === "http:" && (
-    url.hostname === "localhost" || url.hostname === "127.0.0.1" || url.origin === location.origin
-  );
+  const localHttp = isLocalHttp(url) || (url.protocol === "http:" && url.origin === location.origin);
   if (url.protocol !== "https:" && !localHttp) {
     throw new Error("Deck URL must use https:// (or http://localhost).");
   }

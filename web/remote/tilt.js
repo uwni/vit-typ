@@ -86,13 +86,14 @@ export function tilt(view, move, release, notice, onGrant) {
       .finally(() => { pending = null; });
     return pending;
   }
+  const showUnsupported = () => {
+    notice.textContent = view.isSecureContext
+      ? "Motion sensors unavailable in this browser."
+      : "Motion access requires HTTPS.";
+    return false;
+  };
   async function begin() {
-    if (!supported) {
-      notice.textContent = view.isSecureContext
-        ? "Motion sensors unavailable in this browser."
-        : "Motion access requires HTTPS.";
-      return false;
-    }
+    if (!supported) return showUnsupported();
     const current = ++holdRequest;
     if (held) {
       detach();
@@ -114,12 +115,7 @@ export function tilt(view, move, release, notice, onGrant) {
       return true;
     }
     if (enabled) return true;
-    if (!supported) {
-      notice.textContent = view.isSecureContext
-        ? "Motion sensors unavailable in this browser."
-        : "Motion access requires HTTPS.";
-      return false;
-    }
+    if (!supported) return showUnsupported();
     const current = ++request;
     if (!granted) {
       await requestAccess();

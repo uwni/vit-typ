@@ -210,9 +210,10 @@ function writeServiceWorker(outDir, { cachePrefix, ignorePrefixes, files }) {
 
 // Target 1: Prebuilt static assets packaged inside Typst (typst/web/).
 // Writes:
-//   web/index.html   static passthrough single-file player
-//   web/remote.js    static passthrough lazy desktop pairing bundle
-//   web/deck.css     unminified CSS read by typst/transitions.typ for --vit-* knobs
+//   web/index.html     static passthrough standalone single-file player
+//   web/redirect.html  thin redirect shell for online player decks
+//   web/remote.js      static passthrough lazy desktop pairing bundle
+//   web/deck.css       unminified CSS read by typst/transitions.typ for --vit-* knobs
 export async function buildStandalone(webDir, ui) {
   mkdirSync(webDir, { recursive: true });
   const qr = qrAssets();
@@ -222,11 +223,12 @@ export async function buildStandalone(webDir, ui) {
     buildTweenRuntime(),
   ]);
   writeFileSync(join(webDir, "deck.css"), deckRefCss);
+  writeFileSync(join(webDir, "redirect.html"), read("web/redirect.html"));
 
   const flags = {
     __VIT_HOSTED__: "false",
     __VIT_PWA__: "false",
-    __VIT_SIGNAL__: JSON.stringify("same-origin"),
+    __VIT_SIGNAL__: "false",
   };
   const remoteVersion = await buildRemoteBundle(webDir, "web/remote/host-entry.js", "remote.js", ui, qr, flags);
 
@@ -247,7 +249,7 @@ const HOSTED_HEADERS = `/*
   Referrer-Policy: no-referrer
 
 /remote/*
-  Content-Security-Policy: default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'
+  Content-Security-Policy: default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self' data:; connect-src 'self' https: http://localhost:* http://127.0.0.1:*; object-src 'none'; base-uri 'none'; frame-ancestors 'none'
   X-Content-Type-Options: nosniff
   Referrer-Policy: no-referrer
 
@@ -272,12 +274,13 @@ export async function buildWeb(outDir, ui) {
   const playerFlags = {
     __VIT_HOSTED__: "true",
     __VIT_PWA__: "true",
-    __VIT_SIGNAL__: JSON.stringify("same-origin"),
+    __VIT_SIGNAL__: "true",
   };
   const remoteVersion = await buildRemoteBundle(outDir, "web/remote/host-entry.js", "remote.js", ui, qr, playerFlags);
   const { playerJs } = await buildPlayerScripts(outDir, { flags: playerFlags, remoteVersion, ui, tween });
   writeFileSync(join(outDir, "player.js"), playerJs);
   writeFileSync(join(outDir, "player.css"), tween.css + "\n" + deckMinCss);
+  writeFileSync(join(outDir, "registry.json"), read("registry.json"));
 
   writeFileSync(join(outDir, "index.html"), renderPlayerHtml(
     '<link rel="stylesheet" href="player.css">',
@@ -286,7 +289,7 @@ export async function buildWeb(outDir, ui) {
 
   writeServiceWorker(outDir, {
     cachePrefix: "vit-player/",
-    ignorePrefixes: ["/api/", "/remote/"],
+    ignorePrefixes: ["api/", "remote/", "registry.json"],
     files: ["index.html", "player.css", "player.js", "chrome.js", "remote.js"],
   });
   writeFileSync(join(outDir, "_headers"), HOSTED_HEADERS);
@@ -296,7 +299,7 @@ export async function buildWeb(outDir, ui) {
   const phoneFlags = {
     __VIT_HOSTED__: "false",
     __VIT_PWA__: "true",
-    __VIT_SIGNAL__: JSON.stringify("same-origin"),
+    __VIT_SIGNAL__: "true",
   };
   await buildRemoteBundle(remoteDir, "web/remote/install.js", "app.js", ui, qr, phoneFlags);
   for (const name of ["index.html", "manifest.webmanifest", "icon.svg"]) {
@@ -304,7 +307,7 @@ export async function buildWeb(outDir, ui) {
   }
   writeServiceWorker(remoteDir, {
     cachePrefix: "vit-remote/",
-    ignorePrefixes: ["/api/"],
+    ignorePrefixes: ["api/", "registry.json"],
     files: ["app.js", "index.html", "manifest.webmanifest", "icon.svg"],
   });
 }

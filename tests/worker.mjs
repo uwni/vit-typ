@@ -6,116 +6,45 @@ import { createServer } from "node:http";
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { extname, join, resolve } from "node:path";
-import worker, { SignalRoom } from "../signal/cloudflare/worker.js";
+import worker from "../signal/cloudflare/worker.js";
 import { buildWeb, uiOptions } from "../web/build.mjs";
 import { buildRuleCss, buildTokensCss, laserUrl } from "../web/transitions.js";
 import { frameForHash } from "../web/source.js";
-import { encryptAnswer, decryptAnswer, fromB64Url, parseVit2, buildVit2Url } from "../web/remote/signal.js";
+import { fromB64Url } from "../web/remote/protocol.js";
+import { encryptAnswer, decryptAnswer, parseVit2, buildVit2Url } from "../web/remote/signal.js";
+import { MIME, makeWorkerEnv as makeEnv, patchResponse101 } from "./signal-harness.mjs";
 import { open } from "./cdp.mjs";
 
 const checks = [];
 const check = (name, ok, detail = "") => checks.push({ name, ok: !!ok, detail });
 
 /* ── 1. Worker + SignalRoom Durable Object unit tests ───────────────── */
-function makeMockSocketPair() {
-  const mk = () => {
-    const listeners = { message: [], close: [], error: [] };
-    return {
-      accepted: false, closed: false, closeCode: null, closeReason: "", sent: [],
-      peer: null,
-      accept() { this.accepted = true; },
-      addEventListener(type, fn) { (listeners[type] ??= []).push(fn); },
-      send(data) {
-        if (this.closed) throw new Error("socket closed");
-        this.sent.push(data);
-        if (this.peer && !this.peer.closed) {
-          for (const fn of this.peer._listeners.message) fn({ data });
-        }
-      },
-      close(code = 1000, reason = "") {
-        if (this.closed) return;
-        this.closed = true;
-        this.closeCode = code;
-        this.closeReason = reason;
-        for (const fn of listeners.close) fn({ code, reason });
-        if (this.peer && !this.peer.closed) this.peer.close(code, reason);
-      },
-      _listeners: listeners,
-    };
-  };
-  const client = mk(), server = mk();
-  client.peer = server;
-  server.peer = client;
-  return [client, server];
-}
-
-function makeEnv({ ttlMs = 60_000, openLimit = 20, postLimit = 30 } = {}) {
-  const rooms = new Map();
-  let nextId = 1, doWakes = 0;
-  let openCount = 0, postCount = 0;
-  const ctx = { storage: new Proxy({}, { get() { throw new Error("SignalRoom must not touch storage"); } }) };
-  const env = {
-    SIGNAL_OPEN_LIMIT: { limit: async () => ({ success: ++openCount <= openLimit }) },
-    SIGNAL_POST_LIMIT: { limit: async () => ({ success: ++postCount <= postLimit }) },
-    SIGNAL_ROOM: {
-      newUniqueId() {
-        const hex = (nextId++).toString(16).padStart(64, "0");
-        return { toString: () => hex };
-      },
-      idFromString(hex) {
-        if (!/^[a-f0-9]{64}$/.test(hex)) throw new Error("invalid id");
-        return { toString: () => hex };
-      },
-      get(id) {
-        const key = id.toString();
-        if (!rooms.has(key)) {
-          doWakes++;
-          rooms.set(key, new SignalRoom(ctx, env, { ttlMs, createPair: makeMockSocketPair }));
-        }
-        return rooms.get(key);
-      },
-    },
-    ASSETS: { fetch: async () => new Response("asset-ok", { status: 200 }) },
-  };
-  return { env, rooms, wakes: () => doWakes };
-}
-
-// Node's Response forbids status 101; patch SignalRoom response check with a thin wrapper.
-const OrigResponse = globalThis.Response;
-globalThis.Response = class extends OrigResponse {
-  constructor(body, init) {
-    if (init?.status === 101) {
-      super(null, { status: 200, headers: init.headers });
-      Object.defineProperty(this, "status", { value: 101 });
-      this.webSocket = init.webSocket;
-    } else {
-      super(body, init);
-    }
-  }
-};
+const restoreResponse = patchResponse101();
 
 try {
-  // 1a. Strict same-origin check on both WS open and POST
+  // 1a. Generic Worker allows cross-origin HTTPS + CORS preflight, rejects missing/insecure/null Origin, and ALLOWED_ORIGINS fails closed
   {
-    const { env, wakes } = makeEnv();
-    const crossWs = await worker.fetch(new Request("https://vit.test/api/signal/open", {
-      headers: { upgrade: "websocket", origin: "https://evil.test" },
-    }), env);
-    const nullWs = await worker.fetch(new Request("https://vit.test/api/signal/open", {
-      headers: { upgrade: "websocket", origin: "null" },
-    }), env);
-    const missingOrigin = await worker.fetch(new Request("https://vit.test/api/signal/open", {
-      headers: { upgrade: "websocket" },
-    }), env);
-    const crossPost = await worker.fetch(new Request("https://vit.test/api/signal/" + "a".repeat(64), {
-      method: "POST",
-      headers: { origin: "https://evil.test", "x-vit-token": "a".repeat(22) },
-      body: "{}",
-    }), env);
-    check("Worker rejects cross-origin, null-origin, and missing-origin on WS & POST without waking DO",
-      crossWs.status === 403 && nullWs.status === 403 && missingOrigin.status === 403
-        && crossPost.status === 403 && wakes() === 0,
-      `statuses=${[crossWs.status, nullWs.status, missingOrigin.status, crossPost.status]} wakes=${wakes()}`);
+    const room = "a".repeat(64);
+    const { env, wakes } = makeEnv({ openLimit: 4 });
+    const req = (e, path, init) => worker.fetch(new Request(`https://signal.test/api/signal/${path}`, init), e);
+    const noOriginWs = await req(env, "open", { headers: { upgrade: "websocket" } });
+    const badPosts = await Promise.all(["http://plain.example", "null"].map(o =>
+      req(env, room, { method: "POST", headers: { origin: o, "x-vit-token": "a".repeat(22) }, body: "{}" })));
+    const preflight = await req(env, room, { method: "OPTIONS", headers: { origin: "https://player.example" } });
+    const zeroWakes = wakes();
+    const crossWs = await req(env, "open", { headers: { upgrade: "websocket", origin: "https://player.example" } });
+    crossWs.webSocket?.close();
+
+    // Malformed ALLOWED_ORIGINS (missing scheme) must fail closed, never open to all origins
+    const { env: badAllow, wakes: badWakes } = makeEnv({ allowedOrigins: "uwni.github.io" });
+    const failClosedWs = await req(badAllow, "open", { headers: { upgrade: "websocket", origin: "https://uwni.github.io" } });
+
+    check("Worker supports cross-origin HTTPS + CORS, rejects missing/insecure Origin, and fails closed on bad ALLOWED_ORIGINS",
+      noOriginWs.status === 403 && badPosts.every(r => r.status === 403) && zeroWakes === 0
+        && preflight.status === 204 && preflight.headers.get("access-control-allow-origin") === "https://player.example"
+        && preflight.headers.get("access-control-max-age") === "86400" && crossWs.status === 101
+        && failClosedWs.status === 403 && badWakes() === 0,
+      `noOrig=${noOriginWs.status} bad=${badPosts.map(r => r.status)} preflight=${preflight.status} ws=${crossWs.status} failClosed=${failClosedWs.status}`);
   }
 
   // 1b. Malformed room ID never wakes a DO
@@ -242,7 +171,7 @@ try {
       badCss + " | " + tokens);
   }
 } finally {
-  globalThis.Response = OrigResponse;
+  restoreResponse();
 }
 
 /* ── 2. Hosted Web App E2E: ?src= XSS defense + CSP + static fallback ─ */
@@ -252,7 +181,6 @@ const evilDeck = join(scratch, "evil");
 await buildWeb(webOut, await uiOptions());
 
 // Serve dist/web applying the real CSP header from dist/web/_headers
-const MIME = { ".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8", ".svg": "image/svg+xml", ".json": "application/json", ".webmanifest": "application/manifest+json" };
 const cspLine = readFileSync(join(webOut, "_headers"), "utf8").match(/Content-Security-Policy:\s*(.+)/)?.[1]?.trim();
 const hostedServer = createServer((req, res) => {
   const url = new URL(req.url, "http://127.0.0.1");
@@ -279,7 +207,7 @@ await import("node:fs").then(fs => fs.mkdirSync(evilFrames, { recursive: true })
 writeFileSync(join(evilDeck, "manifest.json"), JSON.stringify({
   schema: 1, title: "Hostile <script>window.__xss=1</script>", version: "0.1.0", build: "2026-12-15",
   theme: "dark", duration: 100, easing: [0, 0, 1, 1], laser: { ink: "#ff3c3c", size: 32, trail: 400 },
-  pdf: null, remote: "https://vit.app/remote/", notes: "notes.html",
+  pdf: null, remote: true, notes: "notes.html",
   pages: [{ title: "Slide 1", frames: [{ src: "frames/1.1.svg", transition: "enter-fade leave-fade", steps: 0 }] }],
   marks: {}, regions: {}, pictures: {}, plays: {},
   rules: [{ role: null, settings: { background: "url(https://evil.test/leak)", duration: "200ms" } }],

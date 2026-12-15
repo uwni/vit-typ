@@ -10,7 +10,7 @@ import {
   buildPairingUrl, fromB64Url, isHttpUrl, isOfferFragment, isSessionId, stripUrlHash,
 } from "./protocol.js";
 import {
-  buildVit2Url, canSignal, openSignalRoom, parseVit2, postSignalAnswer
+  buildVit2Url, canSignal, openSignalRoom, parseVit2, postSignalAnswer, signalEnabled
 } from "./signal.js";
 import styles from "./pair.css?raw";
 
@@ -96,7 +96,7 @@ async function localCode(pc, description, id) {
 }
 
 // A single session owns the camera, signaling socket, peer, and channels.
-export function pair(panel, { host, controllerURL, offline = false, onOpen, onClose }) {
+export function pair(panel, { host, controllerURL, offline = false, resolveSignals = null, onOpen, onClose }) {
   const document = panel.ownerDocument;
   applyTheme(document);
   panel.classList.add("vit-pair");
@@ -144,12 +144,21 @@ export function pair(panel, { host, controllerURL, offline = false, onOpen, onCl
 
   async function showHostCode(session, description) {
     const offerPromise = localCode(session.pc, description, session.id);
-    const signalPromise = canSignal(controllerURL, offline)
-      ? openSignalRoom({
-        timeoutMs: 1500,
-        onAnswer: answerText => { if (active === session) accept(answerText); },
-      })
-      : Promise.resolve(null);
+    const signalPromise = (async () => {
+      if (offline || !controllerURL || !resolveSignals) return null;
+      const origins = await resolveSignals();
+      for (const signalOrigin of origins) {
+        if (session !== active) return null;
+        if (!canSignal(signalOrigin, offline)) continue;
+        const opened = await openSignalRoom({
+          signalOrigin,
+          timeoutMs: 1200,
+          onAnswer: answerText => { if (active === session) accept(answerText); },
+        });
+        if (opened) return opened;
+      }
+      return null;
+    })();
     const [text, signal] = await Promise.all([offerPromise, signalPromise]);
     if (session !== active) { signal?.close(); return; }
     session.signal = signal;
@@ -168,12 +177,16 @@ export function pair(panel, { host, controllerURL, offline = false, onOpen, onCl
   async function replyAsController(session, description) {
     const text = await localCode(session.pc, description, session.id);
     if (session !== active) return;
-    if (session.signalTarget && __VIT_SIGNAL__) {
-      const sent = await postSignalAnswer({ ...session.signalTarget, answerText: text });
-      if (session !== active || session.connected) return;
-      if (sent) {
-        ui.phase = "connecting";
-        return;
+    if (session.signalTarget && signalEnabled() && resolveSignals) {
+      const origins = await resolveSignals();
+      for (const signalOrigin of origins) {
+        if (session !== active || session.connected) return;
+        const sent = await postSignalAnswer({ signalOrigin, ...session.signalTarget, answerText: text, timeoutMs: 2500 });
+        if (session !== active || session.connected) return;
+        if (sent) {
+          ui.phase = "connecting";
+          return;
+        }
       }
     }
     draw(code, text);

@@ -16,7 +16,7 @@ export function initRemoteEntry(vit, { controllerURL, offline = false } = {}) {
     }
     status("loading");
     const script = document.createElement("script");
-    const base = __VIT_HOSTED__ ? "/remote.js" : "remote.js";
+    const base = "remote.js";
     const version = typeof __VIT_REMOTE_VERSION__ === "string" && __VIT_REMOTE_VERSION__
       ? "?v=" + __VIT_REMOTE_VERSION__ : "";
     script.src = base + (location.protocol === "file:" ? "" : version);

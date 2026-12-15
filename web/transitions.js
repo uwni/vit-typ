@@ -23,11 +23,17 @@ export const finiteNumber = (value, fallback) => {
   return Number.isFinite(n) ? n : fallback;
 };
 
+export const validEasing = value =>
+  Array.isArray(value) && value.length === 4 && value.every(Number.isFinite) ? value : DEFAULTS.easing;
+
+export const clampLaserSize = size =>
+  Math.min(128, Math.max(8, Math.round(finiteNumber(size, DEFAULTS.laser.size))));
+
 export const laserHot = size => Math.round(size / 2);
 
 export function laserUrl(ink, size) {
   const color = HEX_COLOR.test(ink) ? ink.slice(1).toLowerCase() : DEFAULTS.laser.ink.slice(1);
-  const px = Math.min(128, Math.max(8, Math.round(finiteNumber(size, DEFAULTS.laser.size))));
+  const px = clampLaserSize(size);
   const svg =
     "%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32' width='" + px + "' height='" + px +
     "'%3E%3Cdefs%3E%3CradialGradient id='g'%3E%3Cstop offset='0%25' stop-color='%23ffffff'/%3E" +
@@ -40,10 +46,9 @@ export function laserUrl(ink, size) {
 
 export function buildTokensCss(manifest) {
   const duration = Math.max(0, Math.round(finiteNumber(manifest.duration, DEFAULTS.duration)));
-  const easing = Array.isArray(manifest.easing) && manifest.easing.length === 4 && manifest.easing.every(Number.isFinite)
-    ? manifest.easing : DEFAULTS.easing;
+  const easing = validEasing(manifest.easing);
   const ink = HEX_COLOR.test(manifest.laser?.ink) ? manifest.laser.ink : DEFAULTS.laser.ink;
-  const size = Math.min(128, Math.max(8, Math.round(finiteNumber(manifest.laser?.size, DEFAULTS.laser.size))));
+  const size = clampLaserSize(manifest.laser?.size);
   const trail = Math.max(0, Math.round(finiteNumber(manifest.laser?.trail, DEFAULTS.laser.trail)));
   const tokens = {
     duration: `${duration}ms`,

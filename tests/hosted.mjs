@@ -11,99 +11,19 @@ import { createServer } from "node:http";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { extname, join, resolve } from "node:path";
-import worker, { SignalRoom } from "../signal/cloudflare/worker.js";
+import worker from "../signal/cloudflare/worker.js";
 import { buildWeb, uiOptions } from "../web/build.mjs";
+import { MIME, makeTcpSocketAdapter, makeWorkerEnv, patchResponse101 } from "./signal-harness.mjs";
 import { open } from "./cdp.mjs";
 
 const checks = [];
 const check = (name, ok, detail = "") => checks.push({ name, ok: !!ok, detail });
 
-const MIME = {
-  ".html": "text/html; charset=utf-8",
-  ".js": "text/javascript; charset=utf-8",
-  ".css": "text/css; charset=utf-8",
-  ".svg": "image/svg+xml",
-  ".json": "application/json",
-  ".webmanifest": "application/manifest+json",
-};
-
-// Minimal RFC 6455 server-side frame encoder for bridging real browser WS <-> SignalRoom DO.
-function wsFrame(opcode, payload) {
-  const bytes = typeof payload === "string" ? Buffer.from(payload, "utf8") : Buffer.from(payload);
-  const header = bytes.length < 126
-    ? Buffer.from([0x80 | opcode, bytes.length])
-    : Buffer.from([0x80 | opcode, 126, (bytes.length >> 8) & 0xff, bytes.length & 0xff]);
-  return Buffer.concat([header, bytes]);
-}
-
-function makeTcpSocketAdapter(tcp) {
-  const listeners = { message: [], close: [], error: [] };
-  let closed = false;
-  const closeOnce = () => {
-    if (closed) return;
-    closed = true;
-    for (const fn of listeners.close) fn({ code: 1000 });
-  };
-  tcp.on("close", closeOnce);
-  tcp.on("error", () => { for (const fn of listeners.error) fn({}); closeOnce(); });
-  tcp.on("data", buf => {
-    if (buf.length >= 2 && (buf[0] & 0x0f) === 0x8) {
-      try { tcp.end(wsFrame(0x8, Buffer.alloc(0))); } catch { }
-      closeOnce();
-    }
-  });
-  return {
-    accept() {},
-    addEventListener(type, fn) { (listeners[type] ??= []).push(fn); },
-    send(text) { if (!closed) tcp.write(wsFrame(0x1, text)); },
-    close() {
-      if (closed) return;
-      closed = true;
-      try { tcp.end(wsFrame(0x8, Buffer.alloc(0))); } catch { }
-      for (const fn of listeners.close) fn({ code: 1000 });
-    },
-  };
-}
-
 // Wrap real signal/cloudflare/worker.js + SignalRoom DO + dist/web static assets on a local HTTP+WS server.
 async function startHostedWithWorker(webDir) {
-  const rooms = new Map();
-  let nextId = 1;
   let pendingAdapter = null;
-  const ctx = { storage: new Proxy({}, { get() { throw new Error("No storage access allowed"); } }) };
-  const env = {
-    SIGNAL_ROOM: {
-      newUniqueId() {
-        const hex = (nextId++).toString(16).padStart(64, "0");
-        return { toString: () => hex };
-      },
-      idFromString(hex) {
-        if (!/^[a-f0-9]{64}$/.test(hex)) throw new Error("invalid id");
-        return { toString: () => hex };
-      },
-      get(id) {
-        const key = id.toString();
-        if (!rooms.has(key)) {
-          const adapter = pendingAdapter;
-          rooms.set(key, new SignalRoom(ctx, env, { createPair: () => [null, adapter] }));
-        }
-        return rooms.get(key);
-      },
-    },
-  };
-
-  const OrigResponse = globalThis.Response;
-  const makeResp101Aware = () => {
-    globalThis.Response = class extends OrigResponse {
-      constructor(body, init) {
-        if (init?.status === 101) {
-          super(null, { status: 200, headers: init.headers });
-          Object.defineProperty(this, "status", { value: 101 });
-        } else super(body, init);
-      }
-    };
-  };
-  makeResp101Aware();
+  const { env, rooms } = makeWorkerEnv({ openLimit: 1000, postLimit: 1000, createPair: () => [null, pendingAdapter] });
+  const restoreResponse = patchResponse101();
 
   const headersText = readFileSync(join(webDir, "_headers"), "utf8");
   const rootCsp = headersText.match(/\/\*\s+Content-Security-Policy:\s*(.+)/)?.[1]?.trim();
@@ -156,7 +76,7 @@ async function startHostedWithWorker(webDir) {
     url: `http://127.0.0.1:${server.address().port}/`,
     rooms,
     close: () => {
-      globalThis.Response = OrigResponse;
+      restoreResponse();
       return new Promise(r => server.close(r));
     },
   };
@@ -172,7 +92,7 @@ mkdirSync(join(deckDir, "frames"), { recursive: true });
 writeFileSync(join(deckDir, "manifest.json"), JSON.stringify({
   schema: 1, title: "Local Hosted Deck", version: "0.1.0", build: "2026-12-15",
   theme: "dark", duration: 100, easing: [0, 0, 1, 1], laser: { ink: "#ff3c3c", size: 32, trail: 400 },
-  pdf: null, remote: "https://vit.app/remote/", notes: "notes.html",
+  pdf: null, remote: true, notes: "notes.html",
   pages: [
     { title: "One", frames: [{ src: "frames/1.1.svg", transition: "enter-fade leave-fade", steps: 0 }] },
     { title: "Two", frames: [{ src: "frames/2.1.svg", transition: "enter-fade leave-fade", steps: 0 }] },

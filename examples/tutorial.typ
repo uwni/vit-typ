@@ -22,4 +22,10 @@
   include "lessons/applications.typ"
 }
 
-#deck(title: "vit: a tutorial", remote: sys.inputs.at("controller", default: true), body)
+#let mode = sys.inputs.at("player", default: "standalone")
+#deck(
+  title: "vit: a tutorial",
+  player: if mode == "false" { false } else if mode == "none" { none } else { mode },
+  remote: sys.inputs.at("remote", default: "true") != "false",
+  body,
+)

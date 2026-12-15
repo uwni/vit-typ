@@ -1,26 +1,44 @@
 // One-way WebRTC signaling client + AES-GCM-128 Answer encryption.
-// Connects only when the controller origin strictly matches location.origin
-// (enforced identically by the Cloudflare Worker). Any failure, timeout,
-// rate limit (429/503), or static-only deployment silently falls back to
-// offline two-way QR pairing.
+// Both the online player and its phone controller PWA discover the optional
+// signaling server origin from their own same-origin `registry.json`.
+// Any failure, missing registry, timeout, rate limit (429/503), or static-only
+// deployment silently falls back to offline two-way QR pairing.
 
 import {
   SIGNAL_PREFIX, TOKEN_HEADER, VIT2_PREFIX, buildPairingUrl, fromB64Url,
-  isKeyB64, isRoomId, isSecureOrigin, isToken, stripUrlHash, toB64Url,
+  isKeyB64, isLocalHttp, isRoomId, isSecureOrigin, isToken, parseControllerUrl, stripUrlHash, toB64Url,
 } from "./protocol.js";
 
 const enc = new TextEncoder();
 const dec = new TextDecoder();
 
-export { fromB64Url, toB64Url };
+export const signalEnabled = () => typeof __VIT_SIGNAL__ === "undefined" || !!__VIT_SIGNAL__;
 
-export function canSignal(controllerURL, offline = false) {
-  if (!__VIT_SIGNAL__ || offline || !controllerURL || !isSecureOrigin(location)) return false;
+function parseSignalTarget(signalOrigin, currentOrigin) {
+  const direct = parseControllerUrl(signalOrigin, currentOrigin);
+  if (direct) return direct;
   try {
-    return new URL(controllerURL).origin === location.origin;
-  } catch {
+    const url = new URL(signalOrigin);
+    const cur = currentOrigin ? new URL(currentOrigin) : null;
+    if (cur && isLocalHttp(cur) && isLocalHttp(url) && !url.username && !url.password && !url.search && !url.hash) {
+      return url;
+    }
+  } catch { }
+  return null;
+}
+
+export function canSignal(signalOrigin, offline = false, currentLocation = globalThis.location) {
+  if (!signalEnabled() || offline || !signalOrigin || !currentLocation || !isSecureOrigin(currentLocation)) {
     return false;
   }
+  return !!parseSignalTarget(signalOrigin, currentLocation.origin);
+}
+
+export function signalWebSocketUrl(signalOrigin, currentOrigin = globalThis.location?.origin) {
+  const target = parseSignalTarget(signalOrigin, currentOrigin);
+  if (!target) return null;
+  const proto = target.protocol === "https:" ? "wss:" : "ws:";
+  return `${proto}//${target.host}${SIGNAL_PREFIX}open`;
 }
 
 export function buildVit2Url(controllerURL, { room, token, keyB64 }, offerText, currentOrigin = globalThis.location?.origin) {
@@ -71,10 +89,13 @@ export async function decryptAnswer(rawKey, room, payload) {
   return dec.decode(plain);
 }
 
-export async function openSignalRoom({ timeoutMs = 1500, onAnswer } = {}) {
-  if (typeof WebSocket !== "function" || !crypto?.subtle) return null;
-  const proto = location.protocol === "https:" ? "wss:" : "ws:";
-  const wsUrl = `${proto}//${location.host}${SIGNAL_PREFIX}open`;
+export async function openSignalRoom({
+  signalOrigin, timeoutMs = 1500, onAnswer, WebSocketImpl = globalThis.WebSocket,
+  currentOrigin = globalThis.location?.origin,
+} = {}) {
+  if (typeof WebSocketImpl !== "function" || !crypto?.subtle) return null;
+  const wsUrl = signalWebSocketUrl(signalOrigin, currentOrigin);
+  if (!wsUrl) return null;
   const rawKey = crypto.getRandomValues(new Uint8Array(16));
   const keyB64 = toB64Url(rawKey);
 
@@ -94,7 +115,7 @@ export async function openSignalRoom({ timeoutMs = 1500, onAnswer } = {}) {
     };
     const timer = setTimeout(() => { close(); finish(null); }, timeoutMs);
     try {
-      ws = new WebSocket(wsUrl);
+      ws = new WebSocketImpl(wsUrl);
     } catch {
       close();
       finish(null);
@@ -127,13 +148,18 @@ export async function openSignalRoom({ timeoutMs = 1500, onAnswer } = {}) {
   });
 }
 
-export async function postSignalAnswer({ room, token, keyB64, answerText, timeoutMs = 4000 }) {
-  if (!crypto?.subtle || location.protocol === "file:") return false;
+export async function postSignalAnswer({
+  signalOrigin, room, token, keyB64, answerText, timeoutMs = 4000,
+  fetchImpl = globalThis.fetch, currentOrigin = globalThis.location?.origin,
+}) {
+  if (!crypto?.subtle || globalThis.location?.protocol === "file:" || typeof fetchImpl !== "function") return false;
+  const target = parseSignalTarget(signalOrigin, currentOrigin);
+  if (!target) return false;
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
     const encrypted = await encryptAnswer(keyB64, room, answerText);
-    const response = await fetch(`${SIGNAL_PREFIX}${room}`, {
+    const response = await fetchImpl(`${target.origin}${SIGNAL_PREFIX}${room}`, {
       method: "POST",
       headers: { "content-type": "application/json", [TOKEN_HEADER]: token },
       body: JSON.stringify(encrypted),

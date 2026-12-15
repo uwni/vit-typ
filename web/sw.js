@@ -22,9 +22,12 @@ self.addEventListener("activate", event => event.waitUntil((async () => {
 self.addEventListener("fetch", event => {
   if (event.request.method !== "GET") return;
   const scope = self.registration.scope;
+  const scopeUrl = new URL(scope);
   const reqUrl = new URL(event.request.url);
-  if (reqUrl.origin !== new URL(scope).origin) return;
-  if (ignorePrefixes.some(path => reqUrl.pathname.startsWith(path))) return;
+  if (reqUrl.origin !== scopeUrl.origin) return;
+  if (!reqUrl.pathname.startsWith(scopeUrl.pathname)) return;
+  const relPath = reqUrl.pathname.slice(scopeUrl.pathname.length);
+  if (ignorePrefixes.some(path => relPath.startsWith(path))) return;
   const clean = reqUrl.origin + reqUrl.pathname;
   const name = clean === scope ? "index.html" : files.find(file => clean === scope + file);
   if (name) {

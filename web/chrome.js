@@ -3,6 +3,7 @@ import Chrome from "./Chrome.svelte";
 import Folder from "./Folder.svelte";
 import { applyTheme as installTheme } from "./presenter.js";
 import { DEFAULT_PDF } from "./source.js";
+import { isTypingTarget as typing } from "./runtime/input.js";
 import {
   session, root, vit, deck, attach, store, chromes, chromeIn, refresh
 } from "./chrome/session.js";
@@ -288,9 +289,6 @@ const KEYS = {
   "+": () => setSpeed(vit.speed * 1.25),
   0: () => setSpeed(1),
 };
-
-const typing = target =>
-  target && (target.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(target.tagName));
 
 /* A captured page receives pointer events at the document root. Its modal
    chrome still owns those events; ordinary dialog controls keep bubbling. */

@@ -105,31 +105,38 @@ Ink and pointer samples go straight to the drawing surface.
 from the same source using Vite `define` flags (`__VIT_HOSTED__`, `__VIT_PWA__`,
 `__VIT_SIGNAL__`):
 
-- **Standalone (`typst/web/`)**: single-file `index.html`, lazy desktop pairing
-  bundle `remote.js`, and unminified `deck.css` (read by `typst/transitions.typ`
-  to validate `--vit-*` knobs). Bundles never ship a duplicate phone
-  `controller/` directory. With `remote: auto` (default), `"offline"`, or a
-  custom HTTPS URL, Typst emits `remote.js` and `web/remote/entry.js` loads it
-  on first pairing action; `remote: false` omits it.
-- **Hosted (`dist/web/`)**: external-script online player (`/` + `/sw.js`),
-  phone remote PWA (`/remote/` + `/remote/sw.js` with an independent manifest
-  and scope), and strict CSP `_headers` with zero hardcoded domains. Both
-  service workers are rendered from the parameterized `web/sw.js` template.
+- **Standalone (`typst/web/`)**: single-file offline `index.html`, thin redirect
+  shell `redirect.html`, lazy offline desktop pairing bundle `remote.js`, and
+  unminified `deck.css` (read by `typst/transitions.typ` to validate `--vit-*`
+  knobs). With `player: "standalone"` (default), Typst emits full `index.html`
+  (and `remote.js` when `remote: true`, strictly offline two-way QR); with
+  `player: "online"` or an HTTPS URL, it emits only `redirect.html` as
+  `index.html`; with `player: false` / `none`, it emits pure deck content only
+  while preserving `manifest.remote`.
+- **Online player (`dist/web/`)**: external-script online player (`./` +
+  `./sw.js`), phone remote PWA (`./remote/` + `./remote/sw.js` with an
+  independent manifest and scope), `registry.json`, and CSP `_headers` with zero
+  hardcoded domains. All asset and Service Worker paths are relative so the
+  bundle can be deployed at an origin root or any subpath (such as GitHub Pages).
 
-**QR pairing and one-way signaling.** Shared constants and URL validation live
-in `web/remote/protocol.js` (zero DOM, imported by `web/` and `signal/`).
-When the deck's origin matches the remote URL over HTTPS (or same-origin local
-HTTP) and `/api/signal/*` is reachable (platform-agnostic `signal/core.js` with
-the thin Cloudflare adapter in `signal/cloudflare/`: pure in-memory, 60 s TTL,
-single-write lock, 8 KiB cap, IP rate limits),
-pressing **R** opens a WebSocket room (1.5 s timeout) and encodes a `vit2:` URL
-carrying the 64-hex room ID, write token, 128-bit AES-GCM key, and deflated
-WebRTC offer in the fragment. The phone strips the fragment, POSTs the
-AES-GCM-encrypted answer (AAD = room ID) to `/api/signal/<room>`, and the host
-closes the room as soon as it connects. On static hosts, `file://`,
-`remote: "offline"`, timeouts, or `429`/`503`, pairing falls back silently to
-two-way `vit1:` QR codes. If a link exceeds the QR byte limit (2,331 bytes),
-the PC falls back to a compact binary QR.
+**QR pairing and decoupled one-way signaling.** Shared constants and URL
+validation live in `web/remote/protocol.js` (zero DOM, imported by `web/` and
+`signal/`). Each online player ships `registry.json` (`{"schema": 1,
+"signals": ["https://<signal-host>", ...]}`) listing optional independent
+signaling servers (`signal/core.js` + `signal/cloudflare/`: pure in-memory, 60 s
+TTL, single-write lock, 8 KiB cap, IP rate limits, CORS with cached `OPTIONS`
+preflight, and optional `ALLOWED_ORIGINS` allowlist that fails closed on
+misconfiguration to prevent free-tier quota abuse). Pressing **R** in the online
+player fetches `./registry.json` (`cache: "no-store"`), tries each listed
+signaling origin in order and finally its own origin (so self-hosted Workers
+work out of the box), opens a WebSocket room (1.2 s timeout per origin), and
+encodes a `vit2:` URL pointing to `./remote/#vit2:...`. The phone strips the
+fragment, fetches `../registry.json`, and tries POSTing the AES-GCM-encrypted
+answer (AAD = room ID) along the same ordered list + same-origin fallback; the
+host closes the room as soon as it connects. On standalone bundles, static
+players with no reachable signaling, `file://`, timeouts, or `429`/`503`,
+pairing falls back silently to two-way `vit1:` QR codes. If a link exceeds the
+QR byte limit (2,331 bytes), the PC falls back to a compact binary QR.
 The pairing scripts embed the compressed [ZXing-C++ QR reader](../web/remote/qr/README.md).
 Starting a camera scan inflates and instantiates it locally, including
 when the deck is opened from a file. Each scan reuses one WebAssembly

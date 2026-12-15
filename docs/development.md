@@ -82,13 +82,12 @@ tests/links.typ     a deck that links from page to page and shows its page numbe
 tests/links.mjs     links pressed in the browser (pages, the desk's notes, the speaker view's), page numbers against the PDF's, and the passes they cost
 tests/worker.mjs    signaling core + Cloudflare adapter, AES-GCM, ?src= sanitization, CSP, and static fallback
 tests/hosted.mjs    end-to-end hosted player + /remote/ PWA + one-way vit2 signaling in Chromium
-tools/paths.mjs     legacy tween paths.js check (expects moved ../packages/tween/)
+tests/registry.mjs  subpath static player, multi-signal failover, cross-origin CORS E2E, redirect shell, ALLOWED_ORIGINS
+tests/signal-harness.mjs  shared Worker + DO + RFC 6455 WS test harness
 tools/check.mjs     region geometry at four window sizes, pairing chains, clone clean-up, console errors
 tools/verify.mjs    PDF ↔ HTML pixel comparison, frozen mid-transition frames
 tools/typst-convergence-debug.patch  for a typst checkout: which introspections changed on each pass, which errors it swallowed, stop after pass n
 tools/clef.py       derives the tutorial's clef from a font glyph: skeleton, Eulerian trail, offset outline
-tools/cetz.mjs      legacy CeTZ check (expects moved ../packages/tween/)
-tools/cetz.typ      legacy CeTZ fixture paired with cetz.mjs
 ```
 
 `node tests/invariants.mjs` builds the package, compiles the fixture and checks
@@ -118,9 +117,8 @@ fallbacks. It needs Typst and the local packages, but no deck.
 The invariants also run persistent-laser checks in a separate browser. Run them
 on an existing deck with `npm run test:laser -- examples/tutorial`.
 
-`tools/` need `playwright` (`paths.mjs` only needs Node); `verify.mjs` and
-`cetz.mjs` need `pdftoppm` (poppler) and `compare` (ImageMagick) instead, and
-no browser. To inspect a transition, take over `document.startViewTransition`,
+`tools/check.mjs` needs `playwright`; `tools/verify.mjs` needs `pdftoppm`
+(poppler) and `compare` (ImageMagick) instead, and no browser. To inspect a transition, take over `document.startViewTransition`,
 `await vit.ready`, then pause and seek every animation from
 `document.getAnimations()`. A screenshot on a timer is hundreds of milliseconds
 late and makes any transition look like a jump.

@@ -1,5 +1,6 @@
 import { pair } from "./link.js";
 import { isOfferFragment } from "./protocol.js";
+import { fetchSignalOrigins, playerRegistryUrl } from "./registry.js";
 import { rtcPort } from "./transport.js";
 import { presenter } from "../presenter.js";
 import { DEFAULTS, HEX_COLOR } from "../transitions.js";
@@ -163,11 +164,14 @@ function mount(root, port, end) {
     dot.hidden = true;
     aim.stop();
   }
-  function blockedTouch(event, touch) {
-    if (touch.touchType === "stylus" || pointer != null || draft) return true;
+  const isControlTarget = event => {
     const target = event.target?.nodeType === 1 ? event.target : event.target?.parentElement;
     if (target?.closest?.("button, select, input, textarea, a, [contenteditable]")) return true;
     return !!(target?.closest?.("#current") && pen.getAttribute("aria-pressed") === "true");
+  };
+  function blockedTouch(event, touch) {
+    if (touch.touchType === "stylus" || pointer != null || draft) return true;
+    return isControlTarget(event);
   }
   function canAim() {
     return !!state && state.mode === "present" && !state.black;
@@ -264,9 +268,7 @@ function mount(root, port, end) {
     });
   }
   function onTapClick(event) {
-    const target = event.target?.nodeType === 1 ? event.target : event.target?.parentElement;
-    if (target?.closest?.("button, select, input, textarea, a, [contenteditable]")) return;
-    if (target?.closest?.("#current") && pen.getAttribute("aria-pressed") === "true") return;
+    if (isControlTarget(event)) return;
     if (!permissionClickAt || performance.now() - permissionClickAt > 500) return;
     permissionClickAt = 0;
     requestMotion();
@@ -370,8 +372,12 @@ export async function controller(view) {
   document.head.appendChild(document.createElement("style")).textContent = styles;
   const setup = document.querySelector("#setup"), remote = document.querySelector("#remote");
   let dispose;
+  const resolveSignals = view.location.protocol === "file:"
+    ? null
+    : () => fetchSignalOrigins({ registryUrl: playerRegistryUrl(view.location.href, true) });
   const link = pair(document.querySelector("#pair"), {
     host: false,
+    resolveSignals,
     onOpen(peer, fast) {
       dispose = mount(remote, rtcPort(peer, fast), () => link.start());
       setup.hidden = true;

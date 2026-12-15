@@ -3,7 +3,7 @@
 // status-101 Response, rate limits, Static Assets, cf-connecting-ip) isolated here.
 // SignalRoom is purely in-memory and never touches ctx.storage.
 import {
-  MAX_BODY_BYTES, NO_STORE, createRoom, handleSignalRequest, readBoundedText, textResponse,
+  MAX_BODY_BYTES, NO_STORE, createRoom, handleSignalRequest, parseAllowedOrigins, readBoundedText, textResponse,
 } from "../core.js";
 import { TOKEN_HEADER } from "../../web/remote/protocol.js";
 
@@ -51,6 +51,7 @@ export default {
       clientIp: req => req.headers.get("cf-connecting-ip")
         || req.headers.get("x-forwarded-for")?.split(",")[0]?.trim()
         || "unknown",
+      allowedOrigins: parseAllowedOrigins(env.ALLOWED_ORIGINS),
       allowOpen: key => checkLimit(env.SIGNAL_OPEN_LIMIT, key),
       allowPost: key => checkLimit(env.SIGNAL_POST_LIMIT, key),
       fallback: req => env.ASSETS ? env.ASSETS.fetch(req) : new Response("Not found", { status: 404 }),

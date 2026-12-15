@@ -13,7 +13,8 @@
   import CardTitle from "../ui/CardTitle.svelte";
   import NativeSelect from "../ui/NativeSelect.svelte";
   import Textarea from "../ui/Textarea.svelte";
-  import * as CodeBlock from "../ui/code-block/index.js";
+  import { isHttpUrl } from "./protocol.js";
+import * as CodeBlock from "../ui/code-block/index.js";
 
   let { host, scan, selectCamera, accept, start, disconnect, dismiss } = $props();
   export const ui = $state({
@@ -27,7 +28,7 @@
     code: host
       ? ["Pair a remote", ui.signaling
           ? "Scan with your phone’s camera to connect automatically. Or choose Scan reply below for offline pairing."
-          : /^https?:\/\//.test(ui.code)
+          : isHttpUrl(ui.code)
             ? "Scan with your phone’s camera to open " + new URL(ui.code).host + ". Then scan its reply here."
             : "Open vit remote on your phone or tablet. Scan this code there, then scan its reply here."]
       : ["Show this to your Mac", "Choose Scan reply on the PC and hold this code in front of its camera."],

@@ -4,6 +4,19 @@ import {
   rail
 } from "./model.js";
 
+export const isTypingTarget = target =>
+  !!(target && (target.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(target.tagName)));
+
+/* Where in a box a pointer is, as two fractions; outside it, nothing. */
+export const fractionIn = (pointer, bounds) => {
+  if (!bounds?.width || !bounds.height) return null;
+  const x = (pointer.clientX - bounds.left) / bounds.width;
+  const y = (pointer.clientY - bounds.top) / bounds.height;
+  return x >= 0 && x <= 1 && y >= 0 && y <= 1 ? { x, y } : null;
+};
+
+export const fractionOf = (pointer, element) => fractionIn(pointer, element.getBoundingClientRect());
+
 export function createInput({ move, go, goto, next, previous }) {
   const toggleOverview = () => move({ mode: inOverview() ? "present" : "overview" });
   const toggleDesk = () => move({ mode: atDesk() ? "present" : "desk" });
@@ -19,9 +32,7 @@ export function createInput({ move, go, goto, next, previous }) {
   const PREVIOUS = new Set(["ArrowLeft", "ArrowUp", "PageUp", "Backspace", "p", "k"]);
 
   const onKey = event => {
-    if (event.metaKey || event.ctrlKey || event.altKey) return;
-    const target = event.target;
-    if (target && (target.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(target.tagName))) return;
+    if (event.metaKey || event.ctrlKey || event.altKey || isTypingTarget(event.target)) return;
 
     if (atDesk() && event.key === "Enter") { event.preventDefault(); present(); return; }   // Enter presents; the other "next" keys walk the deck
 
@@ -40,13 +51,6 @@ export function createInput({ move, go, goto, next, previous }) {
     }
   };
 
-  /* Where in a box a pointer is, as two fractions; outside it, nothing. */
-  const fractionOf = (pointer, element) => {
-    const bounds = element.getBoundingClientRect();
-    const x = (pointer.clientX - bounds.left) / bounds.width;
-    const y = (pointer.clientY - bounds.top) / bounds.height;
-    return x >= 0 && x <= 1 && y >= 0 && y <= 1 ? { x, y } : null;
-  };
   const tap = x => x < 1 / 3 ? previous() : next();
 
   /* Captured elements stop being hit-tested, but pointer coordinates still
@@ -71,12 +75,6 @@ export function createInput({ move, go, goto, next, previous }) {
       return [...element.getClientRects()].filter(bounds => bounds.width > 0 && bounds.height > 0)
         .map(bounds => ({ element, bounds }));
     });
-  };
-  const fractionIn = (pointer, bounds) => {
-    if (!bounds?.width || !bounds.height) return null;
-    const x = (pointer.clientX - bounds.left) / bounds.width;
-    const y = (pointer.clientY - bounds.top) / bounds.height;
-    return x >= 0 && x <= 1 && y >= 0 && y <= 1 ? { x, y } : null;
   };
   const locate = (clientX, clientY) => {
     const pointer = { clientX, clientY };

@@ -1,0 +1,21 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>vit</title>
+  <script>
+    (() => {
+      const player = new URL("__VIT_PLAYER_URL__");
+      if (location.protocol === "http:" || location.protocol === "https:") {
+        player.searchParams.set("src", new URL("./", location.href).href);
+        player.hash = location.hash;
+      }
+      location.replace(player.href);
+    })();
+  </script>
+</head>
+<body>
+  <noscript><p>Open this deck in <a href="__VIT_PLAYER_URL__">vit player</a>.</p></noscript>
+</body>
+</html>

@@ -1,6 +1,7 @@
 import { rtcPort } from "./transport.js";
 import { pair } from "./link.js";
 import { preview } from "./preview.js";
+import { fetchSignalOrigins, playerRegistryUrl } from "./registry.js";
 
 export function pairing(vit, status, options = {}) {
   const panel = document.createElement("dialog");
@@ -38,14 +39,16 @@ export function pairing(vit, status, options = {}) {
     });
   }
 
-  const controllerURL = options.offline ? null
-    : (options.controllerURL && options.controllerURL !== "offline"
-      ? options.controllerURL
-      : (vit.deck.dataset.controller || null));
+  const offline = !!options.offline;
+  const controllerURL = offline ? null : (options.controllerURL || vit.deck.dataset.controller || null);
+  const resolveSignals = __VIT_HOSTED__ && !offline
+    ? () => fetchSignalOrigins({ registryUrl: playerRegistryUrl(location.href, false) })
+    : null;
   const link = pair(panel, {
     host: true,
-    offline: !!options.offline,
+    offline,
     controllerURL,
+    resolveSignals,
     onOpen(peer, fast) {
       channel = peer;
       fastChannel = fast;

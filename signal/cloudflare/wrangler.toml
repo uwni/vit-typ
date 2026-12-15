@@ -20,6 +20,13 @@ class_name = "SignalRoom"
 tag = "v1"
 new_sqlite_classes = ["SignalRoom"]
 
+# Optional: restrict which player origins can use this signaling Worker
+# (comma-separated HTTPS origins). Leave unset to allow any HTTPS player origin.
+# For the official public instance, set this to "https://uwni.github.io"
+# (or configure ALLOWED_ORIGINS in the Cloudflare dashboard) to prevent abuse.
+[vars]
+ALLOWED_ORIGINS = "https://uwni.github.io"
+
 [[ratelimits]]
 name = "SIGNAL_OPEN_LIMIT"
 namespace_id = "1001"

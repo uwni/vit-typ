@@ -95,7 +95,7 @@ hosted talk, serve the whole bundle (or pass its URL via `?src=` to the hosted
 player) and the browser skips the folder prompt. Keep `notes.html` private if
 its notes are private. The toolbar looks for `index.pdf` beside `index.html`.
 
-Press **S** for the speaker view, or **R** to pair a phone ([remote control](#remote-control)
+Press **S** for the speaker view, or **R** to pair a phone ([remote control](#player--remote-control)
 is enabled by default).
 
 ## Quick start
@@ -242,36 +242,22 @@ pointer (a touchscreen) it stays visible. Its PDF button is a real
 `<a download target="_blank">`, so it never navigates the deck away
 mid-presentation.
 
-### Remote control
+### Player & remote control
 
-Remote control is enabled by default (`remote: auto` / `true`) on `deck` and
-`player`. It emits only a lazy desktop pairing script (`remote.js`, loaded the
-first time you press **R** or click the phone icon) and omits a duplicate phone
-`controller/` directory; the phone opens the hosted HTTPS remote PWA
-(`https://vit.app/remote/` by default, because iOS camera scan, motion aim, and
-offline PWA install require HTTPS).
+`deck` and `player` take two orthogonal options: `player:` chooses packaging (`"standalone"` by default, `"online"` for a thin redirect to `https://uwni.github.io/vit-typ/`, `"https://<host>/"` for a custom online player, or `false`/`none` for pure content without `index.html`/`remote.js`), and `remote:` is a boolean (default `true`) controlling remote pairing (**R**).
 
 ```typst
-#show: deck.with(title: "My talk", remote: "https://example.org/remote/") // self-hosted
-#show: deck.with(title: "My talk", remote: "offline")                     // offline two-way QR only
-#show: deck.with(title: "My talk", remote: false)                         // disable remote and omit remote.js
+#show: deck.with(title: "My talk", player: "online")                    // thin redirect to default online player
+#show: deck.with(title: "My talk", player: "https://example.org/vit/")  // custom online player
+#show: deck.with(title: "My talk", remote: false)                       // standalone without remote.js
+#show: deck.with(title: "My talk", player: false)                       // pure deck content only
 ```
 
-When switching `remote: false` on an existing deck, compile to a fresh directory
-so stale `remote.js` files are not left behind. **S** opens the live speaker
-view alongside the remote. The built-in scanner decodes QR codes locally; if
-WebAssembly is blocked, use **Pair without a camera** to paste codes.
+When switching `remote: false` on an existing standalone deck, compile to a fresh directory so stale `remote.js` files are not left behind. **S** opens the live speaker view alongside the remote.
 
 #### Pair a phone or tablet
 
-Anyone can self-host the remote PWA and optional signaling server from this repo
-(`npm run build:web`; Cloudflare adapter in `signal/cloudflare/`); hosted builds
-contain no hardcoded domain. When the deck and remote share an HTTPS origin with `/api/signal/*`
-available, pressing **R** opens a short-lived room (60 s TTL) and encodes an
-encrypted `vit2:` one-way pairing link. The phone posts the AES-GCM-encrypted
-answer back and connects in one scan. On static hosts, `file://`, `remote:
-"offline"`, or timeout/rate-limit, pairing falls back silently to two-way QR
-codes (`vit1:`).
+Anyone can host the frontend (`dist/web/`: online player, `remote/` PWA, and `registry.json`) on any static HTTPS host or subpath (`npm run build:web`), and optionally deploy an independent signaling server (`signal/cloudflare/`). `registry.json` lists optional signaling origins (`{"schema": 1, "signals": ["https://..."]}`); on pairing, the online player tries each listed origin in order and then its own origin before falling back silently to offline two-way QR (`vit1:`). See [docs/presenter.md](docs/presenter.md) for protocol and self-hosting details.
 
 1. Put both devices on a network that lets them reach each other. Press
    **R** on the Mac. Scan the QR with the phone's camera and open the link.

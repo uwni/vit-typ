@@ -107,8 +107,8 @@ assert.deepEqual(stale, [], "Stale typst/web assets. Run npm run build before sh
 cpSync("examples/tutorial.typ", join(scratch, "examples/tutorial.typ"));
 cpSync("examples/lessons", join(scratch, "examples/lessons"), { recursive: true });
 const typst = process.env.PATH.split(delimiter).map(dir => resolve(dir, "typst")).find(existsSync);
-const compile = (source, dest) => execFileSync(typst,
-  ["c", "--root", ".", "--features", "bundle,html", "-f", "bundle", source, dest],
+const compile = (source, dest, extra = []) => execFileSync(typst,
+  ["c", "--root", ".", "--features", "bundle,html", "-f", "bundle", ...extra, source, dest],
   { cwd: scratch, env: { ...process.env, PATH: "" }, stdio: "pipe" });
 const sample = (args, dest) => {
   writeFileSync(join(scratch, "sample.typ"), `#import "typst/lib.typ": *
@@ -116,50 +116,65 @@ const sample = (args, dest) => {
     #slide[Hello]
     #slide[Next]`);
   compile("sample.typ", dest);
+  const htmlPath = join(scratch, dest, "index.html");
   return {
-    html: readFileSync(join(scratch, dest, "index.html"), "utf8"),
+    html: existsSync(htmlPath) ? readFileSync(htmlPath, "utf8") : null,
     manifest: JSON.parse(readFileSync(join(scratch, dest, "manifest.json"), "utf8")),
   };
 };
 
-// Default zero-config enables remote (default public HTTPS URL), ships remote.js,
-// and never bundles the phone's controller/ directory.
-const defaults = sample("", "on");
-assert.equal(typeof defaults.manifest.remote, "string");
-assert.match(defaults.manifest.remote, /^https:\/\//);
+// Default player: "standalone" embeds full offline player index.html + remote.js.
+const standaloneOn = sample("", "on");
+assert.equal(standaloneOn.manifest.remote, true);
 assert.ok(existsSync(join(scratch, "on/remote.js")));
 assert.ok(!existsSync(join(scratch, "on/controller")));
 
-const off = sample("remote: false", "off");
-assert.equal(off.manifest.remote, false);
+const standaloneOff = sample("remote: false", "off");
+assert.equal(standaloneOff.manifest.remote, false);
 assert.ok(!existsSync(join(scratch, "off/remote.js")));
 assert.ok(!existsSync(join(scratch, "off/controller")));
+assert.equal(standaloneOn.html, standaloneOff.html);
 
-const offline = sample('remote: "offline"', "offline");
-assert.equal(offline.manifest.remote, "offline");
-assert.ok(existsSync(join(scratch, "offline/remote.js")));
+// player: "online" emits thin redirect index.html to default online player, no remote.js.
+const online = sample('player: "online"', "online");
+assert.equal(online.manifest.remote, true);
+assert.ok(online.html.includes("https://uwni.github.io/vit-typ/"));
+assert.ok(!existsSync(join(scratch, "online/remote.js")));
 
-const address = "https://controller.test/remote/";
-const linked = sample(`remote: "${address}"`, "linked");
-assert.equal(linked.manifest.remote, address);
-assert.ok(existsSync(join(scratch, "linked/remote.js")));
+// Custom online player URL emits thin redirect index.html to that URL.
+const customPlayer = "https://player.example/vit/";
+const redirected = sample(`player: "${customPlayer}"`, "redirected");
+assert.equal(redirected.manifest.remote, true);
+assert.ok(redirected.html.includes(customPlayer));
+assert.ok(!existsSync(join(scratch, "redirected/remote.js")));
 
-// Static passthrough guarantee: index.html is identical across every deck config.
-assert.equal(defaults.html, off.html);
-assert.equal(defaults.html, offline.html);
-assert.equal(defaults.html, linked.html);
+// player: false / none emits pure deck content only (no HTML/JS) while preserving manifest.remote.
+const pureTrue = sample("player: false, remote: true", "pure-true");
+assert.equal(pureTrue.html, null);
+assert.equal(pureTrue.manifest.remote, true);
+assert.ok(!existsSync(join(scratch, "pure-true/remote.js")));
 
-for (const url of ["http://controller.test", "https://user@controller.test", address + "?code=", address + "#old"]) {
-  assert.throws(() => sample(`remote: "${url}"`, "invalid"), /trusted HTTPS controller URL/);
+const pureFalse = sample("player: none, remote: false", "pure-false");
+assert.equal(pureFalse.html, null);
+assert.equal(pureFalse.manifest.remote, false);
+assert.ok(!existsSync(join(scratch, "pure-false/remote.js")));
+
+for (const url of [
+  "http://player.example/", "https://user@player.example/", customPlayer + "?a=1",
+  customPlayer + "#x", customPlayer + "a&b", customPlayer + "a\\\\b",
+]) {
+  assert.throws(() => sample(`player: "${url}"`, "invalid"), /trusted HTTPS online player URL/);
 }
+assert.throws(() => sample('player: "standalone", remote: "offline"', "bad-remote"), /remote must be true or false/);
+assert.throws(() => sample('player: false, remote: "offline"', "bad-pure-remote"), /remote must be true or false/);
 for (const frame of readdirSync(join(scratch, "off/frames"))) {
   assert.deepEqual(readFileSync(join(scratch, "on/frames", frame)), readFileSync(join(scratch, "off/frames", frame)));
 }
-console.log("Decoupled index.html identical across all remote modes. No controller/ in deck bundles.");
+console.log("Player modes (standalone default, online, custom URL, false/none) and boolean remote verified.");
 
 // Typst can leave old files (e.g. remote.js) in the directory when recompiling in place.
 const recompiled = sample("remote: false", "on");
 assert.equal(recompiled.manifest.remote, false);
 assert.ok(existsSync(join(scratch, "on/remote.js")), "stale remote.js remains on disk");
 
-export { scratch, out, webDir, address, compile };
+export { scratch, out, webDir, compile };
