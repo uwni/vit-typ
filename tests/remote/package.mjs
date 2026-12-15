@@ -135,10 +135,10 @@ assert.ok(!existsSync(join(scratch, "off/remote.js")));
 assert.ok(!existsSync(join(scratch, "off/controller")));
 assert.equal(standaloneOn.html, standaloneOff.html);
 
-// player: "online" emits thin redirect index.html to default online player, no remote.js.
+// player: "online" emits thin redirect index.html pointing at default registry.json, no remote.js.
 const online = sample('player: "online"', "online");
 assert.equal(online.manifest.remote, true);
-assert.ok(online.html.includes("https://uwni.github.io/vit-typ/"));
+assert.ok(online.html.includes("https://uwni.github.io/vit-typ/registry.json"));
 assert.ok(!existsSync(join(scratch, "online/remote.js")));
 
 // Custom online player URL emits thin redirect index.html to that URL.

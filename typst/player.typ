@@ -13,11 +13,12 @@
 /// -> version
 #let version = version(toml("typst.toml").package.version.split(".").map(int))
 
-/// Default online player URL used when `player` is set to `"online"`.
-/// Override with `player: "https://..."` for a self-hosted online player,
-/// `player: "standalone"` (the default) for a self-contained offline bundle, or
-/// `player: false` / `none` for pure content (frames + manifest only).
-#let _default-player = "https://uwni.github.io/vit-typ/"
+/// Default registry URL used when `player` is set to `"online"`.
+/// The thin redirect shell reads `players[0]` from this JSON file at runtime so
+/// the official online player can move without recompiling decks. Override with
+/// `player: "https://..."` (a direct online player URL or custom registry JSON),
+/// `player: "standalone"` (the default), or `player: false` / `none`.
+#let _default-player = "https://uwni.github.io/vit-typ/registry.json"
 
 /// The player: wraps a document's slides and compiles browser bundles into
 /// pure content (`frames/*.svg`, `manifest.json`, `notes.html`, `assets/*`)
@@ -53,10 +54,11 @@
   /// Player packaging mode for browser bundles.
   /// `"standalone"` (the default) embeds the full local player (`index.html`
   /// and optional `remote.js`) for offline use; `"online"` emits a thin
-  /// `index.html` redirecting to the default online player
-  /// (`https://uwni.github.io/vit-typ/`); an HTTPS URL redirects to a custom
-  /// online player; `false` or `none` emits pure deck content only (no
-  /// `index.html` or `remote.js`, while preserving `manifest.remote`).
+  /// `index.html` that discovers the default online player from
+  /// `https://uwni.github.io/vit-typ/registry.json`; an HTTPS URL redirects to
+  /// a custom online player (or resolves `players[0]` if it ends with `.json`);
+  /// `false` or `none` emits pure deck content only (no `index.html` or
+  /// `remote.js`, while preserving `manifest.remote`).
   /// -> none | bool | str
   player: "standalone",
   /// Whether remote control pairing (`R`) is enabled. Preserved in
@@ -84,7 +86,7 @@
       type(player) == str and player.match(regex("^https://[^/?#@\\s\"'<>\\\\&]+(/[^?#\\s\"'<>\\\\&]*)?$")) != none,
       message: "player must be \"standalone\", \"online\", false, none, or a trusted HTTPS online player URL without a query or fragment",
     )
-    if player.ends-with("/") { player } else { player + "/" }
+    if player.ends-with("/") or player.ends-with(".json") { player } else { player + "/" }
   }
   assert(type(remote) == bool, message: "remote must be true or false")
   let remote-enabled = remote

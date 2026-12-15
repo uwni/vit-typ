@@ -171,8 +171,8 @@ const playerServer = createServer((req, res) => {
   if (!url.pathname.startsWith("/vit-typ/")) { res.writeHead(404); res.end(); return; }
   const sub = url.pathname.slice("/vit-typ/".length);
   if (sub === "registry.json") {
-    res.writeHead(200, { "content-type": "application/json", "cache-control": "no-store" });
-    res.end(JSON.stringify({ schema: 1, signals: registrySignals }));
+    res.writeHead(200, { "content-type": "application/json", "cache-control": "no-store", "access-control-allow-origin": "*" });
+    res.end(JSON.stringify({ schema: 1, players: [playerSubpathUrl], signals: registrySignals }));
     return;
   }
   const rel = sub === "" ? "index.html" : sub.endsWith("/") ? sub + "index.html" : sub;
@@ -191,7 +191,7 @@ registrySignals = [deadOrigin, signalServer.origin];
 
 // Create two decks with thin redirect index.html (port C)
 const decksDir = join(scratch, "decks");
-const redirectHtml = readFileSync("web/redirect.html", "utf8").replaceAll("__VIT_PLAYER_URL__", playerSubpathUrl);
+const redirectHtml = readFileSync("web/redirect.html", "utf8").replaceAll("__VIT_PLAYER_URL__", playerSubpathUrl + "registry.json");
 for (const [name, remote] of [["on", true], ["off", false]]) {
   const dir = join(decksDir, name);
   mkdirSync(join(dir, "frames"), { recursive: true });

@@ -5,8 +5,47 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>vit</title>
   <script>
-    (() => {
-      const player = new URL("__VIT_PLAYER_URL__");
+    (async () => {
+      const target = "__VIT_PLAYER_URL__";
+      const isLocal = url => url.protocol === "http:" && (url.hostname === "localhost" || url.hostname === "127.0.0.1");
+      const parsePlayer = value => {
+        if (typeof value !== "string" || value.length > 512) return null;
+        try {
+          const url = new URL(value);
+          const localOk = isLocal(url) && (location.protocol === "file:" || isLocal(new URL(location.href)));
+          if ((url.protocol !== "https:" && !localOk) || url.username || url.password || url.search || url.hash) return null;
+          if (!url.pathname.endsWith("/")) url.pathname += "/";
+          return url;
+        } catch { return null; }
+      };
+      let player = null;
+      if (target.endsWith(".json")) {
+        const ctrl = new AbortController();
+        const timer = setTimeout(() => ctrl.abort(), 3000);
+        try {
+          const res = await fetch(target, { cache: "no-store", signal: ctrl.signal });
+          if (res.ok) {
+            const data = await res.json();
+            if (data?.schema === 1 && Array.isArray(data.players) && data.players.length <= 32) {
+              for (const entry of data.players) {
+                player = parsePlayer(entry);
+                if (player) break;
+              }
+            }
+          }
+        } catch { }
+        finally { clearTimeout(timer); }
+      } else {
+        player = parsePlayer(target);
+      }
+      if (!player) {
+        const show = () => {
+          document.body.textContent = "Online player unavailable. Recompile with player: \"standalone\" for offline use.";
+        };
+        if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", show, { once: true });
+        else show();
+        return;
+      }
       if (location.protocol === "http:" || location.protocol === "https:") {
         player.searchParams.set("src", new URL("./", location.href).href);
         player.hash = location.hash;
@@ -16,6 +55,6 @@
   </script>
 </head>
 <body>
-  <noscript><p>Open this deck in <a href="__VIT_PLAYER_URL__">vit player</a>.</p></noscript>
+  <noscript><p>JavaScript is required to open this deck in the online player.</p></noscript>
 </body>
 </html>

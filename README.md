@@ -244,7 +244,7 @@ mid-presentation.
 
 ### Player & remote control
 
-`deck` and `player` take two orthogonal options: `player:` chooses packaging (`"standalone"` by default, `"online"` for a thin redirect to `https://uwni.github.io/vit-typ/`, `"https://<host>/"` for a custom online player, or `false`/`none` for pure content without `index.html`/`remote.js`), and `remote:` is a boolean (default `true`) controlling remote pairing (**R**).
+`deck` and `player` take two orthogonal options: `player:` chooses packaging (`"standalone"` by default, `"online"` for a thin redirect via `https://uwni.github.io/vit-typ/registry.json`, `"https://<host>/"` for a custom online player or registry JSON, or `false`/`none` for pure content without `index.html`/`remote.js`), and `remote:` is a boolean (default `true`) controlling remote pairing (**R**).
 
 ```typst
 #show: deck.with(title: "My talk", player: "online")                    // thin redirect to default online player
