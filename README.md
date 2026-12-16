@@ -230,8 +230,8 @@ appears on your screen rather than in front of the audience. Its previews are
 iframes loading this same HTML at a `#page.position` hash, so nothing is
 rendered twice. The current page is a true mirror: the page change plays out
 there as it does in front of the audience, and a page's own drawings start at
-the same moment in both windows. The next page is not a mirror, since what it
-shows has not happened yet, so it changes instantly and stays readable. Keys and
+the same moment in both windows. The next page is a static preview. It jumps
+directly to the next position and keeps animated drawings still. Keys and
 clicks in that window control the main one, except for the keys that open the
 help and the settings. It closes with the main window.
 

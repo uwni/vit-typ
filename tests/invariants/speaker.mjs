@@ -197,6 +197,19 @@ export async function checkSpeaker({ page, address, labels, frameCount }) {
             const state = animations => [...new Set(animations.map(animation => animation.playState))].sort();
             out.plays = state(slides[frame].getAnimations({ subtree: true })).includes('running');
           }
+          const probe = document.createElement("div");
+          probe.innerHTML = '<style>@keyframes vit-speaker-test { to { opacity: 0 } }</style>'
+            + '<span style="animation:vit-speaker-test 1s infinite">test</span>';
+          deck.querySelector(".vit-slide.is-active").append(probe);
+          out.css = getComputedStyle(probe.lastElementChild).animationName;
+          probe.remove();
+          const stepped = steps.findIndex(n => n > 0);
+          if (stepped >= 0 && window.name === "vit-mirror-ahead") {
+            if (vit.index !== stepped) await done(() => vit.go(stepped, 0));
+            vit.step = 1;
+            out.step = vit.step;
+            out.interpolating = slides[stepped].getAnimations({ subtree: true }).some(a => a.id === "vit-step");
+          }
           /* The pace is sent to it, and only by the window that made it. Here
              there is no such window (this one was opened by the suite, not by
              a deck), so what can be checked is the half that must hold anyway:
@@ -221,8 +234,12 @@ export async function checkSpeaker({ page, address, labels, frameCount }) {
       frameCount < 2 ? unavailable() : ahead.started === 0 && ahead.to === ahead.from + 1, JSON.stringify(ahead));
     check("the next-slide preview keeps only its current drawing",
       ahead.attached?.length === 1 && ahead.attached[0] === ahead.to, JSON.stringify(ahead));
-    check("a page that draws itself draws in either",
-      mirror.plays === null ? unavailable() : mirror.plays === true && ahead.plays === true,
+    check("only the current speaker preview plays CSS animations",
+      mirror.css === "vit-speaker-test" && ahead.css === "none", JSON.stringify({ mirror, ahead }));
+    check("the next preview jumps directly to the requested step",
+      ahead.step == null ? unavailable() : ahead.step === 1 && !ahead.interpolating, JSON.stringify(ahead));
+    check("only the current speaker preview plays continuous drawings",
+      mirror.plays === null ? unavailable() : mirror.plays === true && ahead.plays === false,
       mirror.plays === null ? "no frame in this deck plays itself"
         : JSON.stringify({ mirror: mirror.plays, ahead: ahead.plays }));
     check("and neither takes a pace from a window that did not make it",

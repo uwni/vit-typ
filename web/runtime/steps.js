@@ -1,6 +1,7 @@
 export function createSteps(session, model, { announce, moveDone }) {
   const { slides, frames, stepCount, manifest } = model;
-  const { reduced } = session;
+  const canPlay = frame => frame === model.current && !session.busy
+    && session.mode !== "overview" && session.motionAllowed();
   const plans = [], owed = [], stepOfFrame = [];
   const at = frame => stepOfFrame[frame] ?? 0;
 
@@ -54,7 +55,7 @@ export function createSteps(session, model, { announce, moveDone }) {
     stepOfFrame[frame] = step;
     halt(frame);
     let mine = [];
-    const live = !instant && !reduced.matches;
+    const live = !instant && canPlay(frame);
     for (const mark of plan.marks) {
       if (mark.plays) continue;
       const oldIndex = Math.min(from, mark.states.length - 1);
@@ -143,7 +144,10 @@ export function createSteps(session, model, { announce, moveDone }) {
   };
   // Keep a playing drawing's clock across a rebuild. Step animations instead
   // settle on the selected step, just as they do when navigating away.
-  const playing = frame => runs[frame] ? waapi.of(slides[frame]).filter(a => a.id !== STEP) : [];
+  // CSS owns its playback state. Calling play() on a CSSAnimation would
+  // override animation-play-state, including an author's explicit pause.
+  const playing = frame => runs[frame] ? waapi.of(slides[frame]).filter(a =>
+    a.id !== STEP && !(a instanceof CSSAnimation) && !(a instanceof CSSTransition)) : [];
   const clocks = frame => {
     const times = new Map();
     for (const { id, currentTime } of playing(frame)) {
@@ -163,13 +167,11 @@ export function createSteps(session, model, { announce, moveDone }) {
     for (const fit of tracks[model.current] ?? []) fit();
   };
   const runAnimations = frame => {
-    const live = frame === model.current && !session.busy && session.mode !== "overview" && !reduced.matches;
+    const live = canPlay(frame);
+    if (frame === model.current) slides[frame].classList.toggle("is-paused", !live);
     if (liveOfFrame[frame] === live) return;
     liveOfFrame[frame] = live;
-    if (!runs[frame]) return;
-    for (const animation of waapi.of(slides[frame])) {
-      if (animation.id !== STEP) live ? animation.play() : animation.pause();
-    }
+    for (const animation of playing(frame)) live ? animation.play() : animation.pause();
   };
 
   /* A frame at rest is at its last step: a page we are not on shows its work

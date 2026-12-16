@@ -158,19 +158,22 @@ a frame is the same page on paper and in the browser. The PDF and the browser,
 compiled from one source, are compared pixel by pixel by `tools/verify.mjs`;
 the remaining difference is anti-aliasing between the two rasterisers.
 
-**When a drawing may move.** One rule, decided in one place: a drawing moves
-only while its frame is the one on stage, the deck is showing that frame rather
-than a grid of thumbnails, and no transition is in flight. A snapshot is still,
-so a playing element would jump when the snapshot is removed. This is a property
-of the state, and the count of transitions in flight is part of the state.
-Loading pauses off-stage frames once. Later renders update the frame leaving
-and the frame arriving; animation enumeration runs only when their play state
-changes. Starting a transition pauses the current drawing, and ending the last
-transition lets it play again. It used to
-be decided in three places: one paused the frames that were not on stage, one
-paused the current frame when the mode changed, and the transition played it
-again _if it was still the latest_. A transition overtaken by the next one then
-left the page it landed on paused for good.
+**When a drawing may move.** In desk and presentation modes, only the
+visible current frame plays. CSS animations, tween and WAAPI pause during
+blackout, while the tab is hidden or when the user requests reduced motion.
+Visibility and preference changes update playback without redrawing the rail.
+
+Starting a transition pauses the current drawing so it stays aligned with
+its snapshot. Playback can resume once the last transition ends. Counting
+transitions in flight prevents an interrupted transition from leaving the
+destination paused. Loading pauses off-stage frames once. Later renders
+update only the departing and arriving frames and enumerate their animations
+only when playback changes.
+
+The speaker's next preview jumps directly to the requested step. It shares
+the static CSS of thumbnails and the desk's backing plate. The inherited
+`--vit-static` flag reaches SVG `<use>` copies so they stay still even when
+the original drawing plays.
 
 **Where the motion lives.** Element animation is not part of the deck:
 `@local/tween` (external package `@uwni/tween`) handles N states of one drawing

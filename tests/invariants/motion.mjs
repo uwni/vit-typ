@@ -95,9 +95,51 @@ export async function checkMotion({ page, model, labels }) {
       const slide = document.querySelector('.vit-slide.is-active');
       const play = animations => [...new Set(animations.map(animation => animation.playState))].sort();
       const here = play(slide.getAnimations({ subtree: true }));
+      const probe = document.createElement('div');
+      probe.innerHTML = '<style>@keyframes vit-motion-probe { to { opacity: 0 } }</style>'
+        + '<span style="animation:vit-motion-probe 10s infinite">test</span>';
+      slide.append(probe);
+      const css = probe.lastElementChild.getAnimations()[0];
+      const state = () => play(slide.getAnimations({ subtree: true })).join();
+      const visibility = hidden => {
+        if (hidden) Object.defineProperty(document, 'hidden', { value: true, configurable: true });
+        else delete document.hidden;
+        document.dispatchEvent(new Event('visibilitychange'));
+      };
+      const black = () => document.dispatchEvent(new KeyboardEvent('keydown', { key: 'b', cancelable: true }));
+      const motion = {};
+      try {
+        visibility(true);
+        await window.__settle(100);
+        motion.hidden = state();
+        const time = css.currentTime;
+        await window.__settle(100);
+        motion.frozen = time === css.currentTime;
+        visibility(false);
+        await window.__settle(100);
+        motion.resumed = state();
+        motion.advanced = css.currentTime > time;
+        black();
+        motion.black = state();
+        black();
+        motion.visible = state();
+        vit.mode = 'desk';
+        motion.capture = state();
+        await window.__settle(1200);
+        motion.desk = state();
+      } finally {
+        if (Object.hasOwn(document, 'hidden')) visibility(false);
+        if (document.body.classList.contains('vit-black')) black();
+        probe.remove();
+      }
       await window.__done(window.vit.prev);
       await window.__settle(300);
-      return { here, away: play(slide.getAnimations({ subtree: true })) };`);
+      return { here, motion, away: play(slide.getAnimations({ subtree: true })) };`);
+    const m = result?.motion;
+    check("CSS and tween pause during capture, blackout and hidden tabs, then resume",
+      !m ? unavailable() : m.hidden === "paused" && m.frozen && m.advanced && m.resumed === "running"
+        && m.black === "paused" && m.visible === "running" && m.capture === "paused" && m.desk === "running",
+      JSON.stringify(m));
     check("a drawing that plays itself runs on stage and is still off it",
       !result ? unavailable() : result.here.includes("running") && result.away.length > 0 && result.away.every(state => state === "paused"),
       result ? JSON.stringify(result) : "no drawing in this deck plays itself");

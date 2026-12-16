@@ -8,7 +8,9 @@ import { createInput } from "./runtime/input.js";
 const root = document.documentElement;
 const ahead = window.name === "vit-mirror-ahead";
 const reduced = matchMedia("(prefers-reduced-motion: reduce)");
-const canAnimate = () => !!document.startViewTransition && !reduced.matches && !ahead;
+const motionAllowed = () => !ahead && !document.hidden && !reduced.matches
+  && !document.body.classList.contains("vit-black");
+const canAnimate = () => !!document.startViewTransition && motionAllowed();
 
 // A playback belongs to one revision. Its navigation, animation plans, idle
 // work and thumbnail observer all refer to the same slides for their lifetime.
@@ -266,7 +268,10 @@ function createPlayback(session, model, frame) {
     get current() { return model.current; },
     get moving() { return session.busy > 0; },
     clocks: () => steps.clocks(model.current),
-    pauseForCapture: () => runAnimations(model.current),
+    syncMotion: () => {
+      if (!motionAllowed()) halt(model.current);
+      runAnimations(model.current);
+    },
   };
   return playback;
 }
@@ -276,10 +281,16 @@ function createPlayback(session, model, frame) {
 export function createRuntime(shell) {
   const { deck, mirror } = shell;
   const session = {
-    ...shell, active: null, revision: -1, reduced,
+    ...shell, active: null, revision: -1, motionAllowed,
     mode: mirror ? "present" : "desk", speed: 1, held: false, busy: 0,
     deckWidth: null, boxDirty: true,
   };
+  if (ahead) deck.setAttribute("data-static", "");
+  // Listeners belong to the shell. A watch reload swaps session.active.
+  const syncMotion = () => session.active?.syncMotion();
+  document.addEventListener("visibilitychange", syncMotion);
+  reduced.addEventListener("change", syncMotion);
+  deck.addEventListener("vit:blackout", syncMotion);
   session.transition = createTransition(session);
   session.morph = createMorph(deck, slide => session.active.invalidatePoint(slide));
   const input = createInput(session);

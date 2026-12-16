@@ -241,11 +241,9 @@ tutorial, a frame that draws itself starts 850 ms after the turn in the main
 window and 846 ms in the mirror; with the transition removed from the mirror it
 starts at 156 ms, about one whole transition early.
 
-The one showing what comes next is not a mirror and has nothing to stay in step
-with, since what it shows has not happened yet. Playing the change out there
-would only blur it during the seconds it is being read, so it lands at once.
-That also saves one full-document capture per page turn, measured at 24–38 ms,
-though that is a side benefit.
+The next preview jumps directly to the requested step. CSS animations
+are disabled there, and tween and WAAPI drawings stay paused. Skipping
+the transition saves one full-document capture per turn.
 
 The previews are updated on two events, which mean different things.
 `vit:move-begin` is where the deck is _going_, dispatched before it captures.

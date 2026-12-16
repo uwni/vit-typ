@@ -77,6 +77,7 @@ body {
 /* SVG <use> creates a separate animation for each copy of a drawing.
    The static flag inherits into its shadow tree, where a selector like
    .vit-stand * cannot reach. Keep the authored SVG live on stage only. */
+.vit-deck[data-static],
 .vit-stand,
 .vit-plate,
 .vit-slide:not(.is-active) {
@@ -85,6 +86,16 @@ body {
 @container style(--vit-static: 1) {
   * {
     animation-name: none !important;
+  }
+}
+/* A temporary pause keeps the current time, including in SVG use copies
+   inside the live drawing. Static previews never create these animations. */
+.vit-slide.is-active.is-paused {
+  --vit-paused: 1;
+}
+@container style(--vit-paused: 1) {
+  * {
+    animation-play-state: paused !important;
   }
 }
 /* Each group keeps a box even when its drawings are detached or hidden.

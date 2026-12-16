@@ -28,7 +28,7 @@ export function createTransition(session) {
     };
     pendingUndo = flush;
     session.busy++;
-    session.active.pauseForCapture();
+    session.active.syncMotion();
     const viewTransition = document.startViewTransition({
       types,
       update() {

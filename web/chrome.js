@@ -50,6 +50,7 @@ const toggleBlack = () => {
   endStroke();
   session.black = !session.black;
   document.body.classList.toggle("vit-black", session.black);
+  deck.dispatchEvent(new Event("vit:blackout"));
   refresh();
 };
 
