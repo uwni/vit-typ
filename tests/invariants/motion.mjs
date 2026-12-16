@@ -1,6 +1,24 @@
 import { check, unavailable } from "./context.mjs";
 
 export async function checkMotion({ page, model, labels }) {
+  // A <use> instance has its own CSS animations, invisible to getAnimations().
+  // Measure the rendered geometry of a constant keyframe in each copy.
+  {
+    const widths = await page.evaluate(`
+      const probe = document.createElement('div');
+      probe.innerHTML = '<style>@keyframes vit-probe { from, to { width: 20px } }</style>'
+        + '<svg><g id="vit-probe"><rect width="10" height="10" style="animation:vit-probe 1s infinite"/></g></svg>'
+        + '<svg class="vit-stand"><use href="#vit-probe"/></svg>'
+        + '<svg class="vit-plate" style="display:block"><use href="#vit-probe"/></svg>';
+      document.body.append(probe);
+      try {
+        await new Promise(resolve => requestAnimationFrame(resolve));
+        return [...probe.querySelectorAll('g, use')].map(node => node.getBBox().width);
+      } finally { probe.remove(); }`);
+    check("SVG animations play on stage while the thumbnail and plate stay static",
+      widths.join() === "20,10,10", JSON.stringify(widths));
+  }
+
   /* A transition may carry settings of its own. The Typst side turns them into
      a rule and names it after what it holds, and the name travels as one of the
      transition's types. The stylesheet is the only place they are read. */
