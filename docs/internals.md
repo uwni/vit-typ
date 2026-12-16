@@ -49,6 +49,37 @@ source), synthesizes the DOM, and compiles `manifest.rules` into safe CSS via
 `web/transitions.js`. What a page is, the player is never told: the drawings say
 it (their `viewBox`), and anything an SVG carries is not written a second time.
 
+### Standalone preview with Typst watch
+
+Typst 0.15.1 injects its live reload script into the served `notes.html`
+document, even for a deck with no notes. The static player asset passes
+through unchanged. On loopback HTTP the standalone player checks for that
+script as text and subscribes to Typst's `/__events` stream. This keeps
+`--no-reload` effective. The injection and endpoint are CLI implementation
+details. Run `npm run test:watch` to check them against an installed Typst.
+
+The session owns the shell, `window.vit`, input listeners, presenter connections,
+mode, speed and transition coordinator. Each deck revision owns its source,
+drawings, position and link tables, animation plans and thumbnail observer.
+Initial load and reload both prepare detached content, stage the target frame
+and call the same synchronous `mount` in `web/runtime.js`.
+
+A save gets a fresh HTTP source even when only an SVG changed. Navigation
+continues during staging. The watcher checks the destination again before
+capture and installation. A newer save cancels pending work and skips a stale
+capture. Failed preparation leaves the live revision running.
+
+The handoff copies playback clocks by animation ID and occurrence, disposes
+the old revision and activates the new one. Each transition owns its temporary
+mark names and cleanup. Navigation and edits share pairing, split/merge and
+layer anchoring. Unique titles carry position and ink across moves. Otherwise
+the player keeps the page number and clamps page, frame and step to valid
+ranges. The speaker popup updates both previews. Connected clients use
+`vit.revision` to refresh notes and images even at the same label.
+Reload the browser manually to replace player code or change remote availability.
+
+### Drawings and marks
+
 **Identity is a name.** `mark(key)` puts the content in a labelled box and
 records what it is and where the layout put it; `manifest.json` carries a row
 for it in `regions` (`window.vitRegions`), the browser makes an element carrying
@@ -85,7 +116,7 @@ declaration's `spec`.
 
 `web/hoist.js` runs as each frame's drawing comes in, before the drawing's own
 elements upgrade: for every row of the frame it makes the region's element
-(`div.vit-mark[data-vit-key]`, or the declaration's own `waapi-anim`), placed
+(`div.vit-mark[data-vit-key]`, `waapi-anim` or `.vit-follow`), placed
 and sized in percent of the drawing's own `viewBox` and carrying the two boxes
 as `data-vit-at` and `data-vit-box`, and moves each labelled group into the
 element whose id it has, in an `<svg>` whose `viewBox` is the box the layout
@@ -97,10 +128,10 @@ and paints nothing twice. A `waapi.animate` inside a frame is the same, under
 its own label, and `tween(play:)` points at the n-th label of its kind rather
 than at an ordinal written into the frame.
 
-**What is shown first is asked for first.** `web/frames.js` puts each frame's
-drawing into its page as text parsed by the HTML parser (an inline `<svg>`,
-not an `<img>`: its groups are moved and named, its states stepped), each said
-with `vit:frame` on the document, which hoist.js and then the runtime answer.
+**What is shown first is asked for first.** `web/frames.js` parses each
+drawing as inline SVG. Hoisting and naming run once, even for a detached
+frame. After connection the player registers its animations and then emits
+`vit:frame` on the document with `detail: { frame }` for external listeners.
 The file of the page the address names (`#3`, `#3.4`) is asked for first and
 on its own, so it has the connection to itself, and the runtime lands as soon
 as that frame is in: the first picture waits for nothing else, not even the
@@ -127,18 +158,15 @@ one frame at least every tenth of a second. A drawing off stage is
 not displayed, so what it costs is its parse (the tutorial's 49 drawings take
 92 ms between them) and the work the page always did at load (its playing
 drawings started, its states read), done after the first picture rather than
-before it. Its animations are held or let run only if it has something that
-runs by itself (a playing drawing or a `waapi-anim`, looked for once as it
-comes in): asking the browser for a subtree's animations brings the whole
-document's style up to date first, and asked of every drawing as it came in,
-on a deck of 389 frames that was 16 s of main thread, against under a second
-for every parse together. In any order, because
-nothing counts drawings across the document: tween's pointers name the n-th
-playing drawing of the whole deck, and the deck says how many each frame
-takes (`data-plays` on `.vit-deck`, counted in the walk that makes the regions'
-table, `_regions`), so hoist.js gives a frame's own pointers back to the
-document as its drawing comes in, renumbered to where their groups are then,
-whatever has come before it. tween is told nothing about frames. The first
+before it. The runtime only enumerates animations on frames with playing
+drawings, animated boxes or path followers. Asking for animations forces a
+style update. On a 389-frame deck, doing so for every drawing took 16 s of
+main thread time compared with under a second for parsing them all.
+
+`hoist.js` records playing groups in SVG order before lifting and pairs them
+with that frame's `manifest.plays` entries. It starts them once connected.
+For path followers, `steps.js` calls `waapi.follow` and keeps the measurement
+callbacks on the frame. Resizing measures only the active frame. The first
 drawing in writes its `viewBox`, the stage's proportions (`--vit-width`,
 `--vit-height`), in front of the stylesheet, so the speaker view's copy of the
 stylesheet has them too.

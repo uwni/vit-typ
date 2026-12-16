@@ -5,11 +5,11 @@
 
    Reads the region table and per-frame playing-tween declarations from
    manifest.json, lifts labelled groups into positioned `.vit-mark` /
-   `<waapi-anim>` boxes as each `vit:frame` arrives, injects sanitized
+   `<waapi-anim>` boxes when frames.js inserts a drawing, injects sanitized
    passthrough SVGs into `vit-asset:*` boxes, and starts `tween-play` groups
    directly without needing global `.waapi-decls` pointer remapping. */
 
-export function initHoist(manifest) {
+export function createHoist(manifest) {
   const svgNamespace = "http://www.w3.org/2000/svg";
   const PICTURE = "vit-asset:";
 
@@ -35,11 +35,17 @@ export function initHoist(manifest) {
   const percent = (part, whole) => `${part / whole * 100}%`;
   const make = (label, row, width, height) => {
     const mark = label.startsWith("vit:");
-    const shell = document.createElement(mark ? "div" : label);
+    const spec = typeof row.spec === "string" ? JSON.parse(row.spec) : row.spec;
+    // Path followers use waapi.follow directly. The revision owns the resulting
+    // layout callback, which a self-starting waapi-anim would keep for the window.
+    const shell = document.createElement(mark || spec?.follow ? "div" : label);
     const [x, y, regionWidth, regionHeight] = row.box.split(" ").map(Number);
     shell.className = "vit-mark";
     if (mark) shell.dataset.vitKey = label.slice(4);
-    else shell.dataset.spec = typeof row.spec === "string" ? row.spec : JSON.stringify(row.spec ?? {});
+    else if (spec?.follow) {
+      shell.classList.add("vit-follow");
+      shell.vitFollow = spec;
+    } else shell.dataset.spec = JSON.stringify(spec ?? {});
     shell.dataset.vitAt = row.at;
     shell.dataset.vitBox = row.box;
     shell.setAttribute("style", [
@@ -91,7 +97,7 @@ export function initHoist(manifest) {
       for (let ancestor = placement.group.parentNode?.closest("[data-typst-label]"); ancestor;
         ancestor = ancestor.parentNode?.closest("[data-typst-label]")) {
         const ancestorShell = shellOf.get(ancestor);
-        if (ancestorShell?.localName === "waapi-anim") { placement.into = ancestorShell; break; }
+        if (ancestorShell?.matches("waapi-anim, .vit-follow")) { placement.into = ancestorShell; break; }
       }
     }
     for (const id of shells.keys()) console.warn(`[vit] the row "${id}" found no region`);
@@ -132,9 +138,8 @@ export function initHoist(manifest) {
     }
   };
 
-  const pages = document.querySelectorAll(".vit-page");
-  const fill = (frame, groups) => {
-    const root = pages[frame].querySelector(":scope > svg");
+  const fill = (page, frame, groups, frames) => {
+    const root = page.querySelector(":scope > svg");
     const across = root?.viewBox.baseVal?.width, wide = root?.width.baseVal.value;
     const unit = across > 0 && wide > 0 ? across / wide : 1;
     const counted = new Map();
@@ -142,34 +147,32 @@ export function initHoist(manifest) {
       const label = group.getAttribute("data-typst-label");
       const occurrence = counted.get(label) ?? 0;
       counted.set(label, occurrence + 1);
-      const text = window.vitFrames?.picture(label.slice(PICTURE.length));
+      const text = frames.picture(label.slice(PICTURE.length));
       if (text == null) continue;
-      const renamed = window.vitFrames.rename(text, `a${frame}-${occurrence}-`);
+      const renamed = frames.rename(text, `a${frame}-${occurrence}-`);
       const wrapped = document.createElementNS(svgNamespace, "g");
       wrapped.setAttribute("transform", `scale(${unit})`);
-      wrapped.append(window.vitFrames.parseSvg(renamed));
+      wrapped.append(frames.parseSvg(renamed));
       group.appendChild(wrapped);
     }
   };
 
   const playsByFrame = manifest.plays ?? {};
-  const onFrame = ({ detail: { frame } }) => {
-    const page = pages[frame];
-    if (!page) return;
+  return (page, frame, frames) => {
     const playing = [...page.querySelectorAll('[data-typst-label="tween-play"]')];
     const placed = [...page.querySelectorAll(`[data-typst-label^="${PICTURE}"]`)];
     lift(page, frame);
-    if (placed.length) fill(frame, placed);
+    if (placed.length) fill(page, frame, placed, frames);
     const specs = playsByFrame[String(frame)] ?? [];
     if (playing.length !== specs.length) {
       console.warn(`[vit] frame ${frame} draws ${playing.length} playing drawings, and the deck counted ${specs.length}`);
     }
     if (!playing.length || !window.tween) return;
-    playing.forEach((group, index) => {
+    // Keep Typst's order from before lifting. Start only once connected:
+    // moving a pre-animated subtree into the document can drop its animations.
+    return () => playing.forEach((group, index) => {
       const spec = specs[index];
       if (spec) window.tween.start(group, spec);
     });
   };
-  document.addEventListener("vit:frame", onFrame);
-  return () => document.removeEventListener("vit:frame", onFrame);
 }

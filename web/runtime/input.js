@@ -1,8 +1,4 @@
-import { parseHash } from "../source.js";
-import {
-  inOverview, atDesk, state, groups, groupCount, deck, slides, root, groupOfFrame, POSITIONS,
-  rail
-} from "./model.js";
+import { positionForHash } from "../source.js";
 
 export const isTypingTarget = target =>
   !!(target && (target.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(target.tagName)));
@@ -17,14 +13,21 @@ export const fractionIn = (pointer, bounds) => {
 
 export const fractionOf = (pointer, element) => fractionIn(pointer, element.getBoundingClientRect());
 
-export function createInput({ move, go, goto, next, previous }) {
+export function createInput(session) {
+  const { deck, rail } = session;
+  const root = document.documentElement;
+  const inOverview = () => session.mode === "overview";
+  const atDesk = () => session.mode === "desk";
+  const move = where => session.active.move(where);
+  const next = () => session.active.advance(1);
+  const previous = () => session.active.advance(-1);
   const toggleOverview = () => move({ mode: inOverview() ? "present" : "overview" });
   const toggleDesk = () => move({ mode: atDesk() ? "present" : "desk" });
   const present = () => move({ mode: "present" });
 
   /* Choosing a position: from the overview it opens the page, from the desk or
      the presentation it is simply where we go. */
-  const pick = (frame, step) => move({ frame, step: step ?? 0, mode: inOverview() ? "present" : state.mode });
+  const pick = (frame, step) => move({ frame, step: step ?? 0, mode: inOverview() ? "present" : session.mode });
 
   /* ── input ────────────────────────────────────────────────────────── */
 
@@ -34,12 +37,13 @@ export function createInput({ move, go, goto, next, previous }) {
   const onKey = event => {
     if (event.metaKey || event.ctrlKey || event.altKey || isTypingTarget(event.target)) return;
 
+    const { groups } = session.active.model;
     if (atDesk() && event.key === "Enter") { event.preventDefault(); present(); return; }   // Enter presents; the other "next" keys walk the deck
 
     if (NEXT.has(event.key)) { event.preventDefault(); next(); }
     else if (PREVIOUS.has(event.key)) { event.preventDefault(); previous(); }
     else if (event.key === "Home") { event.preventDefault(); pick(0); }
-    else if (event.key === "End") { event.preventDefault(); pick(groups[groupCount - 1].from); }
+    else if (event.key === "End") { event.preventDefault(); pick(groups[groups.length - 1].from); }
     else if (event.key === "a" || event.key === "o") { event.preventDefault(); toggleOverview(); }
     else if (event.key === "Escape" && !atDesk()) {
       event.preventDefault();
@@ -47,7 +51,7 @@ export function createInput({ move, go, goto, next, previous }) {
     }
     else if (event.key >= "1" && event.key <= "9") {
       event.preventDefault();
-      pick(groups[Math.min(parseInt(event.key, 10) - 1, groupCount - 1)].from);
+      pick(groups[Math.min(parseInt(event.key, 10) - 1, groups.length - 1)].from);
     }
   };
 
@@ -59,14 +63,16 @@ export function createInput({ move, go, goto, next, previous }) {
      block, or furniture over the stage from turning into a navigation area
      just because the browser currently reports <html> for its target. */
   const INTERACTIVE = "a, button, input, select, textarea, pre, table, [contenteditable]";
-  let inputBounds = null, inputBlocks = [], inputFrame = -1, inputMode = null;
+  let inputBounds = null, inputBlocks = [], inputSlide = null, inputMode = null;
   const cacheInputBounds = (force = false) => {
-    if (!force && inputFrame === state.current && inputMode === state.mode) return;
-    inputFrame = state.current;
-    inputMode = state.mode;
+    const { model } = session.active;
+    const slide = model.slides[model.current];
+    if (!force && inputSlide === slide && inputMode === session.mode) return;
+    inputSlide = slide;
+    inputMode = session.mode;
     inputBounds = deck.getBoundingClientRect();
     const candidates = [
-      ...(slides[state.current]?.querySelectorAll(INTERACTIVE) ?? []),
+      ...slide.querySelectorAll(INTERACTIVE),
       ...[...document.body.children].filter(element => element !== deck && !element.contains(deck)),
     ];
     inputBlocks = candidates.flatMap(element => {
@@ -84,7 +90,7 @@ export function createInput({ move, go, goto, next, previous }) {
   // Its live `open` flag keeps a cached modal rectangle from blocking ink.
   const blockedPoint = pointer => inputBlocks.some(({ element, bounds }) =>
     (element.localName !== "dialog" || element.open) && fractionIn(pointer, bounds));
-  const capturedPointer = event => state.busy && !inOverview()
+  const capturedPointer = event => session.busy && !inOverview()
     && (event.target === root || event.target === document.body)
     && !blockedPoint(event);
 
@@ -92,7 +98,7 @@ export function createInput({ move, go, goto, next, previous }) {
      the layout put there that answers a click of its own is left alone. */
   const onDeckClick = event => {
     if (event.defaultPrevented || event.target.closest(INTERACTIVE)) return;
-    if (state.held && event.pointerType !== "mouse") return;   // pointing by touch is not a page turn
+    if (session.held && event.pointerType !== "mouse") return;   // pointing by touch is not a page turn
     const fraction = fractionIn(event, inputBounds);
     if (fraction) tap(fraction.x);
   };
@@ -103,33 +109,19 @@ export function createInput({ move, go, goto, next, previous }) {
     const dot = event.target.closest(".vit-dots i");
     if (dot) { if (dot.vitPosition) pick(dot.vitPosition.frame, dot.vitPosition.at); return; }
     const thumbnail = event.target.closest(".vit-thumb");
+    const { groups, groupOfFrame, peeked } = session.active.model;
     const groupIndex = groups.findIndex(group => group.thumbnail === thumbnail);
     if (groupIndex < 0) return;
-    if (state.peeked && groupOfFrame[state.peeked.frame] === groupIndex) pick(state.peeked.frame, state.peeked.at);
+    if (peeked && groupOfFrame[peeked.frame] === groupIndex) pick(peeked.frame, peeked.at);
     else pick(groups[groupIndex].from, 0);
   };
 
-  /* ── links ──────────────────────────────────────────────────────────
-     Typst writes frame links relative to the frame (`3.1.svg#goal`) and note
-     links relative to the bundle root (`frames/3.1.svg#goal`). Resolve against
-     a virtual deck origin so matching works identically across Standalone HTTP,
-     file://, Hosted ?src=, and about:blank speaker popups. */
-  const DECK_ORIGIN = "https://vit.local/";
-  let frameOfFile;
   const follow = link => {
     const href = link?.getAttribute("href");
     if (!href) return false;
-    const page = link.closest(".vit-page");
-    let target;
-    try {
-      const base = page ? new URL(page.dataset.src, DECK_ORIGIN) : DECK_ORIGIN;
-      target = new URL(href, base);
-    } catch { return false; }
-    if (target.origin !== "https://vit.local") return false;
-    target.hash = "";
-    const frame = frameOfFile.get(target.pathname);
+    const frame = session.active.model.frameForLink(href, link.closest(".vit-page")?.dataset.src);
     if (frame == null) return false;
-    go(frame);
+    move({ frame });
     return true;
   };
   const onLinkClick = event => {
@@ -144,7 +136,7 @@ export function createInput({ move, go, goto, next, previous }) {
     touchStartY = touch.clientY;
   };
   const onTouchEnd = event => {
-    if (!swiping || state.held) return;            // no swiping while the pointer is someone else's
+    if (!swiping || session.held) return;            // no swiping while the pointer is someone else's
     const deltaX = event.changedTouches[0].clientX - touchStartX;
     const deltaY = event.changedTouches[0].clientY - touchStartY;
     if (Math.abs(deltaX) > 44 && Math.abs(deltaX) > Math.abs(deltaY)) (deltaX < 0 ? next : previous)();
@@ -172,35 +164,26 @@ export function createInput({ move, go, goto, next, previous }) {
     if (!event.defaultPrevented && !inOverview() && !event.target.closest(INTERACTIVE) && fractionIn(event, inputBounds)) wheel(event);
   };
 
-  /* "#3" = page 3, first position; "#3.4" = page 3, fourth position (frames and steps flattened) */
-  const fromHash = () => {
-    const parsed = parseHash(location.hash);
-    if (!parsed) return POSITIONS[0];
-    const group = groups[Math.min(parsed.page, groupCount - 1)];
-    return group.positions[Math.min(parsed.position, group.positions.length - 1)];
-  };
-
-  const initializeInput = () => {
-    frameOfFile = new Map(slides.map((slide, frame) =>
-      [new URL(slide.querySelector(".vit-page").dataset.src, DECK_ORIGIN).pathname, frame]));
-    document.addEventListener("keydown", onKey);
-    deck.addEventListener("vit:drawn", () => cacheInputBounds());
-    new ResizeObserver(() => cacheInputBounds(true)).observe(deck);
-    addEventListener("resize", () => cacheInputBounds(true));
-    document.addEventListener("scroll", () => cacheInputBounds(true), true);
-    document.addEventListener("pointerdown", () => { if (!state.busy) cacheInputBounds(true); }, true);
-    /* Normal events stay on their own roots. Only the browser's missing
-       snapshot target gets a coordinate fallback, once, at the document. */
-    deck.addEventListener("click", onDeckClick);
-    document.addEventListener("click", event => { if (capturedPointer(event)) onDeckClick(event); });
-    document.addEventListener("click", onLinkClick);
-    rail?.addEventListener("click", onRailClick);
-    deck.addEventListener("touchstart", onTouchStart, { passive: true });
-    deck.addEventListener("touchend", onTouchEnd, { passive: true });
-    deck.addEventListener("wheel", onWheel, { passive: true });
-    document.addEventListener("wheel", event => { if (capturedPointer(event)) onWheel(event); }, { passive: true });
-    /* follow the address bar (replaceState does not fire this, so our own writes don't loop back) */
-    addEventListener("hashchange", () => goto(fromHash()));
-  };
-  return { initializeInput, fromHash, follow, tap, wheel, locate };
+  document.addEventListener("keydown", onKey);
+  deck.addEventListener("vit:drawn", () => cacheInputBounds());
+  new ResizeObserver(() => cacheInputBounds(true)).observe(deck);
+  addEventListener("resize", () => cacheInputBounds(true));
+  document.addEventListener("scroll", () => cacheInputBounds(true), true);
+  document.addEventListener("pointerdown", () => { if (!session.busy) cacheInputBounds(true); }, true);
+  /* Normal events stay on their own roots. Only the browser's missing
+     snapshot target gets a coordinate fallback, once, at the document. */
+  deck.addEventListener("click", onDeckClick);
+  document.addEventListener("click", event => { if (capturedPointer(event)) onDeckClick(event); });
+  document.addEventListener("click", onLinkClick);
+  rail?.addEventListener("click", onRailClick);
+  deck.addEventListener("touchstart", onTouchStart, { passive: true });
+  deck.addEventListener("touchend", onTouchEnd, { passive: true });
+  deck.addEventListener("wheel", onWheel, { passive: true });
+  document.addEventListener("wheel", event => { if (capturedPointer(event)) onWheel(event); }, { passive: true });
+  /* follow the address bar (replaceState does not fire this, so our own writes don't loop back) */
+  addEventListener("hashchange", () => {
+    const { frame, at } = positionForHash(session.active.model.manifest, location.hash);
+    move({ frame, step: at });
+  });
+  return { follow, tap, wheel, locate, next, previous };
 }

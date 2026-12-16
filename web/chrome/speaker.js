@@ -18,6 +18,10 @@ import {
    MessageChannel). Sync is driven by vit:move-begin and vit:move-here. */
 
 export function createSpeaker({ connect, wireChrome, guard, typing, KEYS, onKey, syncTools }) {
+  const syncDocument = style => {
+    style.textContent = document.getElementById("vit-style")?.textContent ?? "";
+    style.ownerDocument.title = `Speaker view · ${document.title}`;
+  };
   const openSpeaker = () => {
     if (session.speaker && !session.speaker.closed) { session.speaker.focus(); return; }
     session.speaker = open(__VIT_HOSTED__ ? "speaker.html" : "", "vit-speaker", "popup,width=1040,height=640");
@@ -36,16 +40,16 @@ export function createSpeaker({ connect, wireChrome, guard, typing, KEYS, onKey,
       speakerDocument.head.append(copy);
     }
     const style = speakerDocument.createElement("style");
-    style.textContent = document.getElementById("vit-style")?.textContent ?? "";
+    syncDocument(style);
     speakerDocument.head.append(style);
     speakerDocument.documentElement.className = "vit-speaker";
     speakerDocument.documentElement.dataset.theme = root.dataset.theme;
-    speakerDocument.title = `Speaker view · ${document.title}`;
     const [stagePort, speakerPort] = windowPorts(session.speaker);
     const rootView = speakerDocument.body.appendChild(speakerDocument.createElement("div"));
     const dispose = presenter(rootView, speakerPort, { speaker: true });
     const disconnect = connect(stagePort, { live: true });
     session.parts = {
+      style,
       note: rootView.querySelector(".vit-notes"),
       now: speakerDocument.querySelector("main iframe"), next: speakerDocument.querySelector("aside iframe"),
       strokes: speakerDocument.createElementNS(svgNamespace, "svg"), strokeBounds: null,
@@ -127,6 +131,9 @@ export function createSpeaker({ connect, wireChrome, guard, typing, KEYS, onKey,
       send("point");
       if (trailMode !== "keep") return;
       if (event.type === "pointerdown" && event.button === 0 && (event.buttons & 1)) {
+        // The preview can move before its resize observer runs, including
+        // when a rebuild changes the layout of the speaker window.
+        fitStrokes();
         pen = event.pointerId;
         inkClicks.set(speakerDocument, { pointerId: pen, pointerType: event.pointerType });
         event.preventDefault();
@@ -193,6 +200,17 @@ export function createSpeaker({ connect, wireChrome, guard, typing, KEYS, onKey,
        settles the mirror once the move finishes or is overtaken. */
     deck.addEventListener("vit:move-begin", event => syncSpeaker(event.detail));
     deck.addEventListener("vit:move-here", () => syncSpeaker());
+    deck.addEventListener("vit:reload", () => {
+      if (!session.parts || session.speaker.closed) return;
+      syncDocument(session.parts.style);
+      syncSpeaker();
+      fitStrokes();
+      // Only the main window subscribes to Typst. The two same-origin
+      // previews follow their updated src even when its hash did not change.
+      for (const frame of [session.parts.now, session.parts.next]) {
+        frame.contentDocument?.dispatchEvent(new Event("vit:watch"));
+      }
+    });
     /* close it when the main window goes, so no window is left out of sync */
     addEventListener("pagehide", () => { if (session.speaker && !session.speaker.closed) session.speaker.close(); });
   };

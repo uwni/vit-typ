@@ -181,6 +181,7 @@ const resolvePdfLink = async () => {
 
 // Mount the same controls in both windows. Commands act on the shared
 // deck, while each window owns its dialogs, focus and keyboard handling.
+const about = () => `vit ${deck.dataset.version} build ${deck.dataset.build}`;
 const wireChrome = (windowDocument, target = windowDocument.body) => {
   const actions = {
     desk: () => { vit.mode = vit.mode === "desk" ? "present" : "desk"; },
@@ -196,7 +197,7 @@ const wireChrome = (windowDocument, target = windowDocument.body) => {
   const ui = mount(Chrome, { target, props: {
     speaker: windowDocument !== document, actions, remoteHelp: vit.pair?.help,
     pdf: localPdfUrl || (vitFrames.source?.kind === "local" && location.protocol !== "file:" ? "" : pdfLink()),
-    about: `vit ${deck.dataset.version} build ${deck.dataset.build}`,
+    about: about(),
     change(key, value) {
       DIALS[key].write(value);
       syncSettings();
@@ -363,6 +364,11 @@ const start = async () => {
   initializeLaser({ syncTools, syncSettings, updatePanels });
   initializeSplit();
   initializeSpeaker();
+  deck.addEventListener("vit:reload", () => {
+    applyTheme();
+    for (const { ui } of chromes) ui.updateDeck(pdfLink(), about());
+    updatePanels();
+  });
   vit.connect = connect;
   document.addEventListener("keydown", guard, true);
   document.addEventListener("keydown", onKey);

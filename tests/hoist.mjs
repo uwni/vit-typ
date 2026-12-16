@@ -2,7 +2,7 @@
    browser's pixels against the untouched SVG, independently of the Typst
    compiler and its packages: node tests/hoist.mjs. Each case is one frame:
    its regions are rows of the table hoist.js reads (`vitRegions`), and its
-   drawing is announced the way frames.js announces one (`vit:frame`). */
+   drawing is lifted with the same function frames.js uses. */
 import assert from "node:assert/strict";
 import { copyFileSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -114,10 +114,9 @@ const html = `<!doctype html><html><head><style>
   + svg(test, `lift-${index}`) + "</div>").join("")
   + `<script>window.originalRegions = [...document.querySelectorAll('.vit-page [data-typst-label]')];</script>`
   + `<script type="module">
-      import { initHoist } from "./hoist.js";
-      initHoist({ regions: ${JSON.stringify(table)}, plays: {} });
-      document.querySelectorAll('.vit-page').forEach((page, frame) =>
-        document.dispatchEvent(new CustomEvent('vit:frame', { detail: { frame } })));
+      import { createHoist } from "./hoist.js";
+      const hoist = createHoist({ regions: ${JSON.stringify(table)}, plays: {} });
+      document.querySelectorAll('.vit-page').forEach((page, frame) => hoist(page, frame));
       window.__hoistDone = true;
     </script></body></html>`;
 

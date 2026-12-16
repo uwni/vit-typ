@@ -11,13 +11,14 @@ export function pairing(vit, status, options = {}) {
 
   function connect(peer, fast) {
     const port = rtcPort(peer, fast), cache = new Map();
+    const key = label => `${vit.revision}/${label}`;
     let label;
     async function image(slot, index, step, target) {
-      const position = vit.label(index, step);
+      const position = key(vit.label(index, step));
       let data = cache.get(position);
       if (!data) {
         data = await preview(index, step);
-        if (label !== target) return;
+        if (!data || label !== target) return;
         cache.set(position, data);
         if (cache.size > 4) cache.delete(cache.keys().next().value);
       }
@@ -29,8 +30,10 @@ export function pairing(vit, status, options = {}) {
       receive: port.receive,
       send(message) {
         port.send(message);
-        if (message.type !== "state" || message.label === label) return;
-        label = message.label;
+        if (message.type !== "state") return;
+        const target = key(message.label);
+        if (target === label) return;
+        label = target;
         const { index, step, after } = message;
         const failed = error => console.warn("[vit remote] Thumbnail unavailable", error);
         image("now", index, step, label).catch(failed);

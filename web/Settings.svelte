@@ -13,13 +13,23 @@
   import Input from "./ui/Input.svelte";
 
   let { values, change, reset, clear, close } = $props();
+
+  // The slider writes a snapped value back on mount. Include an off-grid
+  // deck default so opening the panel never turns it into a user preference.
+  function stops(min, max, step, value) {
+    if (value >= min && value <= max && Math.round((value - min) * 100) % Math.round(step * 100) === 0) return step;
+    const ticks = Array.from({ length: Math.round((max - min) / step) + 1 }, (_, i) => +(min + i * step).toFixed(2));
+    return [...ticks, value];
+  }
 </script>
 
 {#snippet range(key, label, min, max, step, disabled = false)}
+  {@const value = values[key].value}
   <div class="vit-row">
     <span>{label}</span>
-    <Slider type="single" data-set={key} thumbLabel={label} {min} {max} {step} {disabled}
-      value={values[key].value} onValueChange={value => change(key, value)} />
+    <Slider type="single" data-set={key} thumbLabel={label} {disabled}
+      min={Math.min(min, value)} max={Math.max(max, value)} step={stops(min, max, step, value)}
+      {value} onValueChange={value => change(key, value)} />
     <output data-out={key}>{values[key].text}</output>
   </div>
 {/snippet}

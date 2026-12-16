@@ -1,9 +1,9 @@
-import {
-  plans, slides, stepCount, owed, arrived, at, stepOfFrame, reduced, scaledDuration,
-  defaultDuration, EASING, state
-} from "./model.js";
+export function createSteps(session, model, { announce, moveDone }) {
+  const { slides, frames, stepCount, manifest } = model;
+  const { reduced } = session;
+  const plans = [], owed = [], stepOfFrame = [];
+  const at = frame => stepOfFrame[frame] ?? 0;
 
-export function createSteps({ announce, moveDone }) {
   /* ── stepping ───────────────────────────────────────────────────────
      One step shows a different state of every drawing on the frame and hands
      the pair to tween, which animates node by node; stepping back plays the
@@ -47,7 +47,7 @@ export function createSteps({ announce, moveDone }) {
 
   const stepTo = (frame, step, instant) => {
     /* nothing to step yet: the frame is put at rest when it arrives (arrive) */
-    if (!arrived(frame)) return;
+    if (!frames.arrived(frame)) return;
     const plan = stepsOf(frame), from = at(frame);
     step = Math.max(0, Math.min(plan.count, step));
     if (step === from) return;
@@ -64,7 +64,7 @@ export function createSteps({ announce, moveDone }) {
       });
       if (oldIndex === newIndex || !live) continue;
       const timing = {
-        duration: scaledDuration(defaultDuration), delay: 0, iterations: 1, direction: "normal", easing: EASING,
+        duration: Math.round(manifest.duration / session.speed), delay: 0, iterations: 1, direction: "normal", easing: manifest.easing,
       };
       if (!mark.nodes) {
         mine = mine.concat(fade(frame, mark.states[oldIndex], mark.states[newIndex], null, null, timing));
@@ -87,11 +87,13 @@ export function createSteps({ announce, moveDone }) {
     }
     /* instant moves (landing, previews, thumbnails) are not "a step taken", so
        they say nothing; move() announces those */
-    if (!instant && frame === state.current) {
+    if (!instant && frame === model.current) {
       announce(true);
       const done = mine.map(animation => animation.finished.catch(() => { }));
-      if (done.length) Promise.all(done).then(() => moveDone(state.current));
-      else moveDone(state.current);
+      if (done.length) Promise.all(done).then(() => {
+        if (!frames.disposed) moveDone(model.current);
+      });
+      else moveDone(model.current);
     }
   };
 
@@ -128,15 +130,40 @@ export function createSteps({ announce, moveDone }) {
   const registerAnimations = frame => {
     const slide = slides[frame];
     runs[frame] = !!slide.querySelector('[data-typst-label="tween-play"], waapi-anim');
-    tracks[frame] = runs[frame] && !!slide.querySelector('[data-typst-label^="waapi-track:"]');
-    liveOfFrame[frame] = undefined;
+    for (const element of slide.querySelectorAll(".vit-follow")) {
+      const spec = element.vitFollow;
+      if (!spec) continue;
+      const path = slide.querySelector(`[data-typst-label="waapi-track:${CSS.escape(spec.follow)}"] path`);
+      if (!path) continue;
+      const role = spec.name ? `waapi:${spec.name}` : "waapi";
+      const run = waapi.follow(element, path, { ...spec, role });
+      (tracks[frame] ??= []).push(run.fit);
+      runs[frame] = true;
+    }
+  };
+  // Keep a playing drawing's clock across a rebuild. Step animations instead
+  // settle on the selected step, just as they do when navigating away.
+  const playing = frame => runs[frame] ? waapi.of(slides[frame]).filter(a => a.id !== STEP) : [];
+  const clocks = frame => {
+    const times = new Map();
+    for (const { id, currentTime } of playing(frame)) {
+      if (!times.has(id)) times.set(id, []);
+      times.get(id).push(currentTime);
+    }
+    return times;
+  };
+  const restoreClocks = (frame, times) => {
+    for (const animation of playing(frame)) {
+      const time = times.get(animation.id)?.shift();
+      if (time != null) animation.currentTime = time;
+    }
   };
   /* Only the active frame has a visible path to measure after layout. */
   const refit = () => {
-    if (tracks[state.current]) waapi.refit();
+    for (const fit of tracks[model.current] ?? []) fit();
   };
   const runAnimations = frame => {
-    const live = frame === state.current && !state.busy && state.mode !== "overview" && !reduced.matches;
+    const live = frame === model.current && !session.busy && session.mode !== "overview" && !reduced.matches;
     if (liveOfFrame[frame] === live) return;
     liveOfFrame[frame] = live;
     if (!runs[frame]) return;
@@ -148,5 +175,5 @@ export function createSteps({ announce, moveDone }) {
   /* A frame at rest is at its last step: a page we are not on shows its work
      finished, like a handout. Free for a frame with no steps, which is most. */
   const settle = frame => { if (stepCount(frame)) stepTo(frame, stepCount(frame), true); };
-  return { stepTo, settle, halt, runAnimations, registerAnimations, refit };
+  return { at, stepTo, settle, halt, runAnimations, registerAnimations, refit, clocks, restoreClocks };
 }

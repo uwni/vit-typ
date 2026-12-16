@@ -9,8 +9,8 @@ let syncTools, syncSettings, updatePanels;
 export function initializeLaser(controls) {
   ({ syncTools, syncSettings, updatePanels } = controls);
   findLaser();
-  findLaserLook();
-  findTrail();
+  loadLaserDefaults();
+  deck.addEventListener("vit:reload", loadLaserDefaults);
   initializeStrokes();
   document.addEventListener("pointermove", route);
   document.addEventListener("pointerdown", route);
@@ -216,12 +216,22 @@ const initializeStrokes = () => {
     endStroke(); strokeTarget = event.detail.index; showStrokes(strokeTarget);
   });
   deck.addEventListener("vit:move-here", endStroke);
+  deck.addEventListener("vit:reload", ({ detail: { pages } }) => {
+    endStroke();
+    const previous = [...strokePages];
+    strokePages.clear();
+    for (const [page, lines] of previous) {
+      const index = pages[Number(page) - 1];
+      if (index != null) strokePages.set(String(index + 1), lines);
+    }
+    strokeTarget = -1;
+    strokePage = null;
+  });
 };
 
 /* ── what the laser looks like ───────────────────────────────────────
    buildTokensCss() initializes the --vit-laser-* tokens from manifest.json;
-   findLaserLook() reads the deck's defaults once, and this module owns all
-   localStorage overrides for laser colour, size, trail duration, and mode. */
+   each revision supplies new defaults. Only user choices go to storage. */
 let laserInk = "", laserSize = 0, laserPixels = 0, laserTrail = 0;
 
 const applyLaser = () => {
@@ -240,29 +250,38 @@ const setLaserSize = value => { store("vit-size", +value); applyLaser(); };
 
 const resetLaser = () => {
   for (const key of ["vit-trail", "vit-trail-mode", "vit-ink", "vit-size"]) store(key, null);
-  setTrail(laserTrail);
+  applyTrail(laserTrail);
   setTrailMode("fade");
   applyLaser();
 };
 
-const findLaserLook = () => {
+const loadLaserDefaults = () => {
+  // Let the new stylesheet supply the defaults before applying preferences.
+  for (const token of ["--vit-laser-ink", "--vit-laser-size", "--vit-laser-hot", "--vit-laser"]) {
+    root.style.removeProperty(token);
+  }
   const css = getComputedStyle(root);
   laserInk = css.getPropertyValue("--vit-laser-ink").trim();
-  laserSize = parseFloat(css.getPropertyValue("--vit-laser-size")) || laserSize;
+  laserSize = parseFloat(css.getPropertyValue("--vit-laser-size"));
   laserTrail = parseFloat(css.getPropertyValue("--vit-laser-trail")) || 0;
   applyLaser();
-};
 
-const findTrail = () => {
-  segments = [...(document.querySelector(".vit-trail")?.children ?? [])];
+  clearTrail();
+  const trail = document.querySelector(".vit-trail");
+  const count = Math.max(64, Math.ceil(laserTrail / TRAIL_FRAME_MS));
+  while (segments.length < count) segments.push(trail.appendChild(document.createElementNS(svgNamespace, "path")));
+  while (segments.length > count) segments.pop().remove();
   const kept = parseInt(store("vit-trail"), 10);
-  setTrail(Number.isFinite(kept) ? kept : laserTrail);
+  applyTrail(Number.isFinite(kept) ? kept : laserTrail);
 };
 
-const setTrail = duration => {
+const applyTrail = duration => {
   trailDuration = Math.min(Math.max(Math.round(duration) || 0, 0), segments.length * TRAIL_FRAME_MS);
-  store("vit-trail", trailDuration);
   if (!trailDuration) clearTrail();
+};
+const setTrail = duration => {
+  applyTrail(duration);
+  store("vit-trail", trailDuration);
   syncSettings();
 };
 

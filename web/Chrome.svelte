@@ -25,6 +25,7 @@
   export const tools = $state({ count: "", mode: "desk", laser: false, fullscreen: false, remote: "idle" });
   let settings = $state.raw(null);
   export function updateSettings(values) { settings = values; }
+  export function updateDeck(link, info) { pdf = link; about = info; }
 
   const shortcuts = [
     ["→ ↓ PageDown Space Enter n j", "Next step, frame or page"],

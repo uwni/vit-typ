@@ -31,7 +31,7 @@ export function createConnector({ toggleBlack, setSpeed }) {
     };
     const sync = () => {
       const label = vit.label();
-      const key = [label, vit.mode, vit.speed, session.black, session.began, laserColor, laserPixels, lasing, trailMode].join("/");
+      const key = [vit.revision, label, vit.mode, vit.speed, session.black, session.began, laserColor, laserPixels, lasing, trailMode].join("/");
       if (last === key) return;
       last = key;
       const next = vit.after();

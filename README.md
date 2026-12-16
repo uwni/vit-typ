@@ -98,6 +98,19 @@ its notes are private. The toolbar looks for `index.pdf` beside `index.html`.
 Press **S** for the speaker view, or **R** to pair a phone ([remote control](#player--remote-control)
 is enabled by default).
 
+### Live editing
+
+For a standalone deck, open the local URL printed by Typst.
+
+```sh
+typst watch --root . --features bundle,html -f bundle \
+  --input player=standalone examples/tutorial.typ dist/preview
+```
+
+The tutorial uses `--input` to select the player. For your own deck,
+`standalone` is the default. Saving morphs matching marks in place and
+keeps the current step, mode and speaker window. Pass `--no-reload` to opt out.
+
 ## Quick start
 
 ```typst

@@ -1,5 +1,6 @@
 import { parseSanitizedSvg } from "./sanitize.js";
-import { assetPath, frameForHash } from "./source.js";
+import { assetPath } from "./source.js";
+import { createHoist } from "./hoist.js";
 
 /* ── the frames' drawings ─────────────────────────────────────────────
    In the browser a deck is a bundle described by manifest.json, with one SVG
@@ -12,8 +13,12 @@ import { assetPath, frameForHash } from "./source.js";
    drawings insert immediately; idle drawings insert during requestIdleCallback
    (with a 100 ms timeout) and never while a transition is in flight. */
 
-export function initFrames(manifest, source) {
-  const pages = [...document.querySelectorAll(".vit-page[data-src]")];
+export function createFrames(manifest, source, pages, onDraw) {
+  // Staging touches detached nodes only. Activation starts notifications and
+  // background work. Disposal releases outstanding callers and stops the queue.
+  let live = null, disposed = false;
+  const hoist = createHoist(manifest);
+  const startPlaying = new Map();
   const files = [], asked = [], wanted = [];
   const mounted = new Set(), saved = new Map();
   const arrived = frame => mounted.has(frame) || saved.has(frame);
@@ -38,10 +43,8 @@ export function initFrames(manifest, source) {
   let missing = pages.length, held = 0;
   const waiting = new Map(), everyone = [];
 
-  const opening = pages.length ? Math.min(frameForHash(manifest, location.hash), pages.length - 1) : 0;
-
   const nearest = test => {
-    const stage = window.vit?.index >= 0 ? window.vit.index : opening;
+    const stage = live.current;
     let found = -1, closest = Infinity;
     for (let frame = 0; frame < pages.length; frame++) {
       if (!test(frame)) continue;
@@ -51,26 +54,40 @@ export function initFrames(manifest, source) {
     return found;
   };
 
-  let sized = false;
   const size = page => {
     const box = page.querySelector(":scope > svg")?.getAttribute("viewBox");
     if (!box) return;
     const [, , width, height] = box.trim().split(/\s+/);
     document.getElementById("vit-style")?.prepend(`:root{--vit-width:${width};--vit-height:${height};}\n`);
-    sized = true;
   };
 
   const rename = (text, prefix) => text.replace(/( id="|href="#|url\(#)/g, (_, head) => head + prefix);
 
-  const insert = frame => {
+  const draw = (frame, file) => {
     const page = pages[frame];
-    page.prepend(parseSanitizedSvg(rename(files[frame], `f${frame}-`)));
-    files[frame] = undefined;
+    const drawing = parseSanitizedSvg(rename(file, `f${frame}-`));
+    const box = drawing.firstElementChild?.viewBox?.baseVal;
+    if (!(box?.width > 0 && box.height > 0)) throw new Error("Missing frame SVG or invalid viewBox");
+    page.prepend(drawing);
+    const play = hoist(page, frame, api);
+    onDraw(frame);
+    if (play) startPlaying.set(frame, play);
     mounted.add(frame);
-    held--;
     missing--;
-    if (!sized) size(page);
+  };
+  const announce = frame => {
+    startPlaying.get(frame)?.();
+    startPlaying.delete(frame);
+    live.arrive(frame);
     document.dispatchEvent(new CustomEvent("vit:frame", { detail: { frame } }));
+  };
+  const insert = frame => {
+    const file = files[frame];
+    files[frame] = undefined;
+    held--;
+    try { draw(frame, file); }
+    catch (error) { failed(error); return; }
+    announce(frame);
     for (const resolve of waiting.get(frame) ?? []) resolve();
     waiting.delete(frame);
     if (!missing) for (const resolve of everyone.splice(0)) resolve();
@@ -84,11 +101,12 @@ export function initFrames(manifest, source) {
     }, 1);
   let scheduled = false;
   const later = () => {
-    if (scheduled || !held) return;
+    if (disposed || scheduled || !held) return;
     scheduled = true;
     idle(deadline => {
+      if (disposed) return;
       scheduled = false;
-      if (window.vit?.moving) { setTimeout(later, 100); return; }
+      if (live.moving) { setTimeout(later, 100); return; }
       do {
         const frame = nearest(frame => files[frame] != null);
         if (frame < 0) break;
@@ -100,7 +118,7 @@ export function initFrames(manifest, source) {
 
   let reported = false;
   const failed = error => {
-    if (reported) return;
+    if (reported || disposed) return;
     reported = true;
     console.error(`[vit] a frame's drawing did not load (${error.message}). Check the bundle's frames and assets.`);
   };
@@ -114,6 +132,7 @@ export function initFrames(manifest, source) {
       assets.set(name, source.text(assetPath(name), { needed }).then(picture => {
         loaded.set(name, picture);
       }, error => {
+        if (!live) throw error;
         console.error(`[vit] a picture passed through did not load (${error.message})`);
       }));
     }
@@ -121,15 +140,18 @@ export function initFrames(manifest, source) {
   };
   const picturesOf = frame => manifest.pictures?.[String(frame)] ?? [];
 
+  const load = (frame, needed) => Promise.all([
+    source.text(pages[frame].dataset.src, { needed }),
+    ...picturesOf(frame).map(name => asset(name, needed)),
+  ]);
+
   const ask = (frame, needed) => {
     if (asked[frame]) return;
     asked[frame] = true;
     if (needed) urgent++; else rest++;
-    Promise.all([
-      source.text(pages[frame].dataset.src, { needed }),
-      ...picturesOf(frame).map(name => asset(name, needed)),
-    ])
+    load(frame, needed)
       .then(([file]) => {
+        if (disposed) return;
         files[frame] = file;
         held++;
         if (wanted[frame]) insert(frame);
@@ -141,7 +163,7 @@ export function initFrames(manifest, source) {
       });
   };
   const more = () => {
-    while (!urgent && rest < SOME) {
+    while (!disposed && !urgent && rest < SOME) {
       const frame = nearest(frame => !asked[frame]);
       if (frame < 0) return;
       ask(frame, false);
@@ -149,9 +171,9 @@ export function initFrames(manifest, source) {
   };
 
   const put = frame => {
-    if (!pages[frame]) return false;
+    if (!live || !pages[frame]) return false;
     if (arrived(frame)) { mount(frame); return true; }
-    if (files[frame] != null) { insert(frame); return true; }
+    if (files[frame] != null) { insert(frame); return arrived(frame); }
     wanted[frame] = true;
     ask(frame, true);
     return false;
@@ -160,20 +182,40 @@ export function initFrames(manifest, source) {
   const api = {
     source,
     local: source.localFiles,
+    get disposed() { return disposed; },
+    async stage(frame) {
+      if (disposed || arrived(frame)) return;
+      const [file] = await load(frame, true);
+      source.signal?.throwIfAborted();
+      draw(frame, file);
+      asked[frame] = true;
+    },
+    activate(frame, playback) {
+      live = playback;
+      size(pages[frame]);
+      for (const index of mounted) announce(index);
+      queueMicrotask(more);
+    },
+    dispose() {
+      disposed = true;
+      live = null;
+      source.cancel?.();
+      for (const callbacks of waiting.values()) for (const resolve of callbacks) resolve();
+      waiting.clear();
+      for (const resolve of everyone.splice(0)) resolve();
+    },
     arrived, put, retain,
-    need: frame => put(frame) ? Promise.resolve() : new Promise(resolve => {
+    need: frame => disposed || put(frame) ? Promise.resolve() : new Promise(resolve => {
       if (!waiting.has(frame)) waiting.set(frame, []);
       waiting.get(frame).push(resolve);
     }),
     async all() {
-      if (missing) await new Promise(resolve => everyone.push(resolve));
-      for (const frame of saved.keys()) mount(frame);
+      if (missing && !disposed) await new Promise(resolve => everyone.push(resolve));
+      if (!disposed) for (const frame of saved.keys()) mount(frame);
     },
     rename,
     parseSvg: parseSanitizedSvg,
     picture: name => loaded.get(name),
   };
-  window.vitFrames = api;
-  if (pages.length) ask(opening, true);
   return api;
 }

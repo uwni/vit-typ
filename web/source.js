@@ -7,7 +7,6 @@ import { DEFAULTS, finiteNumber, validEasing } from "./transitions.js";
 
 export const DEFAULT_PDF = "index.pdf";
 export const assetPath = name => "assets/" + name;
-export const flattenSteps = manifest => manifest.pages.flatMap(page => page.frames.map(frame => frame.steps || 0));
 export const resolvePdfPath = raw => (raw === "" ? DEFAULT_PDF : (raw ? normalizeRelPath(raw) : null));
 
 // Parse "#page" or "#page.pos" into 0-based { page, position } (null when absent/invalid).
@@ -21,9 +20,9 @@ export function parseHash(hash) {
 }
 
 // Resolve the opening frame index straight from manifest.json before runtime init.
-export function frameForHash(manifest, hash) {
+export function positionForHash(manifest, hash) {
   const parsed = parseHash(hash);
-  if (!parsed || !manifest.pages.length) return 0;
+  if (!parsed || !manifest.pages.length) return { frame: 0, at: 0 };
   const targetPage = Math.min(parsed.page, manifest.pages.length - 1);
   let base = 0;
   for (let i = 0; i < targetPage; i++) base += manifest.pages[i].frames.length;
@@ -31,11 +30,13 @@ export function frameForHash(manifest, hash) {
   let offset = parsed.position;
   for (let i = 0; i < frames.length; i++) {
     const span = (frames[i].steps || 0) + 1;
-    if (offset < span || i === frames.length - 1) return base + i;
+    if (offset < span || i === frames.length - 1) return { frame: base + i, at: Math.min(offset, span - 1) };
     offset -= span;
   }
-  return base;
+  return { frame: base, at: 0 };
 }
+
+export const frameForHash = (manifest, hash) => positionForHash(manifest, hash).frame;
 
 export function parseManifest(raw) {
   const data = typeof raw === "string" ? JSON.parse(raw) : raw;
@@ -54,6 +55,9 @@ export function parseManifest(raw) {
       };
     }) : [],
   }));
+  if (!pages.length || pages.some(page => !page.frames.length)) {
+    throw new Error("The deck has an empty page or no slides.");
+  }
   const notes = data.notes ? normalizeRelPath(data.notes) : null;
   const remote = data.remote === true;
   return {
@@ -131,20 +135,24 @@ export function resolveHttpBase() {
   return new URL("./", location.href);
 }
 
-export function createHttpSource(baseURL) {
+export function createHttpSource(baseURL, { cache } = {}) {
   const base = new URL(baseURL);
+  const controller = new AbortController();
+  const { signal } = controller;
   let cachedManifest;
   const fetchText = async (path, needed = false) => {
     const safe = normalizeRelPath(path);
     if (!safe) throw new Error(`Invalid relative path: ${path}`);
     const target = new URL(safe, base);
-    const response = await fetch(target.href, { priority: needed ? "high" : "low" });
+    const response = await fetch(target.href, { priority: needed ? "high" : "low", cache, signal });
     if (!response.ok) throw new Error(`${safe}: ${response.status} ${response.statusText}`);
     return response.text();
   };
   return {
     kind: "http",
     baseURL: base,
+    signal,
+    cancel: () => controller.abort(),
     manifest() {
       return (cachedManifest ??= fetchText("manifest.json", true).then(parseManifest));
     },

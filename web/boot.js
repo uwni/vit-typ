@@ -1,17 +1,18 @@
 // Unified player bootstrap for Standalone (typst c) and Hosted Web deployments.
 // Resolves the deck Source (HTTP / ?src= / file:// / Hosted drag-and-drop /
 // speaker mirror), loads manifest.json (+ optional notes.html), synthesizes the
-// deck DOM and safe View Transition stylesheet, then starts frames, hoist,
-// remote entry hook, and runtime.
-import { buildRulesCss, buildTokensCss, DEFAULTS, TRAIL_FRAME_MS } from "./transitions.js";
+// deck DOM and safe View Transition stylesheet, then starts the player and remote controls.
+import { buildRulesCss, buildTokensCss } from "./transitions.js";
 import { parseNotesDocument } from "./sanitize.js";
 import { filesFromInput } from "./local.js";
 import {
-  createHttpSource, createLocalSource, createMirrorSource, flattenSteps, parseSrcUrl, resolveHttpBase
+  createHttpSource, createLocalSource, createMirrorSource, positionForHash, parseSrcUrl, resolveHttpBase
 } from "./source.js";
-import { initFrames } from "./frames.js";
-import { initHoist } from "./hoist.js";
-import { initRuntime } from "./runtime.js";
+import { createFrames } from "./frames.js";
+import { watch } from "./watch.js";
+import { createRuntime } from "./runtime.js";
+import { createModel } from "./runtime/model.js";
+import { nameMarks } from "./runtime/marks.js";
 import { initRemoteEntry } from "./remote/entry.js";
 
 const SVG_NS = "http://www.w3.org/2000/svg";
@@ -29,113 +30,125 @@ const el = (tag, attrs = {}, text) => {
   return node;
 };
 
-let baseCssCache = null;
-function applyStylesheet(manifest, notesCss = "") {
-  let style = document.getElementById("vit-style");
-  if (!style) {
-    style = document.head.appendChild(document.createElement("style"));
-    style.id = "vit-style";
-  }
-  if (baseCssCache === null) baseCssCache = style.textContent;
-  style.textContent = buildTokensCss(manifest) + baseCssCache + buildRulesCss(manifest.rules) + notesCss;
-}
-
 function resolveControllerUrl(manifest) {
   return __VIT_HOSTED__ && manifest.remote
     ? new URL("remote/", new URL("./", location.href)).href
     : null;
 }
 
-function hydrateDeckDom(manifest, mirror, controller) {
-  document.title = manifest.title || "vit";
-  const allSteps = flattenSteps(manifest);
-  const deckAttrs = {
-    class: "vit-deck",
-    "data-steps": allSteps.join(" "),
-    "data-duration": String(manifest.duration),
-    "data-easing": manifest.easing.join(" "),
-    "data-theme": manifest.theme,
-    "data-version": manifest.version,
-    "data-build": manifest.build,
-  };
-  if (controller) deckAttrs["data-controller"] = controller;
-  if (manifest.pdf !== null) deckAttrs["data-pdf"] = manifest.pdf;
-
-  const deck = el("div", deckAttrs);
-  for (const page of manifest.pages) {
-    const group = el("div", { class: "vit-group" });
-    for (const frame of page.frames) {
-      const section = el("section", {
-        class: "vit-slide",
-        ...(frame.transition ? { "data-transition": frame.transition } : {}),
-      });
-      section.append(el("div", { class: "vit-page", "data-src": frame.src }));
-      group.append(section);
-    }
-    deck.append(group);
-  }
-  deck.append(el("div", { class: "vit-reach" }));
-
+// The pane, deck and rail are session event targets. Only their contents
+// and the attributes owned by the manifest change between builds.
+function createShell(mirror) {
+  const style = document.getElementById("vit-style") ?? document.head.appendChild(el("style", { id: "vit-style" }));
+  const baseCss = style.textContent;
   const pane = el("div", { class: "vit-pane" });
-  pane.append(svgEl("svg", { class: "vit-plate", "aria-hidden": "true" }), deck);
-
+  const deck = el("div", { class: "vit-deck" });
+  const plate = svgEl("svg", { class: "vit-plate", "aria-hidden": "true" });
+  const rail = mirror ? null : el("div", { class: "vit-rail" });
+  pane.append(plate, deck);
   const nodes = [pane];
-  if (!mirror) {
-    const rail = el("div", { class: "vit-rail" });
-    manifest.pages.forEach((page, index) => {
-      const thumb = el("div", { class: "vit-thumb" });
-      const cap = el("div", { class: "vit-cap" });
-      cap.append(el("b", {}, String(index + 1)), el("span", {}, page.title));
-      thumb.append(cap, svgEl("svg", { class: "vit-stand", "aria-hidden": "true" }));
-      const positions = page.frames.reduce((sum, frame) => sum + (frame.steps || 0) + 1, 0);
-      if (positions >= 2) {
-        const dots = el("div", { class: "vit-dots" });
-        for (let p = 0; p < positions; p++) dots.append(el("i", { title: `Step ${p + 1}` }));
-        thumb.append(dots);
-      }
-      rail.append(thumb);
-    });
-    const trail = svgEl("svg", { class: "vit-trail", "aria-hidden": "true" });
-    const segments = Math.max(64, Math.ceil((manifest.laser?.trail ?? DEFAULTS.laser.trail) / TRAIL_FRAME_MS));
-    for (let i = 0; i < segments; i++) trail.append(svgEl("path"));
+  if (rail) {
     nodes.push(
       rail,
       el("div", { class: "vit-grip", "data-grip": "rail", role: "separator", "aria-orientation": "vertical" }),
       el("div", { class: "vit-grip", "data-grip": "notes", role: "separator", "aria-orientation": "horizontal" }),
       el("div", { class: "vit-notes" }),
-      trail,
+      svgEl("svg", { class: "vit-trail", "aria-hidden": "true" }),
       svgEl("svg", { class: "vit-strokes", "aria-hidden": "true" }),
       el("div", { class: "vit-laser" }),
     );
   }
   document.body.prepend(...nodes);
+
+  function install({ manifest, steps, groups, css, frames }) {
+    document.title = manifest.title || "vit";
+    window.vitManifest = manifest;
+    window.vitMarks = manifest.marks;
+    window.vitRegions = manifest.regions;
+    window.vitPictures = manifest.pictures;
+    window.vitFrames = frames;
+    style.textContent = buildTokensCss(manifest) + baseCss + buildRulesCss(manifest.rules) + css;
+
+    const attributes = {
+      steps: steps.join(" "), duration: manifest.duration, easing: manifest.easing.join(" "),
+      theme: manifest.theme, version: manifest.version, build: manifest.build,
+      controller: resolveControllerUrl(manifest), pdf: manifest.pdf,
+    };
+    for (const [key, value] of Object.entries(attributes)) {
+      if (value == null) delete deck.dataset[key];
+      else deck.dataset[key] = value;
+    }
+    deck.replaceChildren(...groups.map(group => group.element), el("div", { class: "vit-reach" }));
+    rail?.replaceChildren(...groups.map(group => group.thumbnail));
+    plate.replaceChildren();
+    delete plate.dataset.shows;
+  }
+  return { mirror, deck, plate, rail, install };
+}
+
+function buildContent(model, mirror) {
+  const slides = [], pages = [];
+  for (const group of model.groups) {
+    const page = model.manifest.pages[group.index];
+    group.element = el("div", { class: "vit-group" });
+    for (const frame of page.frames) {
+      const slide = el("section", { class: "vit-slide", "data-transition": frame.transition });
+      const drawing = el("div", { class: "vit-page", "data-src": frame.src });
+      slide.append(drawing);
+      group.element.append(slide);
+      slides.push(slide);
+      pages.push(drawing);
+    }
+    if (mirror) continue;
+    const cap = el("div", { class: "vit-cap" });
+    cap.append(el("b", {}, String(group.index + 1)), el("span", {}, page.title));
+    group.thumbnail = el("div", { class: "vit-thumb" });
+    group.stand = svgEl("svg", { class: "vit-stand", "aria-hidden": "true" });
+    group.thumbnail.append(cap, group.stand);
+    if (group.positions.length > 1) {
+      const dots = group.strip = el("div", { class: "vit-dots" });
+      group.dots = group.positions.map((_, i) => el("i", { title: `Step ${i + 1}` }));
+      dots.append(...group.dots);
+      group.thumbnail.append(dots);
+    }
+  }
+  return { slides, pages };
+}
+
+async function prepare(source, mirror, onNotesError) {
+  const manifest = await source.manifest();
+  let notes = new Map(), css = "", html;
+  if (manifest.notes && !mirror) {
+    try {
+      html = await source.text(manifest.notes, { needed: true });
+      ({ notes, css } = parseNotesDocument(html));
+    } catch (error) {
+      if (!onNotesError) throw error;
+      onNotesError(error);
+    }
+  }
+  const model = createModel(manifest, notes);
+  const { slides, pages } = buildContent(model, mirror);
+  const frames = createFrames(manifest, source, pages, frame => nameMarks(slides[frame], manifest.marks));
+  return { revision: { ...model, slides, frames, css }, html };
 }
 
 async function launchWithSource(source, mirror) {
-  const manifest = await source.manifest();
-  let notesMap = new Map(), notesCss = "";
-  if (manifest.notes && !mirror) {
-    try {
-      ({ notes: notesMap, css: notesCss } = parseNotesDocument(await source.text(manifest.notes, { needed: true })));
-    } catch (error) {
-      console.error(`[vit] speaker notes did not load (${error.message})`);
-    }
-  }
-  window.vitManifest = manifest;
-  window.vitMarks = manifest.marks;
-  window.vitRegions = manifest.regions;
-  window.vitPictures = manifest.pictures;
-  applyStylesheet(manifest, notesCss);
-  const controller = resolveControllerUrl(manifest);
-  hydrateDeckDom(manifest, mirror, controller);
-  initFrames(manifest, source);
-  initHoist(manifest);
-  const remoteConfig = !mirror && manifest.remote
-    ? { controllerURL: controller, offline: !__VIT_HOSTED__ }
-    : null;
-  initRuntime(manifest, notesMap, vit => {
-    if (remoteConfig) initRemoteEntry(vit, remoteConfig);
+  // On first open a deck can still play without its optional notes. A watch
+  // update with missing notes leaves the complete previous revision in place.
+  const { revision, html } = await prepare(source, mirror, error => {
+    console.error(`[vit] speaker notes did not load (${error.message})`);
   });
+  const landing = positionForHash(revision.manifest, location.hash);
+  await revision.frames.stage(landing.frame);
+  if (document.readyState !== "complete") await new Promise(resolve => addEventListener("load", resolve, { once: true }));
+
+  const runtime = createRuntime(createShell(mirror));
+  runtime.mount(revision, landing);
+  const vit = window.vit = runtime.vit;
+  if (!mirror && revision.manifest.remote) initRemoteEntry(vit, { controllerURL: vit.deck.dataset.controller, offline: !__VIT_HOSTED__ });
+  if (!__VIT_HOSTED__ && source.kind === "http") watch(runtime, source, mirror, html, prepare);
+  document.dispatchEvent(new CustomEvent("vit:ready", { detail: vit }));
 }
 
 function registerPwa() {

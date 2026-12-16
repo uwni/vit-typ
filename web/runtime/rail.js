@@ -1,9 +1,6 @@
-import {
-  state, groupOfFrame, groups, groupCount, rail, atDesk, presenting, slides, at,
-  positionIndex
-} from "./model.js";
-
-export function createRail(stepTo) {
+export function createRail(session, model, { at, stepTo }) {
+  const { rail } = session;
+  const { groupOfFrame, groups, slides, frames, positionIndex } = model;
   /* ── the rail ─────────────────────────────────────────────────────────
      Beside the deck, never inside it: a page is one group in the deck and one
      thumbnail in the rail, and neither ever moves. What the thumbnail shows is
@@ -11,22 +8,22 @@ export function createRail(stepTo) {
      rendered once, and pointing it somewhere else is one attribute. */
   const visibleThumbnails = new Set(), warmThumbnails = new Set();
   let railCurrent = null, railPeek = null, railMode = null, thumbnailObserver = null;
-  const thumbnailFrame = group => state.peeked && groupOfFrame[state.peeked.frame] === group.index
-    ? state.peeked.frame : groupOfFrame[state.current] === group.index ? state.current : group.to - 1;
+  const thumbnailFrame = group => model.peeked && groupOfFrame[model.peeked.frame] === group.index
+    ? model.peeked.frame : groupOfFrame[model.current] === group.index ? model.current : group.to - 1;
   const ensureThumbnail = (groupIndex, frame) => {
     const group = groups[groupIndex];
     point(group.stand, frame ?? thumbnailFrame(group));
     return group.stand;
   };
   const warmThumbnail = group => {
-    for (let index = Math.max(0, group.index - 1); index <= Math.min(groupCount - 1, group.index + 1); index++) {
+    for (let index = Math.max(0, group.index - 1); index <= Math.min(groups.length - 1, group.index + 1); index++) {
       warmThumbnails.add(groups[index]);
     }
   };
   const syncThumbnail = (group, now) => {
     if (!group.thumbnail) return;
-    const here = group.index === groupOfFrame[state.current];
-    const preview = state.peeked && group.index === groupOfFrame[state.peeked.frame];
+    const here = group.index === groupOfFrame[model.current];
+    const preview = model.peeked && group.index === groupOfFrame[model.peeked.frame];
     point(group.stand, thumbnailFrame(group));
     group.thumbnail.classList.toggle("is-here", here);
     // Off-screen dots catch up when their thumbnail enters the warm set.
@@ -34,7 +31,7 @@ export function createRail(stepTo) {
       const position = group.positions[index];
       dot.classList.toggle("is-on", position.index <= now);
       dot.classList.toggle("is-now", position.index === now);
-      dot.classList.toggle("is-peek", !!preview && position.frame === state.peeked.frame && position.at === state.peeked.at);
+      dot.classList.toggle("is-peek", !!preview && position.frame === model.peeked.frame && position.at === model.peeked.at);
     });
   };
   const primeThumbnails = () => {
@@ -43,11 +40,11 @@ export function createRail(stepTo) {
       for (const group of groups) if (group.thumbnail) visibleThumbnails.add(group);
       return;
     }
-    const bounds = rail.getBoundingClientRect();
-    const left = Math.max(-240, atDesk() ? bounds.left : -240);
-    const right = Math.min(innerWidth + 240, atDesk() ? bounds.right : innerWidth + 240);
-    const top = Math.max(-240, atDesk() ? bounds.top : -240);
-    const bottom = Math.min(innerHeight + 240, atDesk() ? bounds.bottom : innerHeight + 240);
+    const bounds = rail.getBoundingClientRect(), desk = session.mode === "desk";
+    const left = Math.max(-240, desk ? bounds.left : -240);
+    const right = Math.min(innerWidth + 240, desk ? bounds.right : innerWidth + 240);
+    const top = Math.max(-240, desk ? bounds.top : -240);
+    const bottom = Math.min(innerHeight + 240, desk ? bounds.bottom : innerHeight + 240);
     // Read the newly arranged rail once on mode entry, before any thumbnails
     // are changed. Thereafter scrolling is reported by IntersectionObserver.
     for (const group of groups) {
@@ -57,8 +54,9 @@ export function createRail(stepTo) {
       }
     }
   };
-  const initializeThumbnails = () => {
+  const mount = () => {
     if (!rail) return;
+    bindDots();
     if (typeof IntersectionObserver !== "function") {
       for (const group of groups) if (group.thumbnail) visibleThumbnails.add(group);
       return;
@@ -68,12 +66,13 @@ export function createRail(stepTo) {
     // In the overview the rail grows with the document, so rooting at the rail
     // itself would incorrectly treat every page as visible.
     thumbnailObserver = new IntersectionObserver(entries => {
+      if (frames.disposed) return;
       for (const entry of entries) {
         const group = owners.get(entry.target);
         if (entry.isIntersecting) visibleThumbnails.add(group);
         else visibleThumbnails.delete(group);
       }
-      if (!presenting() && state.current >= 0) syncRail();
+      if (session.mode !== "present") syncRail();
     }, { root: null, rootMargin: "240px", threshold: 0 });
     for (const group of groups) {
       if (!group.thumbnail) continue;
@@ -111,7 +110,7 @@ export function createRail(stepTo) {
     if (!stand || !slides[frame]) return;
     /* the picture is the frame's drawing: put in now if its file has come,
        asked for ahead of the rest and drawn when it arrives (arrive) if not */
-    if (!vitFrames.put(frame)) return;
+    if (!frames.put(frame)) return;
     const shows = `${frame}:${pointVersions[frame] ?? 0}`;
     if (stand.dataset.shows === shows) return;
     let drawing = pointFrames.get(frame);
@@ -144,12 +143,12 @@ export function createRail(stepTo) {
      thumbnail; null restores. The step is the frame's own state, so it is
      moved for the preview and moved back on leave; syncRail shows it. */
   const unpeek = () => {
-    if (state.peeked) stepTo(state.peeked.frame, state.peeked.was, true);
-    state.peeked = null;
+    if (model.peeked) stepTo(model.peeked.frame, model.peeked.was, true);
+    model.peeked = null;
   };
   const peek = (frame, step) => {
     unpeek();
-    if (frame != null) { state.peeked = { frame, was: at(frame), at: step }; stepTo(frame, step, true); }
+    if (frame != null) { model.peeked = { frame, was: at(frame), at: step }; stepTo(frame, step, true); }
     syncRail();
   };
 
@@ -163,17 +162,17 @@ export function createRail(stepTo) {
      move, so the rail does not jump. Hovering a dot passes neither: a preview
      must leave the rail where the reader put it. */
   const syncRail = (scroll = false) => {
-    if (!rail || state.current < 0) return;
-    const selected = groups[groupOfFrame[state.current]];
-    const preview = state.peeked ? groups[groupOfFrame[state.peeked.frame]] : null;
+    if (!rail) return;
+    const selected = groups[groupOfFrame[model.current]];
+    const preview = model.peeked ? groups[groupOfFrame[model.peeked.frame]] : null;
     const previous = railCurrent, previousPreview = railPeek;
-    const changing = railMode !== state.mode;
+    const changing = railMode !== session.mode;
     railCurrent = selected;
     railPeek = preview;
-    railMode = state.mode;
+    railMode = session.mode;
     if (previous !== selected) previous?.thumbnail?.classList.remove("is-here");
     selected.thumbnail?.classList.add("is-here");
-    if (presenting()) return;
+    if (session.mode === "present") return;
     if (scroll) selected.thumbnail?.scrollIntoView({ block: scroll === "center" ? "center" : "nearest" });
     // A mode change must have its pictures before its first paint, even if the
     // observer has not delivered an entry yet. Ordinary moves use its set.
@@ -184,7 +183,7 @@ export function createRail(stepTo) {
     if (preview) warmThumbnail(preview);
     if (previous) warmThumbnails.add(previous);
     if (previousPreview) warmThumbnails.add(previousPreview);
-    const now = positionIndex(state.current);
+    const now = positionIndex(model.current, at(model.current));
     for (const group of warmThumbnails) syncThumbnail(group, now);
   };
 
@@ -192,20 +191,17 @@ export function createRail(stepTo) {
      nth position. A caption too wide for the rail is clipped to an ellipsis and
      left at that: a tooltip would have to repeat the text the browser laid out,
      which only the browser knows. */
-  const readDots = () => {
+  const bindDots = () => {
     for (const group of groups) {
-      const strip = group.thumbnail?.querySelector(".vit-dots");
-      if (!strip) continue;
-      group.dots = [...strip.children];
+      if (!group.dots) continue;
       group.dots.forEach((dot, dotIndex) => {
         const position = group.positions[dotIndex];
-        if (!position) return;
         dot.vitPosition = position;
         /* hovering swaps the thumbnail to that step, so there is no need to open
            the page to see which step is which */
         dot.addEventListener("pointerenter", () => peek(position.frame, position.at));
       });
-      strip.addEventListener("pointerleave", () => peek(null));
+      group.strip.addEventListener("pointerleave", () => peek(null));
     }
   };
 
@@ -217,7 +213,11 @@ export function createRail(stepTo) {
     if (forMode !== "overview") return groups[groupIndex].element;
     // The transition's target is known synchronously; it must not wait for an
     // observer, including when a dot chose a frame of another page.
-    return ensureThumbnail(groupIndex, groupOfFrame[state.want] === groupIndex ? state.want : undefined);
+    return ensureThumbnail(groupIndex, groupOfFrame[model.want] === groupIndex ? model.want : undefined);
   };
-  return { face, unpeek, syncRail, point, readDots, initializeThumbnails, invalidatePoint };
+  const dispose = () => {
+    thumbnailObserver?.disconnect();
+    thumbnailObserver?.takeRecords();
+  };
+  return { face, unpeek, syncRail, point, mount, dispose, invalidatePoint };
 }

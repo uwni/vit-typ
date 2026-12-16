@@ -1,7 +1,9 @@
 // A static thumbnail, like the rail. Put each lifted region back in page
 // coordinates and select the requested step on the copy, never on stage.
 export async function preview(index, step) {
-  await window.vitFrames.need(index);
+  const frames = window.vitFrames;
+  await frames.need(index);
+  if (frames.disposed) return;
   const page = window.vit.deck.querySelectorAll(".vit-page")[index];
   const svg = page.querySelector(":scope > svg").cloneNode(true);
   for (const mark of page.querySelectorAll("[data-vit-at]")) {

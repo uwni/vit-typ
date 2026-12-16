@@ -138,7 +138,7 @@ export async function checkDrawings({ page, address, model, frameCount, drawings
   /* Asking for a frame's animations brings the whole document's style up to
      date, so a move asks only the two frames it is between, and only one
      with something in it that runs by itself (a playing drawing, a
-     `waapi-anim`) or steps of its own to cut short: a move onto such a frame
+     `waapi-anim` or a path follower) or steps of its own to cut short: a move onto such a frame
      asks, a move between two frames with neither asks nothing. */
   if (applicable(frameCount > 1, [
     "navigation enumerates animations only on the old and new frames",
@@ -148,7 +148,7 @@ export async function checkDrawings({ page, address, model, frameCount, drawings
       window.vit.mode = 'present'; await window.__settle(400);
       await vitFrames.all();
       const slides = [...vit.deck.querySelectorAll('.vit-slide')];
-      const runs = slides.map(slide => !!slide.querySelector('[data-typst-label="tween-play"], waapi-anim'));
+      const runs = slides.map(slide => !!slide.querySelector('[data-typst-label="tween-play"], waapi-anim, .vit-follow'));
       const steps = (vit.deck.dataset.steps || '').split(' ').filter(Boolean).map(Number);
       const quiet = frame => !runs[frame] && !steps[frame];
       const onto = runs.findIndex((run, frame) => frame > 0 && run);

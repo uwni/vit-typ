@@ -5,11 +5,16 @@ For maintainers changing the browser code, run `npm install` and
 `typst/web/`, the release package under `dist/<version>/`, the deployable hosted
 web app under `dist/web/` (`npm run build:web` builds it alone without Typst),
 and regenerates `docs/api.pdf`. Use `npm run watch` while editing.
-Typst users only run `typst compile`; the frontend toolchain stays a
+Deck authors use `typst compile` or [`typst watch`](../README.md#live-editing). The frontend toolchain stays a
 maintainer build step and ships nothing into the package but `typst/web/`.
 Recompile the tutorial with the [commands in the README](../README.md#use) to update the live demo.
 The package build uses the precompiled QR reader. Only rebuilding that
 reader requires a C++ toolchain. See `web/remote/qr/README.md` in the checkout.
+
+`npm run test:watch` builds a temporary package, starts Typst's bundle server
+and edits a deck while Chrome is presenting it. It checks morphs, navigation
+during edits, speaker previews, animation clocks, preference overrides,
+superseded captures and recovery after compilation or frame errors.
 
 `npm run test:remote` first replays synthetic motion at 30, 60 and 120 Hz.
 It builds the package from source in a temporary directory and compares
@@ -38,7 +43,8 @@ typst/player.typ    player and deck: emits manifest.json, notes.html, frames/, a
 typst/collect.typ   frame metadata, region placement, and transition rules collected for manifest.json
 typst/web/          prebuilt standalone player (index.html, lazy remote.js, and unminified deck.css for knob validation)
 web/build.mjs       dual-target Vite build: typst/web/ (standalone) and dist/web/ (hosted player + /remote/ PWA)
-web/boot.js         unified player bootstrap: loads manifest.json + notes.html, synthesizes DOM/CSS, starts runtime
+web/boot.js         persistent player shell and detached preparation of each deck revision
+web/watch.js        standalone Typst event stream, page matching and refresh scheduling
 web/source.js       HTTP (?src=) and local File/mirror sources, manifest parsing, and hash/path helpers
 web/transitions.js  manifest defaults, laser data-URL builder, and safe View Transition CSS generation
 web/sanitize.js     inert <template> sanitizer for SVGs and notes.html documents
@@ -48,7 +54,7 @@ web/Chrome.svelte   toolbar and keyboard shortcuts for the main and speaker wind
 web/Settings.svelte player settings for both windows
 web/Folder.svelte   local deck folder picker and hosted ?src= / drag-and-drop empty state
 web/local.js        local folder selection (input, drop, FS Access API) and speaker mirror MessageChannel
-web/frames.js       puts the frames' drawings into the page: opening frame (including #page.pos) first, needed ones immediately, rest nearest-first while idle; window.vitFrames and vit:frame
+web/frames.js       stage, activate and dispose each revision's drawing queue, load nearby frames while idle
 web/hoist.js        as each drawing comes in, creates region elements from manifest.regions and moves each group out of the page SVG: measures nothing
 web/effects.css     static base View Transition effect rules (imported by deck.css)
 web/layout.css      frame geometry, desk, overview, rail and notes
@@ -57,8 +63,8 @@ web/Presenter.svelte shared speaker and remote controls
 web/presenter.js    presenter lifecycle and window transport
 web/ui/             shadcn-svelte components and scoped theme
 web/remote/         pairing entry point, protocol constants, AES-GCM signaling client, remote PWA, WebRTC transport, motion input and QR reader
-web/runtime.js      navigation, rendering, transitions and window.vit
-web/runtime/        model, marks, steps, input and thumbnails
+web/runtime.js      session, revision handoff, navigation, rendering and window.vit
+web/runtime/        model, transition lifecycle, marks, steps, input and thumbnails
 web/chrome.js       per-window controls, preferences and shortcuts
 web/chrome/         session, laser, speaker, presenter connections and desk grips
 signal/core.js      platform-agnostic in-memory signaling core (/api/signal/* routing, room TTL, single-write lock)

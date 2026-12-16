@@ -1,48 +1,44 @@
-import {
-  root
-} from "./model.js";
+/* ── the same key several times on one page ─────────────────────────
+   A name pairs with exactly one counterpart, so "one becomes three" has to
+   be cloned on the smaller side: copy the single one twice in place and name
+   all three, and three copies leaving one spot for three destinations reads
+   as a split. The reverse is a merge. What is cloned is the placed region,
+   whose <use> references resolve against the document's own <defs>. */
 
-export function createMarks(invalidatePoint) {
-  /* ── the same key several times on one page ─────────────────────────
-     A name pairs with exactly one counterpart, so "one becomes three" has to
-     be cloned on the smaller side: copy the single one twice in place and name
-     all three, and three copies leaving one spot for three destinations reads
-     as a split. The reverse is a merge. What is cloned is the placed region,
-     whose <use> references resolve against the document's own <defs>. */
+const marksOf = slide => {
+  const byKey = new Map();
+  for (const mark of slide.querySelectorAll(".vit-mark[data-vit-key]")) {
+    byKey.set(mark.dataset.vitKey, [...(byKey.get(mark.dataset.vitKey) ?? []), mark]);
+  }
+  return byKey;
+};
 
-  const marksOf = slide => {
-    const byKey = new Map();
-    for (const mark of slide.querySelectorAll(".vit-mark[data-vit-key]")) {
-      byKey.set(mark.dataset.vitKey, [...(byKey.get(mark.dataset.vitKey) ?? []), mark]);
-    }
-    return byKey;
-  };
+/* ── names ──────────────────────────────────────────────────────────
+   m-<key>-<n>, n the occurrence of the key on its frame (the Typst side
+   writes the key, and asserts what it may contain). A mark is a box of its
+   own from the moment its frame's drawing is in, so naming is all a frame
+   needs, given once, after hoisting, before capture; spread() renames for
+   one transition and restores. A name is what the browser pairs on, and only
+   one writer may have it while a transition runs: soloize() writes "none"
+   over the unpaired ones for the length of one, and a second writer would
+   undo that. */
+const nameOf = (key, occurrence) => `m-${key}-${occurrence + 1}`;
+/* A name each, and whatever its object declared: the pair of effects and the
+   names of its settings, as the Typst side wrote them into the manifest. A mark
+   that morphs carries them too. Its effects then match no animation rule
+   (those want the side, vit-only-new or vit-only-old, which soloize puts in
+   front of vit-mo), while the settings still reach its images. */
+export const nameMarks = (slide, table) => {
+  for (const [key, marks] of marksOf(slide)) {
+    const own = table[key];
+    marks.forEach((mark, occurrence) => {
+      mark.style.viewTransitionName = nameOf(key, occurrence);
+      if (own?.transition) mark.style.viewTransitionClass = `vit-mo ${own.transition}`;
+    });
+  }
+};
 
-  /* ── names ──────────────────────────────────────────────────────────
-     m-<key>-<n>, n the occurrence of the key on its frame (the Typst side
-     writes the key, and asserts what it may contain). A mark is a box of its
-     own from the moment its frame's drawing is in, so naming is all a frame
-     needs, given once, as the drawing arrives (arrive); spread() renames for
-     one transition and restores. A name is what the browser pairs on, and only
-     one writer may have it while a transition runs: soloize() writes "none"
-     over the unpaired ones for the length of one, and a second writer would
-     undo that. */
-  const nameOf = (key, occurrence) => `m-${key}-${occurrence + 1}`;
-  /* A name each, and whatever its object declared: the pair of effects and the
-     names of its settings, as the Typst side wrote them into vitMarks. A mark
-     that morphs carries them too. Its effects then match no animation rule
-     (those want the side, vit-only-new or vit-only-old, which soloize puts in
-     front of vit-mo), while the settings still reach its images. */
-  const nameMarks = slide => {
-    for (const [key, marks] of marksOf(slide)) {
-      const own = vitMarks[key];
-      marks.forEach((mark, occurrence) => {
-        mark.style.viewTransitionName = nameOf(key, occurrence);
-        if (own?.transition) mark.style.viewTransitionClass = `vit-mo ${own.transition}`;
-      });
-    }
-  };
-
+export function createMorph(deck, invalidatePoint) {
   /* Spread `elements` over `count` names: the name for an occurrence takes
      source floor(occurrence * sourceCount / count); a source taken a second
      time is cloned in place. Everything touched is recorded and restored after
@@ -86,22 +82,23 @@ export function createMarks(invalidatePoint) {
      an animation on an image that does not exist is never torn down. One
      without an effect has its name dropped and folds back into root, so it
      moves with the whole page rather than by its own width. */
-  const soloize = (from, to, undo) => {
+  const soloize = (from, to, undo, leaving, entering) => {
     const names = slide =>
       new Set([...slide.querySelectorAll(".vit-mark")].map(mark => mark.style.viewTransitionName));
     const fromNames = names(from), toNames = names(to);
-    const tag = (slide, other, side) => {
+    const tag = (slide, other, side, table) => {
       for (const mark of slide.querySelectorAll(".vit-mark")) {
         if (other.has(mark.style.viewTransitionName)) continue;
         const was = mark.style.viewTransitionName, classes = mark.style.viewTransitionClass;
-        const own = vitMarks[mark.dataset.vitKey];
+        // The two sides may come from different builds of the same deck.
+        const own = table[mark.dataset.vitKey];
         if (own?.transition) mark.style.viewTransitionClass = `${side} ${own.transition}`;
         else mark.style.viewTransitionName = "none";
         undo.push(() => { mark.style.viewTransitionName = was; mark.style.viewTransitionClass = classes; });
       }
     };
-    tag(from, toNames, "vit-only-old");
-    tag(to, fromNames, "vit-only-new");
+    tag(from, toNames, "vit-only-old", leaving);
+    tag(to, fromNames, "vit-only-new", entering);
   };
 
   /* A layer of a stack is a fragment of one drawing, laid out as the whole
@@ -163,7 +160,7 @@ export function createMarks(invalidatePoint) {
         if (!group) return;
         const timing = group.effect.getTiming(), easing = group.effect.getKeyframes()[0]?.easing ?? "linear";
         for (const [side, start, end] of [["old", 0, 1], ["new", -1, 0]]) {
-          const animation = root.animate([{ objectPosition: positionAt(start), easing }, { objectPosition: positionAt(end) }],
+          const animation = document.documentElement.animate([{ objectPosition: positionAt(start), easing }, { objectPosition: positionAt(end) }],
             { pseudoElement: `::view-transition-${side}(${transitionName})`, duration: timing.duration, delay: timing.delay, fill: "both" });
           animation.startTime = group.startTime;
         }
@@ -175,5 +172,14 @@ export function createMarks(invalidatePoint) {
     document.head.appendChild(sheet);
     undo.push(() => sheet.remove());
   };
-  return { nameMarks, balance, soloize, pin };
+
+  return (from, to, { fromMarks, toMarks = fromMarks, boxed, undo, ready }) => {
+    if (boxed) {
+      deck.style.viewTransitionName = "vit-page";
+      undo.push(() => { deck.style.viewTransitionName = ""; });
+    }
+    balance(from, to, undo);
+    soloize(from, to, undo, fromMarks, toMarks);
+    pin(from, to, undo, ready);
+  };
 }

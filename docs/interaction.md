@@ -139,7 +139,7 @@ checked in `tests/invariants.mjs`.
 | `<html data-theme>`                                                | CSS              | the chrome's light or dark, resolved from `deck(theme:)` and the system                                   |
 | `.vit-deck[data-ready]`                                            | CSS              | the scripts have run; before that nothing is shown                                                        |
 | `:root{--vit-width,--vit-height}` in `#vit-style` (frames.js)      | CSS              | the stage's proportions, the first drawing's `viewBox`                                                    |
-| `vit:frame` on `document` (frames.js)                              | hoist.js, runtime | first insertion of a parsed drawing at `detail.frame`                                                      |
+| `vit:frame` on `document` (frames.js)                              | runtime          | first insertion of a parsed and hoisted drawing at `detail.frame`                                          |
 | `.vit-page > .vit-mark[data-vit-key][data-vit-at][data-vit-box]` (hoist.js) | runtime, CSS | one marked region: its own element, and the boxes the page drew it in                               |
 | `style.viewTransitionName` on `.vit-mark`                          | CSS, the browser | what pairs with what; the element itself is the Typst side's                                              |
 | `.vit-stand[data-shows]`                                           | itself           | which frame the thumbnail is pointing at, and its region version                                         |
