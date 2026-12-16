@@ -293,13 +293,16 @@ selected, touching the slide draws instead of swiping.
 **Clear** removes the current page's ink. Strokes stay on the PC for this
 session and come back when you revisit the page.
 
-On a phone with motion sensors, double-tap the screen and allow motion access
-when the browser prompts you. After that, double-tap and hold anywhere on the
-screen. Keep the phone roughly flat with its top edge facing the screen and
-turn or lift that edge to steer the laser. Lift your finger to hide it;
-moving the finger while holding does nothing. Each double-tap starts at the
-centre. On a tablet, use the **Tilt** switch and hold on the slide in the same
-way. The phone steadies the dot for fine pointing and responds faster during a
+On a phone, tap once, then press and hold the same spot to aim the laser.
+The first time you do this, the controller asks for motion access as soon as
+your finger touches down again. If you decline, it remembers your choice on
+this device. Use **request access again** to retry. If you lifted your finger
+to answer the prompt, repeat the gesture to aim.
+
+Keep the phone roughly flat with its top edge facing the screen and turn or
+lift that edge to steer the laser. Lift your finger to hide it. Each hold
+starts at the centre. On a tablet, use the **Tilt** switch and hold on the
+slide. The phone steadies the dot for fine pointing and responds faster during a
 sweep. When the browser also provides angular velocity, the phone uses it for
 a short prediction. If only orientation is available, aiming still works. Only
 the final dot position and the slide label travel over WebRTC while aiming.

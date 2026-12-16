@@ -8,7 +8,7 @@ import { serve } from "./serve.mjs";
 import { checkPen } from "./pen.mjs";
 import { scratch, out, webDir, compile } from "./remote/package.mjs";
 import { monitor, requests, wait, click, chooseFolder, shot, speakerShot, scan, scannerFallback, scannerRecovers, checkCameraSelect, enterCode, checkChrome, paste, touchSlide, swipe } from "./remote/browser.mjs";
-import { checkMotion, checkTapPermission } from "./remote/motion.mjs";
+import { checkMotion, checkTapPermission, mockMotionPermission } from "./remote/motion.mjs";
 
 const file = path => pathToFileURL(join(out, path)).href;
 const mac = await open({ port: 9551, args: ["--disable-popup-blocking"] });
@@ -42,6 +42,7 @@ try {
   assert.ok(await mac.evaluate('return [...document.querySelectorAll(".vit-help kbd")].some(k => k.textContent === "r")'));
   assert.ok(await mac.evaluate('return !window.vitRemote && document.querySelector(".vit-dl")?.href.endsWith("index.pdf")'));
   await wait(phone, 'document.querySelector(".scan")');
+  await mockMotionPermission(phone);
   const pages = await mac.evaluate('await vitFrames.all(); return vit.pages');
   await mac.send("Input.dispatchKeyEvent", { type: "keyDown", key: "r" });
   await wait(mac, 'document.querySelector(".code:not([hidden])")');

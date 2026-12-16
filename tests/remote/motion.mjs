@@ -1,33 +1,45 @@
 import assert from "node:assert/strict";
 import { wait, click, tap } from "./browser.mjs";
 
-export async function checkTapPermission(mac, phone) {
+// The controller detects the permission API when the peer connects.
+export async function mockMotionPermission(phone) {
   await phone.evaluate(`window.motionRequests = 0;
     window.motionAccess = "denied";
-    const original = DeviceOrientationEvent.requestPermission;
     DeviceOrientationEvent.requestPermission = async () => {
       window.motionRequests++;
-      if (window.motionAccess !== "granted") return window.motionAccess;
-      return original ? original() : "granted";
+      return window.motionAccess;
+    };
+    window.testTouch = (type, x = 120, y = 110, id = 77) => {
+      const target = document.querySelector(".vit-presenter") || document.body;
+      const touch = new Touch({ identifier: id, target, clientX: x, clientY: y });
+      target.dispatchEvent(new TouchEvent(type, {
+        bubbles: true, cancelable: true,
+        touches: type === "touchend" || type === "touchcancel" ? [] : [touch], changedTouches: [touch],
+      }));
     };`);
-  await tap(phone);
-  await new Promise(resolve => setTimeout(resolve, 80));
-  assert.equal(await phone.evaluate("return window.motionRequests"), 0, "a single tap must not ask for motion access");
-  await new Promise(resolve => setTimeout(resolve, 400));
-  await tap(phone);
-  await new Promise(resolve => setTimeout(resolve, 50));
-  await tap(phone);
+}
+
+export async function checkTapPermission(mac, phone) {
+  const startHold = () => phone.evaluate(`
+    testTouch("touchstart");
+    testTouch("touchend");
+    document.querySelector(".vit-presenter").click();
+    const single = motionRequests;
+    testTouch("touchstart");
+    return [single, motionRequests];`);
+  assert.deepEqual(await startHold(), [0, 1], "ask on the second touchstart, before lift");
   await wait(phone, 'document.querySelector("#motion-hint a")');
-  const deniedRequests = await phone.evaluate("return window.motionRequests");
-  assert.ok(deniedRequests >= 1);
+  await phone.evaluate('testTouch("touchend"); document.querySelector(".vit-presenter").click()');
+  assert.deepEqual(await startHold(), [1, 1], "lifting, clicking and holding again must respect denial");
+  await phone.evaluate('testTouch("touchcancel")');
+  assert.equal(await phone.evaluate('return motionRequests'), 1);
+  assert.equal(await phone.evaluate('return document.querySelector("#dot").hidden'), true);
   assert.match(await phone.evaluate('return document.querySelector("#motion-hint").textContent'), /Allow motion access/);
   assert.equal(await phone.evaluate('return document.querySelector("#motion-hint a").getAttribute("href")'), "#");
   // Tapping and clicking the retry link while still denied re-requests access without changing the URL hash.
   await tap(phone, "#motion-hint a");
   await click(phone, "#motion-hint a");
-  await wait(phone, `window.motionRequests > ${deniedRequests}`);
-  const afterDeniedRetry = await phone.evaluate("return window.motionRequests");
-  assert.equal(afterDeniedRetry, deniedRequests + 1, "tapping the retry link should trigger one new request");
+  assert.equal(await phone.evaluate("return window.motionRequests"), 2, "only the link can retry");
   assert.equal(await phone.evaluate('return location.hash'), "");
   assert.ok(await phone.evaluate('return !!document.querySelector("#motion-hint a")'));
   // Clicking the retry link once allowed grants access and clears the link.
@@ -35,7 +47,7 @@ export async function checkTapPermission(mac, phone) {
   await tap(phone, "#motion-hint a");
   await click(phone, "#motion-hint a");
   await wait(phone, 'document.querySelector("#motion-hint").textContent.includes("Double-tap and hold") && !document.querySelector("#motion-hint a")');
-  assert.equal(await phone.evaluate("return window.motionRequests"), afterDeniedRetry + 1);
+  assert.equal(await phone.evaluate("return window.motionRequests"), 3);
   assert.equal(await phone.evaluate('return location.hash'), "");
   assert.equal(await mac.evaluate('return document.querySelector(".vit-laser").classList.contains("is-on")'), false);
 }
@@ -52,19 +64,11 @@ export async function checkMotion(mac, phone) {
       return send.call(this, data);
     };
     window.finishAim = () => { RTCDataChannel.prototype.send = send; return packets; };
-    window.testTouch = (type, x, y, id = 77) => {
-      const target = document.querySelector(".vit-presenter") || document.body;
-      const touch = new Touch({ identifier: id, target, clientX: x, clientY: y });
-      target.dispatchEvent(new TouchEvent(type, {
-        bubbles: true, cancelable: true,
-        touches: type === "touchend" ? [] : [touch], changedTouches: [touch],
-      }));
-    };
     testTouch("touchstart", 120, 110);
     testTouch("touchend", 120, 110);
     await new Promise(resolve => setTimeout(resolve, 80));
     const beforeClick = { packets: packets.length, dotHidden: document.querySelector("#dot").hidden };
-    // A tap's click is also a completed gesture; neither tap starts the laser.
+    // The first tap's click must not start the laser.
     document.querySelector(".vit-presenter").dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true }));
     await new Promise(resolve => setTimeout(resolve, 20));
     const afterClick = { packets: packets.length, dotHidden: document.querySelector("#dot").hidden };
@@ -92,6 +96,7 @@ export async function checkMotion(mac, phone) {
   const left = await phone.evaluate('return parseFloat(document.querySelector("#dot").style.left)');
   assert.ok(Math.abs(left - 56.25) < .15, "motion prediction tracks across north: " + left);
   await phone.evaluate('testTouch("touchend", 120, 110)');
+  assert.equal(await phone.evaluate("return window.motionRequests"), 3, "a granted hold does not prompt again");
   await wait(mac, '!document.querySelector(".vit-laser").classList.contains("is-on")');
   const packets = await phone.evaluate("return finishAim()");
   const messages = packets.map(p => p.message);

@@ -136,8 +136,8 @@ for (const access of ["granted", "denied", "unavailable", "error"]) {
 assert.equal(tilt({ isSecureContext: true }, () => {}, () => {}, {}).supported, false);
 assert.equal(tilt({ isSecureContext: false, DeviceOrientationEvent: {} }, () => {}, () => {}, {}).supported, false);
 
-// A phone tap requests permission from its click, then the next hold aims.
-// Releasing before permission resolves must cancel the delayed start.
+// The second touch starts the request synchronously. A grant starts the
+// same hold unless the presenter has already lifted their finger.
 {
   const listeners = new Map(), requests = [], points = [];
   const view = {
@@ -150,12 +150,10 @@ assert.equal(tilt({ isSecureContext: false, DeviceOrientationEvent: {} }, () => 
   const notice = { textContent: "" };
   let lifts = 0;
   const tilting = tilt(view, (x, y) => points.push({ x, y }), () => lifts++, notice);
-  assert.equal(await tilting.begin(), false);
-  assert.deepEqual(requests, [], "holding without a click must not ask the browser");
-  assert.equal(await tilting.request(), true);
+  const firstHold = tilting.begin();
   assert.deepEqual(requests, ["pose", "motion"]);
+  assert.equal(await firstHold, true);
   assert.equal(tilting.granted, true);
-  assert.equal(await tilting.begin(), true);
   assert.equal(listeners.has("devicemotion"), true);
   listeners.get("deviceorientation")({ ...flat, timeStamp: 0 });
   listeners.get("devicemotion")({ rotationRate: angles(0, 0, -20), timeStamp: 50 });
@@ -164,32 +162,48 @@ assert.equal(tilt({ isSecureContext: false, DeviceOrientationEvent: {} }, () => 
   tilting.stop();
   assert.equal(listeners.size, 0);
   assert.equal(lifts, 1);
+  assert.equal(await tilting.begin(), true);
+  assert.deepEqual(requests, ["pose", "motion"], "an authorized hold should aim without asking again");
+  tilting.stop();
 
-  let allow;
+  let allow, pendingCalls = 0;
   const blockedListeners = new Map();
   const blocked = tilt({
     isSecureContext: true, screen: {},
-    DeviceOrientationEvent: { requestPermission: () => new Promise(resolve => { allow = resolve; }) },
+    DeviceOrientationEvent: { requestPermission: () => new Promise(resolve => { pendingCalls++; allow = resolve; }) },
     addEventListener(name, callback) { blockedListeners.set(name, callback); },
     removeEventListener(name) { blockedListeners.delete(name); },
   }, () => {}, () => { throw new Error("must not release"); }, { textContent: "" });
-  const requested = blocked.request();
   const begun = blocked.begin();
   blocked.stop();
+  const another = blocked.begin();
+  assert.equal(pendingCalls, 1, "overlapping holds share one permission request");
+  blocked.stop();
   allow("granted");
-  assert.equal(await requested, true);
   assert.equal(await begun, false);
+  assert.equal(await another, false);
+  assert.equal(blocked.granted, true);
   assert.equal(blockedListeners.size, 0);
 
-  const deniedNotice = { textContent: "" };
-  const denied = tilt({
-    isSecureContext: true, screen: {},
-    DeviceOrientationEvent: { requestPermission: () => Promise.resolve("denied") },
-    addEventListener() {}, removeEventListener() {},
-  }, () => {}, () => {}, deniedNotice);
-  assert.equal(await denied.request(), false);
-  assert.equal(await denied.begin(), false);
-  assert.match(deniedNotice.textContent, /Allow motion access/);
+  for (const result of ["denied", "blocked"]) {
+    let calls = 0;
+    const deniedNotice = { textContent: "" };
+    const denied = tilt({
+      isSecureContext: true, screen: {},
+      get localStorage() { throw new Error("storage unavailable"); },
+      DeviceOrientationEvent: { async requestPermission() {
+        calls++;
+        if (result === "blocked") throw new Error("user gesture required");
+        return result;
+      } },
+    }, () => {}, () => {}, deniedNotice);
+    assert.equal(await denied.begin(), false);
+    denied.stop();
+    assert.equal(await denied.begin(), false);
+    assert.equal(await denied.setEnabled(true), false);
+    assert.equal(calls, 1, "only the link can retry after a " + result + " request");
+    assert.match(deniedNotice.textContent, /Allow motion access/);
+  }
 
   // A DOM notice exposes a retry link when permission is denied, and clicking
   // it synchronously starts a new request inside the click gesture.
@@ -219,14 +233,27 @@ assert.equal(tilt({ isSecureContext: false, DeviceOrientationEvent: {} }, () => 
     get textContent() { return retryChildren.map(node => typeof node === "string" ? node : node.textContent).join(""); },
     set textContent(value) { retryChildren = value ? [value] : []; },
   };
-  const retry = tilt({
+  const stored = new Map();
+  const retryView = {
     isSecureContext: true, screen: {},
+    localStorage: {
+      getItem: key => stored.get(key),
+      setItem: (key, value) => stored.set(key, value),
+      removeItem: key => stored.delete(key),
+    },
     DeviceOrientationEvent: { requestPermission() { retryRequests.push("pose"); return Promise.resolve(retryResult); } },
     DeviceMotionEvent: { requestPermission() { retryRequests.push("motion"); return Promise.resolve(retryResult); } },
     addEventListener(name, callback) { retryListeners.set(name, callback); },
     removeEventListener(name) { retryListeners.delete(name); },
-  }, () => {}, () => {}, retryNotice, () => grants++);
-  assert.equal(await retry.request(), false);
+  };
+  const first = tilt(retryView, () => {}, () => {}, retryNotice);
+  assert.equal(await first.begin(), false);
+  first.stop();
+  retryNotice.textContent = "";
+  const retry = tilt(retryView, () => {}, () => {}, retryNotice, () => grants++);
+  assert.equal(await retry.begin(), false);
+  retry.stop();
+  assert.deepEqual(retryRequests, ["pose", "motion"], "a fresh controller remembers the refusal");
   assert.match(retryNotice.textContent, /Allow motion access/);
   const retryLink = retryChildren.find(node => node?.tagName === "A");
   assert.ok(retryLink, "denied notice should contain a retry hyperlink");
@@ -246,6 +273,7 @@ assert.equal(tilt({ isSecureContext: false, DeviceOrientationEvent: {} }, () => 
   assert.deepEqual(retryRequests, ["pose", "motion"]);
   await new Promise(resolve => setTimeout(resolve, 0));
   assert.equal(retry.granted, true);
+  assert.equal(stored.size, 0, "manual approval clears the refusal");
   assert.equal(grants, 1);
   assert.equal(retryLink.isConnected, false, "granting removes the denied retry link");
   assert.equal(await retry.begin(), true);
@@ -254,7 +282,6 @@ assert.equal(tilt({ isSecureContext: false, DeviceOrientationEvent: {} }, () => 
 
   const missingNotice = { textContent: "" };
   const missing = tilt({ isSecureContext: true }, () => {}, () => {}, missingNotice);
-  assert.equal(await missing.request(), false);
   assert.equal(await missing.begin(), false);
   assert.match(missingNotice.textContent, /Motion sensors unavailable/);
 
@@ -263,4 +290,4 @@ assert.equal(tilt({ isSecureContext: false, DeviceOrientationEvent: {} }, () => 
   assert.equal(await insecure.begin(), false);
   assert.match(insecureNotice.textContent, /HTTPS/);
 }
-console.log("Aim projection, fallback, toggle, click permission, release and reversal passed.");
+console.log("Aim projection, fallback, toggle, hold permission, manual retry, release and reversal passed.");

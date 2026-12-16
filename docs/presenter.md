@@ -194,16 +194,18 @@ horizontal gestures of at least 48 px and more than 1.5 times their vertical
 travel send `next` on a left swipe and `prev` on a right swipe. Vertical
 movement is left to native scrolling, touches on controls or while drawing
 are ignored, and dragging during a laser hold does nothing. A short tap keeps
-only its position and `timeStamp`; a second touch within 300 ms and 24 px
-starts tilt aiming and holds it until release. Only after the double-tap is
-recognized is the permission request made, from the second tap's completed
-gesture (`touchend`, with the following `click` as fallback), because Safari
-rejects `requestPermission()` from `touchstart`; a single tap never requests
-permission. The request is shared through `requestAccess()` in
-`web/remote/tilt.js` and `begin()` only awaits one already in flight. When
-permission is denied, the motion notice includes a link that triggers
-`requestAccess()` again directly from its click event. The page
-sets `touch-action: pan-y` so horizontal gestures reach the handlers while the
+only its position and `timeStamp`. A second `touchstart` within 300 ms and 24 px
+calls `begin()` in `web/remote/tilt.js`. If motion access is needed, the
+request starts synchronously on that second press. A grant starts aiming
+only if the hold is still active. Lifting or cancelling stops the hold.
+
+The phone gesture and tablet **Tilt** switch share one automatic attempt.
+An explicit denial is saved locally when storage is available and cleared
+on approval. If the browser rejects the gesture before showing a prompt,
+automatic attempts stop for this controller session. In either case, only
+the **request access again** link can start another request.
+
+The page sets `touch-action: pan-y` so horizontal gestures reach the handlers while the
 lower notes still scroll natively. The same narrow layout hides the next-slide
 preview, previous/next buttons and tablet tilt switch, with the notes filling
 the width and the mode button filling the footer.

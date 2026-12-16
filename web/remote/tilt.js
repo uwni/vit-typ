@@ -1,21 +1,25 @@
 import { createAim } from "./aim.js";
 
-// Start both requests inside the user's click gesture. Rotation rates are
-// optional. A rejected request (no gesture) is not a permission denial.
+const DENIED_KEY = "vit-remote-motion-denied";
+
+// Start both requests in the same gesture. Rotation rates are optional.
+// A browser can reject the gesture without showing a prompt.
 async function permission(sensor) {
   if (!sensor) return false;
   if (!sensor.requestPermission) return true;
   try { return await sensor.requestPermission() === "granted"; } catch { return null; }
 }
 
-// A tap's click (phone) or the toggle (tablet) requests access; holding
-// supplies the press.
+// The second touchstart on a phone and the Tilt switch on a tablet share
+// one permission attempt. Only the retry link can ask again.
 export function tilt(view, move, release, notice, onGrant) {
   const orientation = view.DeviceOrientationEvent, motion = view.DeviceMotionEvent;
   const supported = !!orientation && !!view.isSecureContext;
   let granted = supported && !orientation.requestPermission && !motion?.requestPermission;
   let useRate = supported && !!motion && !motion.requestPermission;
   let enabled = false, held = false, aim, timeout, request = 0, holdRequest = 0, pending = null, retryLink = null;
+  let attempted = false;
+  try { attempted = view.localStorage?.getItem(DENIED_KEY) === "1"; } catch { }
 
   function rotate(event) {
     aim.motion(event.rotationRate, event.timeStamp);
@@ -52,7 +56,7 @@ export function tilt(view, move, release, notice, onGrant) {
     }, 1500);
     return true;
   }
-  function showDenied() {
+  function showRetry() {
     if (!notice?.ownerDocument || !notice.replaceChildren) {
       notice.textContent = "Allow motion access for this site in your browser settings.";
       return;
@@ -63,23 +67,34 @@ export function tilt(view, move, release, notice, onGrant) {
     retryLink.textContent = "request access again";
     retryLink.addEventListener("click", event => {
       event.preventDefault();
-      requestAccess().then(ok => {
-        if (ok && !held && !enabled) onGrant?.();
-      });
+      requestAccess(true);
     });
     notice.replaceChildren("Allow motion access for this site in your browser settings, or ", retryLink, ".");
   }
-  function requestAccess() {
+  function requestAccess(retry = false) {
     if (granted) return Promise.resolve(true);
     if (!supported) return Promise.resolve(false);
-    pending ??= Promise.all([permission(orientation), permission(motion)])
+    if (pending) return pending;
+    if (attempted && !retry) {
+      showRetry();
+      return Promise.resolve(false);
+    }
+    attempted = true;
+    pending = Promise.all([permission(orientation), permission(motion)])
       .then(([pose, rate]) => {
         granted = pose === true;
+        // Remember an explicit refusal across visits. A blocked gesture
+        // only suppresses automatic requests for this controller.
+        try {
+          if (granted) view.localStorage?.removeItem(DENIED_KEY);
+          else if (pose === false) view.localStorage?.setItem(DENIED_KEY, "1");
+        } catch { }
         if (granted) {
           useRate = rate === true;
           notice.textContent = "";
-        } else if (pose === false) {
-          showDenied();
+          if (!held && !enabled) onGrant?.();
+        } else {
+          showRetry();
         }
         return granted;
       })
@@ -100,8 +115,7 @@ export function tilt(view, move, release, notice, onGrant) {
       release();
     }
     if (!granted) {
-      if (!pending) return false;
-      await pending;
+      await requestAccess();
       if (current !== holdRequest || !granted) return false;
     }
     return start();
@@ -132,7 +146,6 @@ export function tilt(view, move, release, notice, onGrant) {
   }
   return {
     supported, press, begin, stop, setEnabled,
-    request: requestAccess,
     get granted() { return granted; },
     get enabled() { return enabled; },
   };
