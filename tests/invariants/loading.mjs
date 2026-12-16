@@ -68,6 +68,62 @@ export async function checkLoading({ page, address }) {
     await page.send("Page.bringToFront");
   }
 
+  // Page 3 needs a normal retry, page 2 an idle retry, and page 4
+  // stays unavailable until the presenter explicitly asks for it.
+  {
+    const fresh = await open({ port: 9477 });
+    let result;
+    try {
+      await fresh.send("Page.addScriptToEvaluateOnNewDocument", { source: `
+        const fetchFile = window.fetch;
+        const failures = { 2: 2, 3: 1, 4: 3 };
+        window.attempts = { 2: [], 3: [], 4: [] };
+        window.fetch = (url, options) => {
+          const page = [2, 3, 4].find(n => String(url).endsWith('/frames/' + n + '.1.svg'));
+          if (page) {
+            attempts[page].push({ cache: options.cache, moving: window.vit?.moving, index: window.vit?.index });
+            if (attempts[page].length <= failures[page])
+              return Promise.resolve(new Response('', { status: 503 }));
+          }
+          return fetchFile(url, options);
+        };` });
+      await fresh.goto(address, ".vit-deck[data-ready]");
+      result = await fresh.evaluate(`
+        if (vit.pages < 4) return null;
+        const until = async test => {
+          const start = performance.now();
+          while (!test() && performance.now() - start < 5000)
+            await new Promise(resolve => setTimeout(resolve, 20));
+        };
+        vit.mode = 'present';
+        const pages = [...vit.deck.querySelectorAll('.vit-page')];
+        const frame = n => pages.findIndex(p => p.dataset.src === 'frames/' + n + '.1.svg');
+        const [second, third, fourth] = [2, 3, 4].map(frame);
+        await until(() => !vit.moving && vitFrames.arrived(second) && vitFrames.arrived(third));
+        const ready = vitFrames.arrived(second) && vitFrames.arrived(third) && vit.index === 0;
+        const distant = attempts[4].length;
+        vit.go(fourth - 1);
+        await until(() => !vit.moving && attempts[4].length >= 3);
+        await new Promise(resolve => setTimeout(resolve, 500));
+        const before = attempts[4].length;
+        vit.go(fourth);
+        await until(() => vit.index === fourth && !vit.moving);
+        return { ready, distant, before, attempts, fourth, index: vit.index,
+          active: document.querySelector('.vit-slide.is-active .vit-page')?.dataset.src };`);
+    } finally { fresh.close(); }
+    const detail = JSON.stringify({ result, errors: fresh.errors });
+    check("a failed next frame recovers while the current frame is idle",
+      !result ? unavailable() : result.ready && result.attempts[2].length === 3
+        && result.attempts[2][2].cache === "no-store" && !result.attempts[2][2].moving
+        && result.attempts[3].length === 2 && result.distant === 2, detail);
+    check("a distant failure gets one idle retry when next, then navigation can retry it",
+      !result ? unavailable() : result.before === 3 && result.attempts[4].length === 4
+        && result.attempts[4][2].index === result.fourth - 1 && !result.attempts[4][2].moving
+        && result.index === result.fourth && result.active === "frames/4.1.svg"
+        && fresh.errors.length === 1 && fresh.errors[0].includes("frames/4.1.svg"), detail);
+    await page.send("Page.bringToFront");
+  }
+
   /* A deck opened on its last page asks for that page's file first and lands
      as soon as it is in, without waiting for any page before it; the others
      are asked for behind it, the nearest first (how many at once is counted

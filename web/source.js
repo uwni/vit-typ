@@ -140,11 +140,15 @@ export function createHttpSource(baseURL, { cache } = {}) {
   const controller = new AbortController();
   const { signal } = controller;
   let cachedManifest;
-  const fetchText = async (path, needed = false) => {
+  const fetchText = async (path, { needed = false, retry = false, timeout = 0 } = {}) => {
     const safe = normalizeRelPath(path);
     if (!safe) throw new Error(`Invalid relative path: ${path}`);
     const target = new URL(safe, base);
-    const response = await fetch(target.href, { priority: needed ? "high" : "low", cache, signal });
+    const requestSignal = timeout && AbortSignal.any && AbortSignal.timeout
+      ? AbortSignal.any([signal, AbortSignal.timeout(timeout)]) : signal;
+    const response = await fetch(target.href, {
+      priority: needed ? "high" : "low", cache: retry ? "no-store" : cache, signal: requestSignal,
+    });
     if (!response.ok) throw new Error(`${safe}: ${response.status} ${response.statusText}`);
     return response.text();
   };
@@ -154,9 +158,9 @@ export function createHttpSource(baseURL, { cache } = {}) {
     signal,
     cancel: () => controller.abort(),
     manifest() {
-      return (cachedManifest ??= fetchText("manifest.json", true).then(parseManifest));
+      return (cachedManifest ??= fetchText("manifest.json", { needed: true }).then(parseManifest));
     },
-    text: (path, { needed = false } = {}) => fetchText(path, needed),
+    text: fetchText,
   };
 }
 

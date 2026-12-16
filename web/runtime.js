@@ -31,6 +31,7 @@ function createPlayback(session, model, frame) {
       const nearby = new Set(ahead ? [current] : [current - 1, current, current + 1]);
       if (session.mode === "present") frames.retain(nearby);
       if (ahead) return;
+      if (session.mode !== "overview" && !document.hidden) frames.retryNext();
       for (const frame of prepared) {
         if (!nearby.has(frame)) slides[frame]?.classList.remove("is-near");
       }
@@ -151,6 +152,9 @@ function createPlayback(session, model, frame) {
       awaited = where;
       frames.need(target).then(() => {
         if (!frames.disposed && awaited === where) move(where);
+      }, () => {
+        // The loader reported the failure. Stay on the last complete page.
+        if (awaited === where) awaited = null;
       });
       return;
     }
@@ -264,7 +268,7 @@ function createPlayback(session, model, frame) {
   };
   const playback = {
     model, at, stepTo, move, advance, unpeek, render,
-    arrive, mount, dispose, refit, invalidatePoint,
+    arrive, mount, dispose, refit, invalidatePoint, prepareNeighbours,
     get current() { return model.current; },
     get moving() { return session.busy > 0; },
     clocks: () => steps.clocks(model.current),
@@ -288,7 +292,10 @@ export function createRuntime(shell) {
   if (ahead) deck.setAttribute("data-static", "");
   // Listeners belong to the shell. A watch reload swaps session.active.
   const syncMotion = () => session.active?.syncMotion();
-  document.addEventListener("visibilitychange", syncMotion);
+  document.addEventListener("visibilitychange", () => {
+    syncMotion();
+    if (!document.hidden) session.active?.prepareNeighbours();
+  });
   reduced.addEventListener("change", syncMotion);
   deck.addEventListener("vit:blackout", syncMotion);
   session.transition = createTransition(session);

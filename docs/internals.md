@@ -141,10 +141,14 @@ half the distance), so a page the deck turns to is never queued behind the
 whole deck, and the browser still always has the next ones queued behind its
 few connections: with six, each file waited for a turn of the main thread to
 be asked for, and a deck of 389 frames took three times as long to fill.
-A frame that is needed (a move to it, a thumbnail of it) is asked for at once,
-ahead of them, nothing else is asked for while it is on its way, and its
-drawing goes in the moment its file has come, whoever asked (`need`, or `put`
-as a thumbnail does). The rest go in while the main
+Navigation and thumbnails request their frames immediately, ahead of the
+background queue. The player inserts them as soon as they arrive. After
+startup, a failed frame gets one retry after 250 ms. If it fails again,
+the visible player makes one more idle attempt when that frame is next,
+at least a second later. Navigation can retry immediately. Thumbnail
+updates cannot trigger a retry loop.
+
+The remaining drawings go in while the main
 thread is idle (`requestIdleCallback`), the nearest first, as many at a time
 as the idle period allows, and not while the deck is moving, so a transition's
 own work is never held up by a drawing being parsed. A browser may have no

@@ -42,6 +42,13 @@ export function createFrames(manifest, source, pages, onDraw) {
 
   let missing = pages.length, held = 0;
   const waiting = new Map(), everyone = [];
+  const failures = new Map(), retrying = new Set();
+
+  const settle = (frame, error) => {
+    for (const resolve of waiting.get(frame) ?? []) resolve(error);
+    waiting.delete(frame);
+    if (error || !missing) for (const resolve of everyone.splice(0)) resolve(error);
+  };
 
   const nearest = test => {
     const stage = live.current;
@@ -86,11 +93,15 @@ export function createFrames(manifest, source, pages, onDraw) {
     files[frame] = undefined;
     held--;
     try { draw(frame, file); }
-    catch (error) { failed(error); return; }
+    catch (error) {
+      // Hoisting may already have attached part of the drawing.
+      pages[frame].replaceChildren();
+      failed(frame, error);
+      return;
+    }
+    retrying.delete(frame);
     announce(frame);
-    for (const resolve of waiting.get(frame) ?? []) resolve();
-    waiting.delete(frame);
-    if (!missing) for (const resolve of everyone.splice(0)) resolve();
+    settle(frame);
   };
 
   const idle = window.requestIdleCallback
@@ -116,47 +127,85 @@ export function createFrames(manifest, source, pages, onDraw) {
     });
   };
 
-  let reported = false;
-  const failed = error => {
-    if (reported || disposed) return;
-    reported = true;
-    console.error(`[vit] a frame's drawing did not load (${error.message}). Check the bundle's frames and assets.`);
+  // Keep asked set so thumbnail renders cannot spin on a missing file.
+  // A failed neighbour gets one extra idle attempt per deck revision.
+  const idleRetried = new Set();
+  let wake;
+  const retryNext = () => {
+    const frame = live.current + 1;
+    const failure = failures.get(frame);
+    if (!failure || idleRetried.has(frame)) return;
+    const delay = failure.retryAt - performance.now();
+    if (delay > 0) {
+      clearTimeout(wake);
+      wake = setTimeout(() => live?.prepareNeighbours(), delay);
+      return;
+    }
+    idleRetried.add(frame);
+    retrying.add(frame); // This is the final automatic attempt.
+    asked[frame] = false;
+    ask(frame, true);
+  };
+
+
+  const failed = (frame, error) => {
+    if (disposed) return;
+    if (!retrying.has(frame)) {
+      retrying.add(frame);
+      setTimeout(() => {
+        if (disposed) return;
+        asked[frame] = false;
+        if (wanted[frame]) ask(frame, true);
+        else more();
+      }, 250);
+      return;
+    }
+    retrying.delete(frame);
+    failures.set(frame, { error, retryAt: performance.now() + 1000 });
+    const message = `[vit] Could not load ${pages[frame].dataset.src} (${error.message}).`;
+    if (waiting.has(frame) || idleRetried.has(frame)) console.error(message + " Navigate again to retry.");
+    else console.warn(message);
+    if (frame === live.current + 1 && !idleRetried.has(frame)) live.prepareNeighbours();
+    settle(frame, error);
   };
 
   const SOME = 24;
   let urgent = 0, rest = 0;
 
   const assets = new Map(), loaded = new Map();
-  const asset = (name, needed) => {
+  // Bound a stalled HTTP read as well as an explicit network failure.
+  const read = (path, needed, retry) => source.text(path, { needed, retry, timeout: live ? 30000 : 0 });
+  const asset = (name, needed, retry) => {
     if (!assets.has(name)) {
-      assets.set(name, source.text(assetPath(name), { needed }).then(picture => {
+      assets.set(name, read(assetPath(name), needed, retry).then(picture => {
         loaded.set(name, picture);
       }, error => {
-        if (!live) throw error;
-        console.error(`[vit] a picture passed through did not load (${error.message})`);
+        assets.delete(name);
+        throw error;
       }));
     }
     return assets.get(name);
   };
   const picturesOf = frame => manifest.pictures?.[String(frame)] ?? [];
 
-  const load = (frame, needed) => Promise.all([
-    source.text(pages[frame].dataset.src, { needed }),
-    ...picturesOf(frame).map(name => asset(name, needed)),
+  const load = (frame, needed, retry = false) => Promise.all([
+    read(pages[frame].dataset.src, needed, retry),
+    ...picturesOf(frame).map(name => asset(name, needed, retry)),
   ]);
 
   const ask = (frame, needed) => {
     if (asked[frame]) return;
     asked[frame] = true;
     if (needed) urgent++; else rest++;
-    load(frame, needed)
+    const restarting = failures.delete(frame);
+    load(frame, needed, restarting || retrying.has(frame))
       .then(([file]) => {
         if (disposed) return;
         files[frame] = file;
         held++;
         if (wanted[frame]) insert(frame);
         else later();
-      }, failed)
+      }, error => failed(frame, error))
       .finally(() => {
         if (needed) urgent--; else rest--;
         more();
@@ -173,8 +222,8 @@ export function createFrames(manifest, source, pages, onDraw) {
   const put = frame => {
     if (!live || !pages[frame]) return false;
     if (arrived(frame)) { mount(frame); return true; }
-    if (files[frame] != null) { insert(frame); return arrived(frame); }
     wanted[frame] = true;
+    if (files[frame] != null) { insert(frame); return arrived(frame); }
     ask(frame, true);
     return false;
   };
@@ -198,20 +247,35 @@ export function createFrames(manifest, source, pages, onDraw) {
     },
     dispose() {
       disposed = true;
+      clearTimeout(wake);
       live = null;
       source.cancel?.();
       for (const callbacks of waiting.values()) for (const resolve of callbacks) resolve();
       waiting.clear();
       for (const resolve of everyone.splice(0)) resolve();
     },
-    arrived, put, retain,
-    need: frame => disposed || put(frame) ? Promise.resolve() : new Promise(resolve => {
-      if (!waiting.has(frame)) waiting.set(frame, []);
-      waiting.get(frame).push(resolve);
-    }),
+    arrived, put, retain, retryNext,
+    async need(frame) {
+      if (disposed || put(frame)) return;
+      if (failures.has(frame)) {
+        asked[frame] = false;
+        ask(frame, true);
+      }
+      const error = await new Promise(resolve => {
+        if (!waiting.has(frame)) waiting.set(frame, []);
+        waiting.get(frame).push(resolve);
+      });
+      if (error) throw error;
+    },
     async all() {
-      if (missing && !disposed) await new Promise(resolve => everyone.push(resolve));
-      if (!disposed) for (const frame of saved.keys()) mount(frame);
+      if (disposed) return;
+      if (failures.size) throw failures.values().next().value.error;
+      if (missing) {
+        const error = await new Promise(resolve => everyone.push(resolve));
+        if (disposed) return;
+        if (error) throw error;
+      }
+      for (const frame of saved.keys()) mount(frame);
     },
     rename,
     parseSvg: parseSanitizedSvg,
