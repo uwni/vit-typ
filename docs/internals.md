@@ -207,8 +207,11 @@ compile with nothing after it.
 page's file as base64, once in every frame it is on: a picture on a page of
 four frames is downloaded four times, a third larger each time, and in the
 browser it is an `<image>`, a document of its own that the page can neither
-inspect nor style. `passthrough` writes the picture's bytes into the bundle as
-they were given, as `assets/<name>` beside `frames/` (Typst's `asset`), and the
+inspect nor style. `passthrough` accepts an image and reads its `source` only
+when building browser frames. A `path` resolves in the calling document and
+a byte source passes through directly. A string would resolve in the package,
+so the function rejects it. The bundle stores the original bytes in
+`assets/<name>` beside `frames/` (Typst's `asset`), and the
 frame keeps only the picture's box: the picture laid out hidden, so the page
 around it is the same, in a group labelled `vit-asset:<name>` whose origin is
 the box's corner. The bytes reach the player on a record of their own, which it

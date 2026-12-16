@@ -11,7 +11,8 @@ export async function checkCompiler() {
      refusal has to say what is wrong; tween, used without vit, has to work the
      way its README says, in the browser and on paper. */
   if (PATHMODE) {
-    for (const name of ["waapi.animate inside a tween's states is refused, and says why",
+    for (const name of ["passthrough requires an image", "passthrough rejects unresolved path strings",
+      "waapi.animate inside a tween's states is refused, and says why",
       "a key given two different transitions stops the compile",
       "layers not laid out alike stop the compile, on paper", "and in the browser",
       "a layer the deck cannot anchor stops the compile, with the tip, in the browser", "and on paper",
@@ -55,6 +56,10 @@ export async function checkCompiler() {
        wraps it, the error would empty what it read, pass only every other time,
        and Typst would write an empty deck with no error at all. */
     const refusals = [
+      ["passthrough requires an image", "bundle",
+        `#slide[#passthrough("x.svg", bytes("x"))]`, /pass an SVG image/],
+      ["passthrough rejects unresolved path strings", "bundle",
+        `#slide[#passthrough("x.svg", image("${join(ROOT, "tests/passthrough.svg")}"))]`, /use image\(path/],
       ["a key given two different transitions stops the compile", "bundle",
         `#slide[#mark("a", transition: "zoom")[x]]\n#slide[#mark("a", transition: "rise")[x]]`, /two different transitions/],
       /* a hide that drops what it hides lays each copy out as a different

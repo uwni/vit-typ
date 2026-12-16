@@ -203,11 +203,12 @@
 //      embeds the same picture as an `image`, where the browser shows it in
 //      the same place at the same size. It defines a clip and a tile and
 //      refers to them, as most pictures do.
-#let picture = read("passthrough.svg", encoding: none)
+#let picture = image(path("passthrough.svg"))
 #slide(title: "Passed through")[
   #place(left + horizon, passthrough("fixture-picture.svg", picture))
 ][
-  #place(left + horizon, passthrough("fixture-picture.svg", picture))
+  #let generated = image(read("passthrough.svg", encoding: none), format: "svg")
+  #place(left + horizon, passthrough("fixture-picture.svg", generated))
   #place(right + horizon, tile(green))
 ]
-#slide(title: "Embedded")[#place(left + horizon, image(picture, format: "svg"))]
+#slide(title: "Embedded")[#place(left + horizon, picture)]
