@@ -8,8 +8,8 @@ import { createHoist } from "./hoist.js";
    `.vit-page` as its first child, sanitized via an inert <template> and with
    its SVG ids prefixed per frame so drawings never collide across the document.
 
-   Loading order: the opening frame (#3, #3.4) is asked for first on its own;
-   the rest are asked for SOME at a time, nearest the stage first. Needed
+   The opening frame (#3, #3.4) and its pictures load alongside the notes.
+   Other frames load SOME at a time, nearest the stage first. Needed
    drawings insert immediately; idle drawings insert during requestIdleCallback
    (with a 100 ms timeout) and never while a transition is in flight. */
 

@@ -7,12 +7,24 @@ import { renderPlayerHtml } from "../web/build.mjs";
 import { createRelease, restoreReleases, writeRelease } from "../web/releases.mjs";
 
 const template = readFileSync(new URL("../web/player.html", import.meta.url), "utf8");
+const loader = 'if (a < b && c) log("</script>", "$&", "{{credentials}}");';
 for (const eol of ["\n", "\r\n"]) {
-  for (const head of ["", '<style id="vit-style">/* css */</style>']) {
-    const html = renderPlayerHtml(head, "BODY", "omit", template.replace(/\r?\n/g, eol));
-    assert.ok(html.includes(head) && html.includes("BODY") && html.includes('data-credentials="omit"'));
-    assert.ok(!html.includes("__"));
+  const render = mode => renderPlayerHtml(mode, { loader, template: template.replace(/\r?\n/g, eol) });
+  const standalone = render("standalone");
+  const online = render("online");
+  const hosted = render("hosted");
+  for (const html of [standalone, online]) {
+    assert.ok(html.includes('data-credentials="__VIT_CREDENTIALS__"'));
+    assert.doesNotMatch(html, /data-app|src=/);
   }
+  assert.deepEqual(standalone.match(/__VIT_\w+__/g),
+    ["__VIT_CSS__", "__VIT_CREDENTIALS__", "__VIT_PLAYER__", "__VIT_CHROME__"]);
+  assert.deepEqual(online.match(/__VIT_\w+__/g), ["__VIT_CREDENTIALS__", "__VIT_PLAYER_URL__"]);
+  assert.ok(online.includes(loader.replace("</script>", "<\\/script>")));
+  assert.equal(online.match(/<\/script>/gi).length, 1);
+  assert.ok(hosted.includes('data-credentials="same-origin"') && hosted.includes("data-app"));
+  for (const file of ["player.css", "player.js", "chrome.js"]) assert.ok(hosted.includes(file));
+  assert.doesNotMatch(hosted, /__VIT_|<style|data-player-url/);
 }
 
 const scratch = mkdtempSync(join(tmpdir(), "vit-releases-"));
@@ -56,7 +68,7 @@ try {
   const shallow = join(scratch, "shallow");
   git("clone", "--quiet", "--no-local", "--depth=1", repo, shallow);
   assert.throws(() => restoreReleases(out, shallow), /unshallow/);
-  console.log("HTML line endings, clean release restore, byte integrity and shallow history checks passed.");
+  console.log("Player templates, line endings, clean release restore, byte integrity and shallow history checks passed.");
 } finally {
   rmSync(scratch, { recursive: true, force: true });
 }

@@ -18,6 +18,9 @@ await buildWeb(webDir, await uiOptions());
 const assets = dir => readdirSync(dir, { recursive: true })
   .filter(file => !file.endsWith(".DS_Store") && statSync(join(dir, file)).isFile()).sort();
 const built = join(fresh, "web"), shipped = "typst/web";
+const speaker = readFileSync("web/speaker.html");
+for (const dir of [built, webDir]) assert.deepEqual(readFileSync(join(dir, "speaker.html")), speaker);
+assert.deepEqual(readFileSync(join(webDir, "_headers")), readFileSync("web/_headers"));
 const stale = [...new Set([...assets(built), ...assets(shipped)])].filter(file => {
   const a = join(built, file), b = join(shipped, file);
   return !existsSync(a) || !existsSync(b) || !readFileSync(a).equals(readFileSync(b));

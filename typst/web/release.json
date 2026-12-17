@@ -1,8 +1,8 @@
 {
-  "id": "902cf1144f6f",
+  "id": "27104c7103e1",
   "integrity": {
     "player.css": "sha384-jK5AsCgIYIQ4AR1mKf8+CaQ89b3lPPiC5bd2/SaypotmwXvd9dUSScsv/efA6Wib",
-    "player.js": "sha384-sg5r3WmuM+WhP9PcqT+5pdlINwp9j45w+Wqhy2wjEmensuNji0hWS2icG/PrT1Ne",
+    "player.js": "sha384-q7JjOihQixUR956aSKc6ZE8s5Hxg1bdZR7uaZwb+dpiIWO1g/+sP32mb2HrNIwYq",
     "chrome.js": "sha384-6I+3Q0+8Psy243hsMGiTBFRxLggA3Ipw1Is4NEgTsV5XKu4oN6/ZBaMFRWCTGME6",
     "remote.js": "sha384-Y0QoM0YICWKI5UB56deI2kgLqUSesa0eGGK3WJ4jXb+bFqicEHDOPTCcrjfX8rYG"
   }

@@ -366,7 +366,10 @@ export function createRuntime(shell) {
       return session.active.model.label(frame, step ?? session.active.at(frame));
     },
     title: frame => session.active.model.groupAt(frame ?? vit.index).title,
-    note: frame => session.active.model.noteOf(frame ?? vit.index),
+    note(frame) {
+      const { notes, groupOfFrame } = session.active.model;
+      return notes.get(groupOfFrame[frame ?? vit.index]) ?? "";
+    },
     progress(frame) {
       frame ??= vit.index;
       return session.active.model.progress(frame, session.active.at(frame));

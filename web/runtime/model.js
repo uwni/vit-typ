@@ -4,7 +4,7 @@ const origin = "https://vit.local";
 
 // One model per build. The rail and the player share the same flattened
 // positions, including the steps inside each frame.
-export function createModel(manifest, notes) {
+export function createModel(manifest) {
   const groups = [], groupOfFrame = [], positions = [], deckStart = [], steps = [];
   const frameOfFile = new Map();
   for (const page of manifest.pages) {
@@ -40,10 +40,9 @@ export function createModel(manifest, notes) {
   };
   const progress = (frame, step) =>
     `${positions.length < 2 ? 100 : positionIndex(frame, step) / (positions.length - 1) * 100}%`;
-  const noteOf = frame => notes.get(groupOfFrame[frame]) ?? "";
   const clamp = frame => Math.max(0, Math.min(frame, steps.length - 1));
   const stepCount = frame => steps[frame] || 0;
 
   return { manifest, groups, groupOfFrame, groupAt, positions, steps, positionIndex,
-    label, progress, noteOf, clamp, stepCount, frameForLink };
+    label, progress, clamp, stepCount, frameForLink };
 }

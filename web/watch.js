@@ -4,6 +4,7 @@
 // without executing the notes or probing /__events on static servers.
 import { isLocalHttp } from "./remote/protocol.js";
 import { createHttpSource, positionForHash } from "./source.js";
+import { createModel } from "./runtime/model.js";
 
 // Frame filenames are ordinals. Follow uniquely titled slides across edits,
 // then keep unclaimed page numbers for untitled, renamed or repeated titles.
@@ -56,18 +57,21 @@ export async function watch(runtime, source, mirror, html, prepare) {
     const { signal } = fresh;
     const previous = runtime.active;
     try {
-      const { revision: next } = await prepare(fresh, mirror);
-      const pages = mapPages(previous.model.groups, next.groups);
-      const position = () => destination(previous, next, mirror, pages);
+      const model = createModel(await fresh.manifest());
+      const pages = mapPages(previous.model.groups, model.groups);
+      const position = () => destination(previous, model, mirror, pages);
+      const { revision: next } = await prepare(fresh, model, mirror, position().frame);
       // Release the source at the synchronous handoff, before the animation
       // finishes. A save during the animation must leave live requests alone.
       const commit = () => { pending = null; };
       while (!signal.aborted) {
-        const { frame } = position();
-        await next.frames.stage(frame);
         while (vit.moving && !signal.aborted) await waitForDraw(vit.deck, signal);
         if (signal.aborted) return;
-        if (position().frame !== frame) continue;
+        const { frame } = position();
+        if (!next.frames.arrived(frame)) {
+          await next.frames.stage(frame);
+          continue;
+        }
         if (await runtime.replaceContent(next, frame, position, pages, commit)) return;
       }
     } catch (error) {

@@ -113,34 +113,48 @@ function buildContent(model, mirror) {
   return { slides, pages };
 }
 
-async function prepare(source, mirror, onNotesError) {
-  const manifest = await source.manifest();
-  let notes = new Map(), css = "", html;
-  if (manifest.notes && !mirror) {
+async function loadNotes(source, path, onError) {
+  let html;
+  if (path) {
     try {
-      html = await source.text(manifest.notes, { needed: true });
-      ({ notes, css } = parseNotesDocument(html));
+      html = await source.text(path, { needed: true });
+      return { html, ...parseNotesDocument(html) };
     } catch (error) {
-      if (!onNotesError) throw error;
-      onNotesError(error);
+      if (!onError) throw error;
+      if (!source.signal?.aborted) onError(error);
     }
   }
-  const model = createModel(manifest, notes);
+  return { html, notes: new Map(), css: "" };
+}
+
+// Only the manifest is needed to select the target. Its drawing, pictures
+// and the notes can load together before the single synchronous mount.
+async function prepare(source, model, mirror, frame, onNotesError) {
+  const { manifest } = model;
   const { slides, pages } = buildContent(model, mirror);
-  const frames = createFrames(manifest, source, pages, frame => nameMarks(slides[frame], manifest.marks));
-  return { revision: { ...model, slides, frames, css }, html };
+  const frames = createFrames(manifest, source, pages, index => nameMarks(slides[index], manifest.marks));
+  const [{ html, notes, css }] = await Promise.all([
+    loadNotes(source, !mirror && manifest.notes, onNotesError),
+    frames.stage(frame),
+  ]);
+  return { revision: { ...model, slides, frames, notes, css }, html };
 }
 
 async function launchWithSource(source, mirror) {
-  // On first open a deck can still play without its optional notes. A watch
-  // update with missing notes leaves the complete previous revision in place.
-  const { revision, html } = await prepare(source, mirror, error => {
+  const model = createModel(await source.manifest());
+  const position = () => positionForHash(model.manifest, location.hash);
+  // Initial playback can proceed without notes. A watch update must be complete.
+  const { revision, html } = await prepare(source, model, mirror, position().frame, error => {
     console.error(`[vit] speaker notes did not load (${error.message})`);
   });
-  const landing = positionForHash(revision.manifest, location.hash);
-  await revision.frames.stage(landing.frame);
   if (document.readyState !== "complete") await new Promise(resolve => addEventListener("load", resolve, { once: true }));
 
+  // A new hash can arrive while the drawing or notes are in flight.
+  let landing = position();
+  while (!revision.frames.arrived(landing.frame)) {
+    await revision.frames.stage(landing.frame);
+    landing = position();
+  }
   const runtime = createRuntime(createShell(mirror));
   runtime.mount(revision, landing);
   const vit = window.vit = runtime.vit;
@@ -206,6 +220,7 @@ async function boot() {
     try {
       await launchWithSource(source, mirror);
     } catch (error) {
+      source.cancel?.();
       console.error("[vit] failed to load deck:", error);
       if (!mirror) {
         const message = `Could not load deck from ${source.baseURL.href}: ${error.message}`;

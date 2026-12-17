@@ -8,7 +8,7 @@ import { tmpdir } from "node:os";
 import { extname, join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import worker from "../signal/cloudflare/worker.js";
-import { buildRuntime, buildWeb, renderOnline, uiOptions } from "../web/build.mjs";
+import { buildRuntime, buildWeb, renderPlayerHtml, uiOptions } from "../web/build.mjs";
 import { parseManifest } from "../web/source.js";
 import {
   MAX_REGISTRY_SIGNALS, MAX_SIGNAL_URL_LENGTH, fetchSignalOrigins, parseSignalOrigins, playerRegistryUrl,
@@ -205,7 +205,7 @@ const playerSubpathUrl = `${playerOrigin}/vit-typ/`;
 
 // The private deck serves no CORS headers. Only a first-party viewer gets its files.
 const decksDir = join(scratch, "decks");
-const online = renderOnline(runtime)
+const online = renderPlayerHtml("online", runtime)
   .replace("__VIT_CREDENTIALS__", "same-origin")
   .replace("__VIT_PLAYER_URL__", playerSubpathUrl + "registry.json");
 for (const [name, remote] of [["on", true], ["off", false]]) {

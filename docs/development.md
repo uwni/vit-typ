@@ -86,7 +86,9 @@ web/watch.js        Typst event stream, page matching and refresh scheduling
 web/source.js       HTTP and local file sources, preview reconstruction and manifest parsing
 web/transitions.js  manifest defaults, laser data-URL builder, and safe View Transition CSS generation
 web/sanitize.js     inert <template> sanitizer for SVGs and notes.html documents
-web/player.html     HTML template for standalone decks, online decks and the hosted app
+web/player.html     Mustache template for standalone decks, online decks and the hosted app
+web/speaker.html    same-origin speaker popup copied into the package and hosted site
+web/_headers        response headers copied into the hosted site
 web/sw.js           parameterized Service Worker template for hosted /sw.js and /remote/sw.js
 web/Chrome.svelte   toolbar and keyboard shortcuts for the main and speaker windows
 web/Settings.svelte player settings for both windows

@@ -17,7 +17,36 @@ const holdOtherFrames = async (browser, page = 1) => {
   return held;
 };
 
-export async function checkLoading({ page, address }) {
+export async function checkLoading({ page, address, manifest }) {
+  // Snapshot the requests when the first response arrives. A serial loader
+  // cannot pass this check, even on loopback with no artificial delays.
+  const frames = manifest.pages.flatMap(page => page.frames);
+  const target = frames.findIndex((_, i) => manifest.pictures?.[i]?.length);
+  const concurrent = "notes, the deep-linked frame and its pictures start before any of them returns";
+  if (manifest.notes && target >= 0) {
+    const fresh = await open({ port: 9478 });
+    try {
+      const label = await page.evaluate(`return vit.label(${target}, 0);`);
+      const files = [manifest.notes, frames[target].src, ...manifest.pictures[target].map(name => "assets/" + name)];
+      await fresh.send("Page.addScriptToEvaluateOnNewDocument", { source: `
+        const files = new Set(${JSON.stringify(files)}.map(path => new URL(path, location.href).href));
+        const read = window.fetch, started = [];
+        window.fetch = async (url, options) => {
+          if (!files.has(url)) return read(url, options);
+          started.push(url);
+          const response = await read(url, options);
+          window.firstBatch ??= started.slice();
+          return response;
+        };
+      ` });
+      await fresh.goto(address + "#" + label, ".vit-deck[data-ready]");
+      const batch = await fresh.evaluate("return window.firstBatch ?? [];");
+      check(concurrent, batch.length === new Set(files).size
+        && files.every(file => batch.includes(new URL(file, address).href)), JSON.stringify(batch));
+    } finally { fresh.close(); }
+    await page.send("Page.bringToFront");
+  } else check(concurrent, unavailable());
+
   /* The deck is up as soon as the frame it opens on is in, and the others come
      in behind it. Held back at the network, they are not in when it lands; a
      move to one of them waits for its drawing, then lands where it was asked to,

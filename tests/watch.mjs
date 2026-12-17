@@ -92,8 +92,24 @@ try {
   `);
   const check = async (...expected) => assert.deepEqual(await page.evaluate("return statusOfDeck()"), [true, true, true, ...expected]);
 
+  // Hold the new notes until the matching frame is requested. The old
+  // revision must remain usable until both are ready.
+  await page.evaluate(`
+    const read = window.fetch;
+    window.fetch = async (url, options) => {
+      const response = await read(url, options);
+      if (url.endsWith("/frames/2.2.svg")) window.frameLoaded = true;
+      if (url.endsWith("/notes.html")) await new Promise(resolve => window.releaseNotes = resolve);
+      return response;
+    };
+    window.resumeNotes = () => { window.fetch = read; releaseNotes(); };
+  `);
   const right = { side: "right", note: "Updated" };
   save(right);
+  await ready("!!window.releaseNotes && window.frameLoaded");
+  assert.deepEqual(await page.evaluate("return [vit.revision, vit.note(), vitFrames === originalFrames]"), [0, "", true]);
+  await page.evaluate("resumeNotes()");
+  console.log("ok  watch stages the target frame while notes are pending");
   await ready("vit.revision === 1 && !vit.moving");
   await check("desk", 1.25, 3, 2, 2, "#2.4", "Two");
   assert.equal(await page.evaluate("return playing().currentTime >= 5000 && playing().playState === 'running'"), true);

@@ -4,9 +4,24 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>vit</title>
-  <!--__HEAD__-->
+{{#standalone}}
+  <style id="vit-style">__VIT_CSS__</style>
+{{/standalone}}
+{{#hosted}}
+  <link rel="stylesheet" href="player.css">
+{{/hosted}}
 </head>
-<body data-credentials="__VIT_CREDENTIALS__">
-  <!--__BODY__-->
+<body data-credentials="{{credentials}}">
+{{#standalone}}
+  <script id="vit-player">__VIT_PLAYER__</script>
+<script id="vit-chrome">__VIT_CHROME__</script>
+{{/standalone}}
+{{#online}}
+  <script data-player-url="__VIT_PLAYER_URL__">{{{loader}}}</script>
+{{/online}}
+{{#hosted}}
+  <script id="vit-player" data-app data-controller="remote/" src="player.js" defer></script>
+<script id="vit-chrome" src="chrome.js" defer></script>
+{{/hosted}}
 </body>
 </html>

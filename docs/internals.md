@@ -61,8 +61,10 @@ details. Run `npm run test:watch` to check them against an installed Typst.
 The session owns the shell, `window.vit`, input listeners, presenter connections,
 mode, speed and transition coordinator. Each deck revision owns its source,
 drawings, position and link tables, animation plans and thumbnail observer.
-Initial load and reload both prepare detached content, stage the target frame
-and call the same synchronous `mount` in `web/runtime.js`.
+Initial load and reload use the manifest to select the target frame, then load
+its SVG and pictures in parallel with the notes. Both prepare detached content
+before the same synchronous `mount` in `web/runtime.js`. Missing notes are
+tolerated only on first open. Speaker previews skip notes.
 
 A save gets a fresh HTTP source even when only an SVG changed. Navigation
 continues during staging. The watcher checks the destination again before
