@@ -257,7 +257,7 @@ mid-presentation.
 
 ### Player & remote control
 
-`deck` and `player` take two orthogonal options: `player:` chooses packaging (`"standalone"` by default, `"online"` for a thin redirect via `https://uwni.github.io/vit-typ/registry.json`, `"https://<host>/"` for a custom online player or registry JSON, or `false`/`none` for pure content without `index.html`/`remote.js`), and `remote:` is a boolean (default `true`) controlling remote pairing (**R**).
+In `deck` and `player`, `player:` selects standalone packaging (default), an online player, or content only. Online decks use the [default registry](https://uwni.github.io/vit-typ/registry.json) unless you supply a player or registry URL. The `remote:` flag enables pairing (**R**) by default.
 
 ```typst
 #show: deck.with(title: "My talk", player: "online")                    // thin redirect to default online player
@@ -266,7 +266,10 @@ mid-presentation.
 #show: deck.with(title: "My talk", player: false)                       // pure deck content only
 ```
 
-When switching `remote: false` on an existing standalone deck, compile to a fresh directory so stale `remote.js` files are not left behind. **S** opens the live speaker view alongside the remote.
+After switching to `remote: false`, use a fresh output directory to avoid stale
+`remote.js`. **S** opens the speaker view. For a protected online deck,
+set `credentials: "include"` alongside `player: "online"`. See
+[session cookies and CORS](docs/presenter.md#cross-origin-deck-sessions).
 
 #### Pair a phone or tablet
 

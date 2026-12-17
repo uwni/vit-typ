@@ -126,16 +126,17 @@ export function parseSrcUrl(input) {
   return url;
 }
 
-export function resolveHttpBase() {
+export function resolveHttpSource() {
   if (__VIT_HOSTED__) {
-    const src = new URLSearchParams(location.search).get("src");
-    return src ? parseSrcUrl(src) : null;
+    const params = new URLSearchParams(location.search);
+    const base = parseSrcUrl(params.get("src"));
+    return base && createHttpSource(base, { credentials: params.get("credentials") ?? "same-origin" });
   }
   if (location.protocol === "file:") return null;
-  return new URL("./", location.href);
+  return createHttpSource(new URL("./", location.href));
 }
 
-export function createHttpSource(baseURL, { cache } = {}) {
+export function createHttpSource(baseURL, { cache, credentials } = {}) {
   const base = new URL(baseURL);
   const controller = new AbortController();
   const { signal } = controller;
@@ -146,8 +147,10 @@ export function createHttpSource(baseURL, { cache } = {}) {
     const target = new URL(safe, base);
     const requestSignal = timeout && AbortSignal.any && AbortSignal.timeout
       ? AbortSignal.any([signal, AbortSignal.timeout(timeout)]) : signal;
+    if (target.origin !== base.origin || !target.pathname.startsWith(base.pathname))
+      throw new Error(`Invalid deck path: ${path}`);
     const response = await fetch(target.href, {
-      priority: needed ? "high" : "low", cache: retry ? "no-store" : cache, signal: requestSignal,
+      credentials, priority: needed ? "high" : "low", cache: retry ? "no-store" : cache, signal: requestSignal,
     });
     if (!response.ok) throw new Error(`${safe}: ${response.status} ${response.statusText}`);
     return response.text();

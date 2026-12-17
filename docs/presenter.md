@@ -260,3 +260,21 @@ was overtaken by the next one: `begin` is a prediction, `here` is the fact.
 The counter and progress bar in both controllers follow the position
 published by the stage on `vit:drawn`. This keeps the displayed number and
 the slide label attached to pen samples in sync.
+
+## Cross-origin deck sessions
+
+The online player uses the Fetch default `same-origin`. To send session cookies
+to a cross-origin deck host, sign in there first and set the mode on the deck.
+
+```typ
+#show: deck.with(player: "online", credentials: "include")
+```
+
+For a direct player link, append `&credentials=include` to `?src=…`. The mode
+applies from the first manifest request through frames, pictures and notes.
+Use `"omit"` to exclude credentials even for same-origin requests. The player
+never changes modes after a failed request.
+
+With `"include"`, the deck host must allow the exact player origin and return
+`Access-Control-Allow-Credentials: true`. Browser cookie policies still apply.
+The registry and signaling requests are independent of this setting.

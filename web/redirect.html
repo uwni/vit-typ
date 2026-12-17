@@ -48,6 +48,8 @@
       }
       if (location.protocol === "http:" || location.protocol === "https:") {
         player.searchParams.set("src", new URL("./", location.href).href);
+        const credentials = "__VIT_CREDENTIALS__";
+        if (credentials !== "same-origin") player.searchParams.set("credentials", credentials);
         player.hash = location.hash;
       }
       location.replace(player.href);

@@ -61,6 +61,10 @@
   /// `remote.js`, while preserving `manifest.remote`).
   /// -> none | bool | str
   player: "standalone",
+  /// Fetch credentials for online deck requests. Use "include" for a
+  /// cross-origin session or "omit" to send no credentials.
+  /// -> str
+  credentials: "same-origin",
   /// Whether remote control pairing (`R`) is enabled. Preserved in
   /// `manifest.json` across all `player` modes; in `"standalone"` mode, `true`
   /// emits `remote.js` for offline two-way QR pairing and `false` omits it.
@@ -88,6 +92,7 @@
     )
     if player.ends-with("/") or player.ends-with(".json") { player } else { player + "/" }
   }
+  assert(credentials in ("same-origin", "include", "omit"), message: "credentials must be same-origin, include or omit")
   assert(type(remote) == bool, message: "remote must be true or false")
   let remote-enabled = remote
   context {
@@ -115,7 +120,10 @@
           asset("remote.js", read("web/remote.js", encoding: none))
         }
       } else if type(player-mode) == str {
-        asset("index.html", bytes(read("web/redirect.html").replace("__VIT_PLAYER_URL__", player-mode)))
+        let redirect = read("web/redirect.html")
+          .replace("__VIT_CREDENTIALS__", credentials)
+          .replace("__VIT_PLAYER_URL__", player-mode)
+        asset("index.html", bytes(redirect))
       }
       // Clash assertion in an isolated context so a failure never empties the
       // deck on alternate introspection passes.

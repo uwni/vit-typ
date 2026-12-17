@@ -191,7 +191,9 @@ registrySignals = [deadOrigin, signalServer.origin];
 
 // Create two decks with thin redirect index.html (port C)
 const decksDir = join(scratch, "decks");
-const redirectHtml = readFileSync("web/redirect.html", "utf8").replaceAll("__VIT_PLAYER_URL__", playerSubpathUrl + "registry.json");
+const redirectHtml = readFileSync("web/redirect.html", "utf8")
+  .replace("__VIT_CREDENTIALS__", "same-origin")
+  .replace("__VIT_PLAYER_URL__", playerSubpathUrl + "registry.json");
 for (const [name, remote] of [["on", true], ["off", false]]) {
   const dir = join(decksDir, name);
   mkdirSync(join(dir, "frames"), { recursive: true });

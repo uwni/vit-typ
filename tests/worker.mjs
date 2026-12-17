@@ -14,6 +14,7 @@ import { fromB64Url } from "../web/remote/protocol.js";
 import { encryptAnswer, decryptAnswer, parseVit2, buildVit2Url } from "../web/remote/signal.js";
 import { MIME, makeWorkerEnv as makeEnv, patchResponse101 } from "./signal-harness.mjs";
 import { open } from "./cdp.mjs";
+import { checkDeckCredentials } from "./credentials.mjs";
 
 const checks = [];
 const check = (name, ok, detail = "") => checks.push({ name, ok: !!ok, detail });
@@ -294,6 +295,7 @@ try {
   check("pure static deployment silently degrades one-way signaling to offline vit1 QR",
     qrCode.startsWith(hostedUrl + "remote/#vit1:offer:") && page.errors.length === 0,
     `qr=${qrCode.slice(0, 60)} errors=${page.errors.join("; ")}`);
+  await checkDeckCredentials(page, hostedUrl, check);
 } finally {
   page?.close();
   hostedServer.close();

@@ -6,7 +6,7 @@ import { buildRulesCss, buildTokensCss } from "./transitions.js";
 import { parseNotesDocument } from "./sanitize.js";
 import { filesFromInput } from "./local.js";
 import {
-  createHttpSource, createLocalSource, createMirrorSource, positionForHash, parseSrcUrl, resolveHttpBase
+  createLocalSource, createMirrorSource, positionForHash, parseSrcUrl, resolveHttpSource
 } from "./source.js";
 import { createFrames } from "./frames.js";
 import { watch } from "./watch.js";
@@ -176,6 +176,7 @@ function requestUserSource(initialError = "") {
         if (!parsed) return "Enter a deck URL.";
         const next = new URL(location.href);
         next.searchParams.set("src", parsed.href);
+        next.searchParams.delete("credentials");
         next.hash = "";
         location.assign(next.href);
         return "";
@@ -204,21 +205,21 @@ async function boot() {
     return;
   }
 
-  let base = null;
+  let source = null;
   try {
-    base = resolveHttpBase();
+    source = resolveHttpSource();
   } catch (error) {
     if (!mirror) requestUserSource(error.message);
     return;
   }
 
-  if (base) {
+  if (source) {
     try {
-      await launchWithSource(createHttpSource(base), mirror);
+      await launchWithSource(source, mirror);
     } catch (error) {
       console.error("[vit] failed to load deck:", error);
       if (!mirror && __VIT_HOSTED__) {
-        requestUserSource(`Could not load deck from ${base.href}: ${error.message}`);
+        requestUserSource(`Could not load deck from ${source.baseURL.href}: ${error.message}`);
       }
     }
     return;
