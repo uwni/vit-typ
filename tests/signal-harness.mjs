@@ -160,10 +160,11 @@ export async function startSignalServer({ allowedOrigins, tls }) {
     createPair: () => [null, pendingAdapter],
   });
   const restore = patchResponse101();
-  const requests = [];
+  const requests = [], credentialed = [];
   const server = createServer(tls, async (req, res) => {
     const base = `https://127.0.0.1:${server.address().port}`;
     const url = new URL(req.url, base);
+    if (req.headers.cookie) credentialed.push(req.method);
     requests.push(`${req.method} ${url.pathname}`);
     const chunks = [];
     for await (const c of req) chunks.push(c);
@@ -207,7 +208,7 @@ export async function startSignalServer({ allowedOrigins, tls }) {
     env,
     rooms,
     wakes,
-    requests,
+    requests, credentialed,
     close: () => { restore(); return new Promise(r => server.close(r)); },
   };
 }

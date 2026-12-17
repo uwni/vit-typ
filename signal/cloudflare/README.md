@@ -9,6 +9,7 @@ The built frontend (`dist/web/`) contains no hardcoded domain. It serves both th
 
 ## Prerequisites
 
+- Full Git history and the matching sibling `@uwni/tween` checkout (see [development](../../docs/development.md))
 - Node.js (to build `dist/web/`; Typst is not required)
 - A Cloudflare account (Workers Free Tier works) and `wrangler` (run via `npx wrangler` after `npx wrangler login`)
 
@@ -17,9 +18,9 @@ The built frontend (`dist/web/`) contains no hardcoded domain. It serves both th
 From the repository root:
 
 ```sh
-npm install
+npm ci
 npm run build:web
-npx wrangler deploy -c signal/cloudflare/wrangler.toml
+npx wrangler@4.175.0 deploy -c signal/cloudflare/wrangler.toml
 ```
 
 Paths inside `wrangler.toml` (`main = "worker.js"` and `directory = "../../dist/web"`) are resolved relative to `signal/cloudflare/`. Change `name = "vit"` if you want a different Worker name, and mount any custom domain at the **origin root** (`/`) rather than a subpath.
@@ -77,8 +78,8 @@ Add your deployed Worker origin to the player's `registry.json` (served beside t
 ```
 
 The desktop and phone load the registry from the controller host. They try
-the listed services in order and finally the controller origin. Keep
-previous `runtime/` releases when deploying. To use your own asset host:
+the listed services in order and finally the controller origin. Both manual and CI builds
+restore and verify previously shipped `runtime/` releases from Git. To use your own asset host:
 
 ```typst
 #show: deck.with(title: "My talk", player: "https://<your-player-url>/")

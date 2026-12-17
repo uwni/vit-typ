@@ -3,6 +3,7 @@
 // Returns valid signaling origins in priority order, always appending the
 // controller origin as a final fallback (so self-hosted Workers
 // work out of the box). Missing, empty, or unreachable registry degrades cleanly.
+import { signalRequest } from "./request.js";
 import { isSecureOrigin, parseSignalUrl } from "./protocol.js";
 
 export const MAX_REGISTRY_SIGNALS = 32;
@@ -38,21 +39,17 @@ export function parseSignalOrigins(data, currentOrigin = globalThis.location?.or
 }
 
 export async function fetchSignalOrigins({
-  registryUrl = playerRegistryUrl(),
+  registryUrl = playerRegistryUrl(), signal,
   timeoutMs = REGISTRY_TIMEOUT_MS,
   fetchImpl = globalThis.fetch,
   currentOrigin = globalThis.location?.origin,
 } = {}) {
-  let list = [];
-  if (typeof fetchImpl === "function" && parseSignalUrl(registryUrl, currentOrigin)) {
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), timeoutMs);
-    try {
-      const response = await fetchImpl(registryUrl, { credentials: "omit", referrerPolicy: "no-referrer", cache: "no-store", signal: controller.signal });
-      if (response.ok) list = parseSignalOrigins(await response.json(), currentOrigin);
-    } catch { }
-    finally { clearTimeout(timer); }
-  }
+  const data = parseSignalUrl(registryUrl, currentOrigin)
+    ? await signalRequest(registryUrl, { fetchImpl, signal, timeoutMs, cache: "no-store" },
+      response => response.ok ? response.json() : null)
+    : null;
+  if (signal?.aborted) return [];
+  const list = parseSignalOrigins(data, currentOrigin);
   try {
     if (currentOrigin && isSecureOrigin(new URL(currentOrigin)) && !list.includes(currentOrigin)) {
       list.push(currentOrigin);

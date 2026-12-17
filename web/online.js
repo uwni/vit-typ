@@ -1,5 +1,8 @@
+import { loadAsset } from "./loader.js";
+import { requestPreview } from "./preview.js";
+
 (async () => {
-  const target = "__VIT_PLAYER_URL__";
+  const target = document.currentScript.dataset.playerUrl;
   const parsePlayer = value => {
     if (typeof value !== "string" || value.length > 512) return null;
     try {
@@ -9,8 +12,11 @@
       return url;
     } catch { return null; }
   };
+  const preview = await requestPreview();
   let player = null;
-  if (target.endsWith(".json")) {
+  if (preview) {
+    player = parsePlayer(preview.player);
+  } else if (target.endsWith(".json")) {
     const ctrl = new AbortController();
     const timer = setTimeout(() => ctrl.abort(), 3000);
     try {
@@ -30,30 +36,34 @@
     player = parsePlayer(target);
   }
   if (!player) throw new Error("No usable player URL");
-  const base = new URL("runtime/__VIT_BUILD__/", player);
+  // The opener supplies only the resolved server. Version and integrity are
+  // pinned by the deck itself, including in both preview frames.
+  const base = new URL("runtime/" + __VIT_BUILD__ + "/", player);
   const integrity = __VIT_INTEGRITY__;
-  function load(file, properties) {
-    return new Promise((resolve, reject) => {
-      const css = file.endsWith(".css");
-      const element = document.createElement(css ? "link" : "script");
-      Object.assign(element, properties, {
-        crossOrigin: "anonymous", referrerPolicy: "no-referrer", integrity: integrity[file],
-        onload: resolve, onerror: () => reject(new Error("Cannot load " + file)),
-      });
-      if (file === "player.js") {
-        element.dataset.controller = new URL("remote/", player).href;
-        element.dataset.remoteIntegrity = integrity["remote.js"];
-      }
-      element[css ? "href" : "src"] = new URL(file, base).href;
-      document.head.append(element);
-    });
+  const load = (file, element) => loadAsset(element, new URL(file, base), integrity[file]);
+  const css = document.createElement("link");
+  css.rel = "stylesheet";
+  const chrome = document.createElement("script");
+  chrome.id = "vit-chrome";
+  const script = document.createElement("script");
+  script.id = "vit-player";
+  script.dataset.playerRoot = player.href;
+  script.dataset.controller = new URL("remote/", player).href;
+  script.dataset.remoteIntegrity = integrity["remote.js"];
+  script.vitPreview = preview;
+  try {
+    await Promise.all([load("player.css", css), load("chrome.js", chrome)]);
+    await load("player.js", script);
+  } catch (error) {
+    css.remove();
+    chrome.remove();
+    throw error;
   }
-  await Promise.all([
-    load("player.css", { rel: "stylesheet" }),
-    load("chrome.js", { id: "vit-chrome" }),
-  ]);
-  await load("player.js", { id: "vit-player" });
 })().catch(error => {
   console.error("[vit]", error);
-  document.body.textContent = 'Online player unavailable. Recompile with player: "standalone" for offline use.';
+  document.body.textContent = 'Online player unavailable. Recompile with player: "standalone" for offline use. ';
+  const retry = document.createElement("button");
+  retry.textContent = "Retry";
+  retry.onclick = () => location.reload();
+  document.body.append(retry);
 });

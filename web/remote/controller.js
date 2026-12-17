@@ -1,6 +1,5 @@
 import { pair } from "./link.js";
 import { isOfferFragment } from "./protocol.js";
-import { fetchSignalOrigins, playerRegistryUrl } from "./registry.js";
 import { rtcPort } from "./transport.js";
 import { presenter } from "../presenter.js";
 import { DEFAULTS, HEX_COLOR } from "../transitions.js";
@@ -350,12 +349,9 @@ export async function controller(view) {
   document.head.appendChild(document.createElement("style")).textContent = styles;
   const setup = document.querySelector("#setup"), remote = document.querySelector("#remote");
   let dispose;
-  const resolveSignals = view.location.protocol === "file:"
-    ? null
-    : () => fetchSignalOrigins({ registryUrl: playerRegistryUrl(view.location.href, true) });
   const link = pair(document.querySelector("#pair"), {
     host: false,
-    resolveSignals,
+    controllerURL: view.location.href,
     onOpen(peer, fast) {
       dispose = mount(remote, rtcPort(peer, fast), () => link.start());
       setup.hidden = true;

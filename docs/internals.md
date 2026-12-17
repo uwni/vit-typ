@@ -39,8 +39,8 @@ writes a directory: one SVG document per frame (`frames/<page>.<frame>.svg`),
 each a page that Typst laid out under the document's `set page` and exported
 whole, its size, fill and background included, `manifest.json`, `notes.html`
 (always emitted to keep layout at two passes; `manifest.notes` is `null` when
-empty), `assets/*` (passthrough SVGs), and optionally `index.html` and `speaker.html`
-(plus `remote.js` for standalone pairing). On paper the same frames are the
+empty), `assets/*` (passthrough SVGs) and the files in `manifest.playerFiles`
+(`index.html`, `speaker.html`, optional `remote.js`). On paper the frames are the
 PDF's pages. The deck body is laid out **once** in the bundle compile: every
 slide writes its frame SVG documents, and `player.typ` queries the resolved
 slides and records afterward to emit `manifest.json` and `notes.html`. At load
@@ -178,9 +178,10 @@ stylesheet has them too.
 **Local files.** A hosted deck uses `fetch`. On `file://`, `web/local.js`
 asks the presenter to choose the compiled directory. It retains just the
 `File` objects named by the frame paths and picture table. The same loading
-queue reads their text on demand. Each local speaker preview requests the
-files from the main window over a private `MessageChannel`. The main window
-checks the requesting frame against the two live previews before replying.
+queue reads their text on demand. Each speaker preview requests the
+resolved player directory and HTTP source or selected files over a private
+`MessageChannel`. The main window checks the origin and the live frame
+before replying.
 No folder selection or file handles travel over WebRTC.
 
 **Which drawings stay attached.** In Chrome with accessibility enabled,

@@ -1,5 +1,5 @@
 /* End-to-end Hosted Web App checks:
-   1. Hosted Local Folder source + Speaker View dual-iframe MessageChannel reuse (?vit-local=1)
+   1. Hosted Local Folder source + Speaker View dual-iframe MessageChannel reuse
    2. Real two-browser one-way signaling through signal/cloudflare/worker.js + SignalRoom DO
       (desktop opens WS /api/signal/open → QR vit2 URL → phone opens /remote/#vit2:... →
       POST /api/signal/:room with AES-GCM encrypted Answer → desktop WS delivers Answer →
@@ -129,16 +129,17 @@ try {
       && localLoaded.note0.includes("First page note") && localLoaded.isLocal,
     JSON.stringify(localLoaded));
 
-  // Open Speaker View in Hosted Local Folder mode: both iframes must reuse memory Files via MessageChannel (?vit-local=1)
+  // Open Speaker View in Hosted Local Folder mode: both iframes must reuse memory Files via MessageChannel
   const speakerOk = await desktop.evaluate(`
     document.querySelector("[data-act=speaker]").click();
     const pop = window.open("", "vit-speaker");
     const end = Date.now() + 8000;
-    let nowReady = false, nextReady = false, srcHasFlag = false;
+    let nowReady = false, nextReady = false, localMirrors = false;
     while (Date.now() < end) {
       const now = pop?.document.querySelector("main iframe");
       const next = pop?.document.querySelector("aside iframe");
-      srcHasFlag = !!(now?.src?.includes("vit-local=1") && next?.src?.includes("vit-local=1"));
+      localMirrors = [now, next].every(frame => frame?.contentWindow?.vitFrames?.source.kind === "local"
+        && !new URL(frame.src).searchParams.has("vit-local"));
       nowReady = !!now?.contentDocument?.querySelector(".vit-deck[data-ready]");
       nextReady = !!next?.contentDocument?.querySelector(".vit-deck[data-ready]");
       if (nowReady && nextReady) break;
@@ -146,10 +147,10 @@ try {
     }
     const noteText = pop?.document.querySelector(".vit-notes")?.textContent ?? "";
     pop?.close();
-    return { srcHasFlag, nowReady, nextReady, noteText };
+    return { localMirrors, nowReady, nextReady, noteText };
   `);
   check("Hosted local-folder Speaker View reuses memory Files across both mirror iframes",
-    speakerOk.srcHasFlag && speakerOk.nowReady && speakerOk.nextReady && speakerOk.noteText.includes("First page note"),
+    speakerOk.localMirrors && speakerOk.nowReady && speakerOk.nextReady && speakerOk.noteText.includes("First page note"),
     JSON.stringify(speakerOk));
 
   // 2. End-to-end one-way signaling: desktop presses R -> vit2 QR URL -> phone opens URL -> WebRTC connects with NO second scan!

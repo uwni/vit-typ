@@ -1,7 +1,7 @@
 // Deck data sources: HTTP Source (current directory or Hosted ?src=) and
 // Local File Source (file:// folder picker, Hosted drag-and-drop / directory
 // picker, or speaker mirror MessageChannel). Both start from manifest.json.
-import { normalizeRelPath, requestMirrorFiles } from "./local.js";
+import { normalizeRelPath } from "./local.js";
 import { isLocalHttp } from "./remote/protocol.js";
 import { DEFAULTS, finiteNumber, validEasing } from "./transitions.js";
 
@@ -208,8 +208,8 @@ export async function createLocalSource(fileMap) {
   };
 }
 
-export async function createMirrorSource() {
-  const files = await requestMirrorFiles();
+export async function createMirrorSource({ base, credentials, files }) {
+  if (base) return createHttpSource(parseSrcUrl(base), { credentials });
   const result = await createLocalSource(files);
   if (!result.source) throw new Error(result.error || `Missing ${result.missing}`);
   return result.source;

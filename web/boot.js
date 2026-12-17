@@ -4,6 +4,7 @@
 // deck DOM and safe View Transition stylesheet, then starts the player and remote controls.
 import { buildRulesCss, buildTokensCss } from "./transitions.js";
 import { parseNotesDocument } from "./sanitize.js";
+import { requestPreview } from "./preview.js";
 import { filesFromInput } from "./local.js";
 import {
   createLocalSource, createMirrorSource, positionForHash, parseSrcUrl, resolveHttpSource
@@ -30,7 +31,7 @@ const el = (tag, attrs = {}, text) => {
   return node;
 };
 
-const player = document.getElementById("vit-player");
+const player = document.currentScript ?? document.getElementById("vit-player");
 const app = player.hasAttribute("data-app");
 const controllerURL = player.dataset.controller ? new URL(player.dataset.controller, location.href).href : null;
 
@@ -191,23 +192,14 @@ async function boot() {
   const mirror = window.name.startsWith("vit-mirror");
   if (!mirror) registerPwa();
 
-  const mirrorLocal = mirror && parent !== window && (
-    location.protocol === "file:" || new URLSearchParams(location.search).has("vit-local")
-  );
-  if (mirrorLocal) {
-    try {
-      await launchWithSource(await createMirrorSource(), true);
-    } catch (error) {
-      console.error("[vit] mirror source failed:", error);
-    }
-    return;
-  }
-
-  let source = null;
+  let source;
   try {
-    source = resolveHttpSource(app, document.body.dataset.credentials);
+    const preview = player.vitPreview ?? await requestPreview();
+    delete player.vitPreview;
+    source = preview ? await createMirrorSource(preview) : resolveHttpSource(app, document.body.dataset.credentials);
   } catch (error) {
-    if (!mirror) requestUserSource(error.message);
+    if (mirror) document.body.append(el("p", { role: "alert" }, error.message));
+    else requestUserSource(error.message);
     return;
   }
 
@@ -228,8 +220,8 @@ async function boot() {
   if (!mirror) requestUserSource();
 }
 
-if (document.readyState === "loading") {
-  document.addEventListener("DOMContentLoaded", () => { boot(); }, { once: true });
-} else {
-  boot();
+// A timed-out online script can still execute after the loader removed it.
+if (player.isConnected) {
+  if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", boot, { once: true });
+  else boot();
 }

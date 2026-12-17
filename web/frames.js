@@ -230,7 +230,6 @@ export function createFrames(manifest, source, pages, onDraw) {
 
   const api = {
     source,
-    local: source.localFiles,
     get disposed() { return disposed; },
     async stage(frame) {
       if (disposed || arrived(frame)) return;

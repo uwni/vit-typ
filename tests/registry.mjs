@@ -16,6 +16,7 @@ import {
 import { canSignal, openSignalRoom, postSignalAnswer, signalWebSocketUrl } from "../web/remote/signal.js";
 import { MIME, loopbackTLS, makeWorkerEnv, startSignalServer } from "./signal-harness.mjs";
 import { open } from "./cdp.mjs";
+import { checkAssetTimeouts, checkFileMirrors, checkMirrors } from "./session.mjs";
 
 const checks = [];
 const check = (name, ok, detail = "") => checks.push({ name, ok: !!ok, detail });
@@ -172,18 +173,22 @@ const deadOrigin = `https://127.0.0.1:${deadServer.address().port}`;
 await new Promise(r => deadServer.close(r));
 
 // Pure static player server mounted at subpath `/vit-typ/` (port A, zero signaling routes!)
-let registrySignals = [];
+let registrySignals = [], registryReads = 0, registryDown = false, privateReads = 0;
 const playerServer = createServer(tls, (req, res) => {
   const url = new URL(req.url, "https://127.0.0.1");
   if (!url.pathname.startsWith("/vit-typ/")) { res.writeHead(404); res.end(); return; }
   if (url.pathname.startsWith("/vit-typ/runtime/")) res.setHeader("Access-Control-Allow-Origin", "*");
   const sub = url.pathname.slice("/vit-typ/".length);
   if (sub === "registry.json") {
+    registryReads++;
+    if (req.headers.cookie?.includes("controller=test")) privateReads++;
+    if (registryDown) { res.writeHead(503).end(); return; }
     res.writeHead(200, { "content-type": "application/json", "cache-control": "no-store", "access-control-allow-origin": "*" });
     res.end(JSON.stringify({ schema: 1, players: [playerSubpathUrl], signals: registrySignals }));
     return;
   }
   const rel = sub === "" ? "index.html" : sub.endsWith("/") ? sub + "index.html" : sub;
+  if (rel === "remote/index.html") res.setHeader("Set-Cookie", "controller=test; Path=/; HttpOnly; SameSite=Strict");
   const full = resolve(webDir, rel);
   if (!full.startsWith(webDir) || !existsSync(full)) { res.writeHead(404); res.end(); return; }
   res.writeHead(200, { "content-type": MIME[extname(full)] ?? "application/octet-stream" });
@@ -240,21 +245,12 @@ try {
     opened.href === address && opened.label === "2" && opened.workers === 0 && opened.verified === 3
       && opened.controller === playerSubpathUrl + "remote/", JSON.stringify(opened));
 
-  await desktop.goto(deckBase + "off/#1", ".vit-deck[data-ready]");
-  const mirrors = await desktop.evaluate(`
-    document.querySelector("[data-act=speaker]").click();
-    const pop = window.open("", "vit-speaker");
-    try {
-      for (let i = 0; i < 100; i++) {
-        const frames = [...pop.document.querySelectorAll("iframe")];
-        if (frames.length === 2 && frames.every(f => f.contentDocument?.querySelector(".vit-deck[data-ready]")))
-          return pop.location.origin === location.origin && frames.every(f => f.contentWindow.location.origin === location.origin);
-        await new Promise(resolve => setTimeout(resolve, 60));
-      }
-      return false;
-    } finally { pop.close(); }
-  `);
-  check("both speaker previews stay on the private deck origin", mirrors);
+  await desktop.goto(deckBase + "off/?vit-local=1&src=/on/&credentials=omit#1", ".vit-deck[data-ready]");
+  const reads = registryReads;
+  registryDown = true;
+  await checkMirrors(desktop, check);
+  registryDown = false;
+  check("speaker previews do not resolve the registry again", reads === 2 && registryReads === reads);
   await desktop.goto(address, ".vit-deck[data-ready]");
 
   // 2b. True cross-origin E2E with failover: deadOrigin -> signalServer (CORS OPTIONS + WS + POST)
@@ -281,6 +277,9 @@ try {
     vit2Url.startsWith(playerSubpathUrl + "remote/#vit2:") && paired && sawWs && sawOpt && sawPost
       && desktop.errors.length === 0 && phone.errors.length === 0,
     JSON.stringify({ vit2Prefix: vit2Url.slice(0, 60), paired, requests: signalServer.requests, dErr: desktop.errors, pErr: phone.errors }));
+
+  check("the controller session reaches its own registry and stays off the cross-origin POST",
+    privateReads === 1 && sawPost && !signalServer.credentialed.length);
 
   // Both a throttled signaling service and a static host must offer two-way pairing.
   let throttled = 0;
@@ -309,11 +308,23 @@ try {
   const noRemote = await desktop.evaluate(`return !document.querySelector("[data-act=remote]") && !vit.pair`);
   check("online player hides remote controls when manifest.remote is false", noRemote);
 
-  const file = pathToFileURL(join(decksDir, "on/index.html")).href;
+  const folder = join(decksDir, "on");
+  // File iframes can have opaque origins, so report readiness from inside.
+  const testFile = join(folder, "file.html");
+  writeFileSync(testFile, online.replace("</body>", `<script>
+    if (parent !== window) document.addEventListener("vit:ready", () => {
+      parent.opener.postMessage({ readyMirror: window.name, kind: vitFrames.source.kind }, "*");
+    });
+  </script></body>`));
+  const file = pathToFileURL(testFile).href;
   await desktop.goto(file, ".vit-local input");
   check("file:// keeps the deck URL and opens the folder chooser",
     await desktop.evaluate(`return location.href === ${JSON.stringify(file)} && vitOpen.mode === "file";`));
 
+  registryDown = true;
+  await checkFileMirrors(desktop, folder, check);
+  registryDown = false;
+  await checkAssetTimeouts(desktop, address, check);
   writeFileSync(join(webDir, "runtime", runtime.id, "player.js"), "window.tampered = true");
   await desktop.goto(deckBase + "off/", "body");
   check("an altered runtime cannot execute on the deck origin", await desktop.evaluate(`

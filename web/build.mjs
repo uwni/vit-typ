@@ -5,7 +5,7 @@
 import { build as viteBuild } from "vite";
 import postcss from "postcss";
 import tailwind from "@tailwindcss/postcss";
-import { createHash } from "node:crypto";
+import { createRelease, hash12, restoreReleases, writeRelease } from "./releases.mjs";
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, extname, join, resolve } from "node:path";
@@ -50,7 +50,6 @@ const viteBase = {
   },
 };
 
-const hash12 = content => createHash("sha256").update(content).digest("hex").slice(0, 12);
 const escapeInlineScript = code => code.replace(/<\/script/gi, "<\\/script");
 
 function qrAssets() {
@@ -196,17 +195,22 @@ export async function buildRuntime(ui) {
       "chrome.js": escapeInlineScript(readAsset("chrome.js")),
       "remote.js": readAsset("remote.js"),
     };
-    const integrity = Object.fromEntries(Object.entries(files).map(([name, content]) =>
-      [name, "sha384-" + createHash("sha384").update(content).digest("base64")]));
-    return { files, integrity, id: hash12(JSON.stringify(integrity)) };
+    const release = createRelease(files);
+    await buildScript(dir, "web/online.js", "online.js", {
+      define: {
+        __VIT_BUILD__: JSON.stringify(release.id),
+        __VIT_INTEGRITY__: JSON.stringify(release.integrity),
+      },
+    });
+    return { ...release, loader: readAsset("online.js") };
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
 }
 
-const renderPlayerHtml = (head, body, credentials = "__VIT_CREDENTIALS__") => read("web/player.html")
+export const renderPlayerHtml = (head, body, credentials = "__VIT_CREDENTIALS__", template = read("web/player.html")) => template
   .replace("__VIT_CREDENTIALS__", credentials)
-  .replace("  <!--__HEAD__-->\n", () => head ? `  ${head}\n` : "")
+  .replace(/^[ \t]*<!--__HEAD__-->(?:\r?\n)?/m, () => head ? `  ${head}\n` : "")
   .replace("<!--__BODY__-->", () => body);
 
 function writeServiceWorker(outDir, { cachePrefix, ignorePrefixes, files }) {
@@ -221,25 +225,18 @@ function writeServiceWorker(outDir, { cachePrefix, ignorePrefixes, files }) {
 
 const speaker = '<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Speaker view</title></head><body></body></html>';
 
-export function renderOnline({ id, integrity }) {
-  const loader = read("web/online.js")
-    .replace("__VIT_BUILD__", id)
-    .replace("__VIT_INTEGRITY__", JSON.stringify(integrity));
-  return renderPlayerHtml("", `<script>${escapeInlineScript(loader)}</script>`);
-}
-
-function writeRelease(dir, { id, files }) {
-  const release = join(dir, "runtime", id);
-  mkdirSync(release, { recursive: true });
-  for (const [name, content] of Object.entries(files)) writeFileSync(join(release, name), content);
+export function renderOnline({ loader }) {
+  return renderPlayerHtml("", '<script data-player-url="__VIT_PLAYER_URL__">' + escapeInlineScript(loader) + '</script>');
 }
 
 export async function buildStandalone(webDir, ui, runtime) {
   runtime ??= await buildRuntime(ui);
   // The Typst package carries only its own release. Static hosts keep older ones too.
   rmSync(join(webDir, "runtime"), { recursive: true, force: true });
+  rmSync(join(webDir, "release.txt"), { force: true });
   writeRelease(webDir, runtime);
-  writeFileSync(join(webDir, "release.txt"), runtime.id);
+  const { id, integrity } = runtime;
+  writeFileSync(join(webDir, "release.json"), JSON.stringify({ id, integrity }, null, 2) + "\n");
   const style = '<style id="vit-style">__VIT_CSS__</style>';
   const scripts = '<script id="vit-player">__VIT_PLAYER__</script>\n<script id="vit-chrome">__VIT_CHROME__</script>';
   writeFileSync(join(webDir, "index.html"), renderPlayerHtml(style, scripts));
@@ -276,7 +273,7 @@ const HOSTED_HEADERS = `/*
 // or any static file server — zero hardcoded domains, zero inline scripts.
 export async function buildWeb(outDir, ui, runtime) {
   runtime ??= await buildRuntime(ui);
-  mkdirSync(outDir, { recursive: true });
+  restoreReleases(outDir, root);
   // Existing decks reference immutable releases, including after an app update.
   for (const entry of readdirSync(outDir)) {
     if (entry !== "runtime") rmSync(join(outDir, entry), { recursive: true, force: true });

@@ -1,7 +1,6 @@
 import { rtcPort } from "./transport.js";
 import { pair } from "./link.js";
 import { preview } from "./preview.js";
-import { fetchSignalOrigins, playerRegistryUrl } from "./registry.js";
 
 export function pairing(vit, status) {
   const panel = document.createElement("dialog");
@@ -42,17 +41,9 @@ export function pairing(vit, status) {
     });
   }
 
-  const controllerURL = vit.deck.dataset.controller;
-  const resolveSignals = controllerURL
-    ? () => fetchSignalOrigins({
-      registryUrl: playerRegistryUrl(controllerURL, true),
-      currentOrigin: new URL(controllerURL).origin,
-    })
-    : null;
   const link = pair(panel, {
     host: true,
-    controllerURL,
-    resolveSignals,
+    controllerURL: vit.deck.dataset.controller,
     onOpen(peer, fast) {
       channel = peer;
       fastChannel = fast;

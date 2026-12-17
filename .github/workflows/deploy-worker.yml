@@ -5,10 +5,11 @@ on:
     branches: [main]
     paths:
       - "web/**"
-      - "typst/web/runtime/**"
+      - "typst/web/**"
       - "signal/**"
       - "registry.json"
       - "package.json"
+      - "package-lock.json"
       - "vite.config.ts"
       - ".github/workflows/deploy-worker.yml"
   workflow_dispatch:
@@ -31,6 +32,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: uwni/tween
+          ref: 3e9369dbeba414c30134a6977dd294bde3458dbe
           path: tween/0.1.0
 
       - name: Setup Node.js
@@ -40,23 +42,15 @@ jobs:
 
       - name: Install dependencies
         working-directory: vit
-        run: npm install --no-audit --no-fund
+        run: npm ci --no-audit --no-fund
 
       - name: Build online player (dist/web)
         working-directory: vit
         run: npm run build:web
-
-      - name: Include the exact runtime shipped with each published package
-        working-directory: vit
-        shell: bash
-        run: |
-          git log --first-parent --format=%H -- typst/web/runtime | while read -r rev; do
-            git archive "$rev:typst/web/runtime" | tar -x -C dist/web/runtime
-          done
 
       - name: Deploy to Cloudflare Workers
         working-directory: vit
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-        run: npx wrangler@latest deploy -c signal/cloudflare/wrangler.toml
+        run: npx wrangler@4.175.0 deploy -c signal/cloudflare/wrangler.toml

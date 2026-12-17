@@ -1,6 +1,6 @@
 # Building the package
 
-For maintainers changing the browser code, run `npm install` and
+For maintainers changing the browser code, run `npm ci` and
 `npm run build` in the checkout. This builds the shared player assets in
 `typst/web/`, the release package under `dist/<version>/`, the deployable hosted
 web app under `dist/web/` (`npm run build:web` builds it alone without Typst),
@@ -34,13 +34,24 @@ binary files and lockfiles.
 
 ## Publishing online assets
 
-Build the package and frontend together. Commit the generated `typst/web/`
-directory with the source. Each package carries its own `runtime/<digest>/`.
-Publish that directory unchanged before distributing new online decks.
-Local builds preserve older releases under `dist/web/runtime/`. On a clean
-checkout, the deployment workflow restores the releases shipped on the main
-branch from Git history. Other hosts should retain these directories across
-deployments so existing decks can keep loading their release.
+Use a full Git checkout and the sibling `../tween/0.1.0` revision in
+[`deploy-worker.yml`](../.github/workflows/deploy-worker.yml). Run `npm ci` and
+`npm run build`, then commit the generated `typst/web/` with the source.
+`release.json` records the release ID and SHA-384 digests. Each package
+carries just its own `runtime/<id>/`. Publish the web app before distributing
+new online decks.
+
+The local and CI builds both run the same release assembly. Even with an
+empty `dist/`, `npm run build:web` restores the exact files shipped on
+the branch's first-parent history and in the current package, verifying
+their digests. Shallow clones must run `git fetch --unshallow` first.
+Keep that history when moving hosts. Only committed releases can be recovered
+on another machine. Publish the entire `dist/web/` including `runtime/`.
+
+For a deck host, copy the local player filenames in `manifest.playerFiles`
+alongside the manifest and its referenced deck content. The list is empty
+for content-only builds. `manifest.remote` controls the feature independently
+of where the player loads its code. Recompiling in place can leave stale files.
 
 ## Files
 
@@ -56,6 +67,9 @@ typst/player.typ    player and deck: emits manifest.json, notes.html, frames/, a
 typst/collect.typ   frame metadata, region placement, and transition rules collected for manifest.json
 typst/web/          desktop release, HTML templates, speaker page and reference deck.css
 web/build.mjs       one desktop build for typst/web/ and dist/web/ plus the phone PWA
+web/releases.mjs    runtime identities, integrity and recovery of historical assets
+web/loader.js       bounded native stylesheet and script loads
+web/preview.js      speaker preview source handshake over a dedicated MessageChannel
 web/online.js       in-place loader for integrity-checked player assets
 web/boot.js         persistent player shell and detached preparation of each deck revision
 web/watch.js        Typst event stream, page matching and refresh scheduling
@@ -67,7 +81,7 @@ web/sw.js           parameterized Service Worker template for hosted /sw.js and 
 web/Chrome.svelte   toolbar and keyboard shortcuts for the main and speaker windows
 web/Settings.svelte player settings for both windows
 web/Folder.svelte   local deck folder picker and hosted ?src= / drag-and-drop empty state
-web/local.js        local folder selection (input, drop, FS Access API) and speaker mirror MessageChannel
+web/local.js        local folder selection (input, drop, FS Access API)
 web/frames.js       stage, activate and dispose each revision's drawing queue, load nearby frames while idle
 web/hoist.js        as each drawing comes in, creates region elements from manifest.regions and moves each group out of the page SVG: measures nothing
 web/effects.css     static base View Transition effect rules (imported by deck.css)
@@ -76,6 +90,7 @@ web/deck.css        stylesheet entry point, toolbar, dialogs and laser
 web/Presenter.svelte shared speaker and remote controls
 web/presenter.js    presenter lifecycle and window transport
 web/ui/             shadcn-svelte components and scoped theme
+web/remote/session.js  one pairing attempt, WebRTC channels and signaling lifetime
 web/remote/         pairing entry point, protocol constants, AES-GCM signaling client, remote PWA, WebRTC transport, motion input and QR reader
 web/runtime.js      session, revision handoff, navigation, rendering and window.vit
 web/runtime/        model, transition lifecycle, marks, steps, input and thumbnails

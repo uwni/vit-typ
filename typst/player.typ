@@ -20,6 +20,29 @@
 /// `player: "standalone"` (the default), or `player: false` / `none`.
 #let _default-player = "https://uwni.github.io/vit-typ/registry.json"
 
+// Build the file list and the assets together. A bundle directory can contain
+// stale files from a previous compile with a different mode.
+#let _player-assets(mode, credentials, remote) = {
+  if type(mode) != str { return (:) }
+  let runtime = "web/runtime/" + json("web/release.json").id + "/"
+  let shell = if mode == "standalone" {
+    read("web/index.html")
+      .replace("__VIT_CSS__", read(runtime + "player.css"))
+      .replace("__VIT_PLAYER__", read(runtime + "player.js"))
+      .replace("__VIT_CHROME__", read(runtime + "chrome.js"))
+  } else {
+    read("web/online.html").replace("__VIT_PLAYER_URL__", mode)
+  }
+  let files = (
+    "index.html": bytes(shell.replace("__VIT_CREDENTIALS__", credentials)),
+    "speaker.html": read("web/speaker.html", encoding: none),
+  )
+  if mode == "standalone" and remote {
+    files.insert("remote.js", read(runtime + "remote.js", encoding: none))
+  }
+  files
+}
+
 /// The player: wraps a document's slides and compiles browser bundles into
 /// pure content (`frames/*.svg`, `manifest.json`, `notes.html`, `assets/*`)
 /// plus the selected player assets.
@@ -90,7 +113,6 @@
   }
   assert(credentials in ("same-origin", "include", "omit"), message: "credentials must be same-origin, include or omit")
   assert(type(remote) == bool, message: "remote must be true or false")
-  let remote-enabled = remote
   context {
     show: turning(transition)
     show: _elembic.set_(slide, inside: true)
@@ -106,23 +128,9 @@
         show: _tween.hosting(places: true)
         body
       }
-      if type(player-mode) == str {
-        asset("speaker.html", read("web/speaker.html", encoding: none))
-        let standalone = player-mode == "standalone"
-        let runtime = "web/runtime/" + read("web/release.txt").trim() + "/"
-        let shell = if standalone {
-          read("web/index.html")
-            .replace("__VIT_CSS__", read(runtime + "player.css"))
-            .replace("__VIT_PLAYER__", read(runtime + "player.js"))
-            .replace("__VIT_CHROME__", read(runtime + "chrome.js"))
-        } else {
-          read("web/online.html").replace("__VIT_PLAYER_URL__", player-mode)
-        }
-        asset("index.html", bytes(shell.replace("__VIT_CREDENTIALS__", credentials)))
-        if standalone and remote-enabled {
-          asset("remote.js", read(runtime + "remote.js", encoding: none))
-        }
-      }
+      let files = _player-assets(player-mode, credentials, remote)
+      for (name, data) in files { asset(name, data) }
+      let player-files = files.keys()
       // Clash assertion in an isolated context so a failure never empties the
       // deck on alternate introspection passes.
       context {
@@ -152,7 +160,8 @@
             trail: laser.trail,
           ),
           pdf: if pdf == none { none } else if pdf == auto { "" } else { pdf },
-          remote: remote-enabled,
+          remote: remote,
+          playerFiles: player-files,
           notes: if has-notes { "notes.html" } else { none },
           pages: _pages(slides, all-steps),
           marks: marks.table,

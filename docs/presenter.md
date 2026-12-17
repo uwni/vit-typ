@@ -129,8 +129,11 @@ signaling origin in order and finally the controller origin (so self-hosted Work
 work out of the box), opens a WebSocket room (1.2 s timeout per origin), and
 encodes a `vit2:` URL pointing to the controller’s `remote/#vit2:...`. The phone strips the
 fragment, fetches `../registry.json`, and tries POSTing the AES-GCM-encrypted
-answer (AAD = room ID) along the same ordered list and controller fallback; the
-host closes the room as soon as it connects. On standalone bundles, static
+answer (AAD = room ID) along the same ordered list and controller fallback.
+Only a direct HTTP 204 confirms delivery. Registry and answer requests
+include same-origin credentials and reject redirects. A pairing attempt
+owns its WebRTC peer, room, pending requests and timeouts. A failed ICE
+setup or a cancelled attempt closes even a room still opening. On standalone bundles, static
 players with no reachable signaling, `file://`, timeouts, or `429`/`503`,
 pairing falls back silently to two-way `vit1:` QR codes. If a link exceeds the
 QR byte limit (2,331 bytes), the PC falls back to a compact binary QR.
@@ -257,6 +260,15 @@ was overtaken by the next one: `begin` is a prediction, `here` is the fact.
 The counter and progress bar in both controllers follow the position
 published by the stage on `vit:drawn`. This keeps the displayed number and
 the slide label attached to pen samples in sync.
+
+## Speaker previews and online assets
+
+The main window resolves the player directory once. Each live speaker
+frame gets that directory and the actual deck source via a private
+`MessageChannel`. The frame uses the release and integrity hashes in its
+own HTML. A preview waits up to five seconds for a reply. Online scripts,
+stylesheets and the optional remote script have a ten-second deadline
+per file. Reload the page to retry startup or press **R** to retry pairing.
 
 ## Cross-origin deck sessions
 

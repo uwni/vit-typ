@@ -396,11 +396,14 @@ const mountChooser = open => {
   } });
 };
 
-if (!window.name.startsWith("vit-mirror")) {
-  installTheme(document);
-  initializeTheme();
-  if (window.vitOpen) mountChooser(window.vitOpen);
-  document.addEventListener("vit:need-source", event => mountChooser(event.detail));
+// A detached online script belongs to a failed load.
+if (document.currentScript?.isConnected !== false) {
+  if (!window.name.startsWith("vit-mirror")) {
+    installTheme(document);
+    initializeTheme();
+    if (window.vitOpen) mountChooser(window.vitOpen);
+    document.addEventListener("vit:need-source", event => mountChooser(event.detail));
+  }
+  if (window.vit) start();
+  else document.addEventListener("vit:ready", start, { once: true });
 }
-if (window.vit) start();
-else document.addEventListener("vit:ready", start, { once: true });

@@ -71,11 +71,3 @@ export async function filesFromDrop(dataTransfer) {
   }
   return map;
 }
-
-export function requestMirrorFiles() {
-  return new Promise(resolve => {
-    const { port1, port2 } = new MessageChannel();
-    port1.onmessage = event => { port1.close(); resolve(event.data); };
-    parent.opener.postMessage({ vit: "files" }, "*", [port2]);
-  });
-}

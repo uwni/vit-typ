@@ -4,6 +4,7 @@
 // Any failure, missing registry, timeout, rate limit (429/503), or static-only
 // deployment silently falls back to offline two-way QR pairing.
 
+import { signalRequest } from "./request.js";
 import {
   SIGNAL_PREFIX, TOKEN_HEADER, VIT2_PREFIX, buildPairingUrl, fromB64Url,
   isKeyB64, isRoomId, isSecureOrigin, isToken, parseSignalUrl, stripUrlHash, toB64Url,
@@ -75,57 +76,51 @@ export async function decryptAnswer(rawKey, room, payload) {
 }
 
 export async function openSignalRoom({
-  signalOrigin, timeoutMs = 1500, onAnswer, WebSocketImpl = globalThis.WebSocket,
+  signalOrigin, signal, timeoutMs = 1500, onAnswer, WebSocketImpl = globalThis.WebSocket,
   currentOrigin = globalThis.location?.origin,
 } = {}) {
-  if (typeof WebSocketImpl !== "function" || !crypto?.subtle) return null;
+  if (signal?.aborted || typeof WebSocketImpl !== "function" || !crypto?.subtle) return null;
   const wsUrl = signalWebSocketUrl(signalOrigin, currentOrigin);
   if (!wsUrl) return null;
   const rawKey = crypto.getRandomValues(new Uint8Array(16));
   const keyB64 = toB64Url(rawKey);
 
   return new Promise(resolve => {
-    let settled = false, closed = false, room = "", ws;
-    const finish = value => {
-      if (settled) return;
-      settled = true;
-      clearTimeout(timer);
-      resolve(value);
-    };
+    let closed = false, room, ws;
     const close = () => {
       if (closed) return;
       closed = true;
+      signal?.removeEventListener("abort", close);
       clearTimeout(timer);
-      try { if (ws && ws.readyState < 2) ws.close(1000, "done"); } catch { }
+      try { ws?.close(1000, "done"); } catch { }
+      resolve(null);
     };
-    const timer = setTimeout(() => { close(); finish(null); }, timeoutMs);
+    const timer = setTimeout(close, timeoutMs);
+    signal?.addEventListener("abort", close);
     try {
       ws = new WebSocketImpl(wsUrl);
     } catch {
       close();
-      finish(null);
       return;
     }
-    ws.onerror = () => { close(); finish(null); };
-    ws.onclose = () => { closed = true; finish(null); };
+    ws.onerror = ws.onclose = close;
     ws.onmessage = async event => {
+      if (closed) return;
       let msg;
       try { msg = JSON.parse(event.data); } catch { return; }
-      if (!settled) {
-        if (isRoomId(msg?.room) && isToken(msg?.token)) {
-          room = msg.room;
-          finish({ room, token: msg.token, keyB64, close });
-        } else {
-          close();
-          finish(null);
-        }
+      if (!room) {
+        if (!isRoomId(msg?.room) || !isToken(msg?.token)) return close();
+        clearTimeout(timer);
+        room = msg.room;
+        resolve({ room, token: msg.token, keyB64, close, get closed() { return closed; } });
         return;
       }
-      if (closed || !room) return;
       try {
         const answerText = await decryptAnswer(rawKey, room, msg);
+        // The server can close immediately after delivery, before decryption
+        // completes. Only session cancellation invalidates that answer.
         close();
-        onAnswer?.(answerText);
+        if (!signal?.aborted) onAnswer?.(answerText);
       } catch {
         // Ignore undecryptable noise; room closes on first valid delivery or TTL.
       }
@@ -134,26 +129,22 @@ export async function openSignalRoom({
 }
 
 export async function postSignalAnswer({
-  signalOrigin, room, token, keyB64, answerText, timeoutMs = 4000,
+  signalOrigin, signal, room, token, keyB64, answerText, timeoutMs = 4000,
   fetchImpl = globalThis.fetch, currentOrigin = globalThis.location?.origin,
 }) {
-  if (!crypto?.subtle || globalThis.location?.protocol === "file:" || typeof fetchImpl !== "function") return false;
+  if (signal?.aborted || !crypto?.subtle || globalThis.location?.protocol === "file:") return false;
   const target = parseSignalUrl(signalOrigin, currentOrigin);
   if (!target) return false;
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
     const encrypted = await encryptAnswer(keyB64, room, answerText);
-    const response = await fetchImpl(`${target.origin}${SIGNAL_PREFIX}${room}`, {
+    const delivered = await signalRequest(`${target.origin}${SIGNAL_PREFIX}${room}`, {
+      fetchImpl, signal, timeoutMs,
       method: "POST",
       headers: { "content-type": "application/json", [TOKEN_HEADER]: token },
       body: JSON.stringify(encrypted),
-      signal: controller.signal,
-    });
-    return response.ok;
+    }, response => response.status === 204);
+    return delivered === true;
   } catch {
     return false;
-  } finally {
-    clearTimeout(timer);
   }
 }

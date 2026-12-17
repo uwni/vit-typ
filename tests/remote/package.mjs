@@ -125,11 +125,13 @@ const sample = (args, dest) => {
 
 // Default player: "standalone" embeds full offline player index.html + remote.js.
 const standaloneOn = sample("", "on");
+assert.deepEqual(standaloneOn.manifest.playerFiles, ["index.html", "speaker.html", "remote.js"]);
 assert.equal(standaloneOn.manifest.remote, true);
 assert.ok(existsSync(join(scratch, "on/remote.js")));
 assert.ok(!existsSync(join(scratch, "on/controller")));
 
 const standaloneOff = sample("remote: false", "off");
+assert.deepEqual(standaloneOff.manifest.playerFiles, ["index.html", "speaker.html"]);
 assert.equal(standaloneOff.manifest.remote, false);
 assert.ok(!existsSync(join(scratch, "off/remote.js")));
 assert.ok(!existsSync(join(scratch, "off/controller")));
@@ -137,6 +139,7 @@ assert.equal(standaloneOn.html, standaloneOff.html);
 
 // Online uses the same runtime release, served separately.
 const online = sample('player: "online"', "online");
+assert.deepEqual(online.manifest.playerFiles, ["index.html", "speaker.html"]);
 assert.equal(online.manifest.remote, true);
 assert.ok(online.html.includes("https://uwni.github.io/vit-typ/registry.json"));
 assert.ok(!existsSync(join(scratch, "online/remote.js")));
@@ -144,8 +147,10 @@ assert.ok(!existsSync(join(scratch, "online/remote.js")));
 assert.ok(!online.html.includes("location.replace"));
 assert.ok(!online.html.includes("__VIT_"));
 for (const dir of ["on", "off", "online"]) assert.ok(existsSync(join(scratch, dir, "speaker.html")));
-const release = online.html.match(/runtime\/([a-f0-9]+)\//)[1];
+const { id: release, integrity } = JSON.parse(readFileSync(join(built, "release.json")));
+assert.ok(online.html.includes(release));
 for (const name of ["player.js", "chrome.js", "player.css", "remote.js"]) {
+  assert.ok(online.html.includes(integrity[name]));
   const asset = readFileSync(join(webDir, "runtime", release, name), "utf8");
   assert.equal(asset, readFileSync(join(webDir, name), "utf8"));
   if (name === "remote.js") assert.equal(asset, readFileSync(join(scratch, "on", name), "utf8"));
@@ -156,18 +161,21 @@ assert.ok(sample('credentials: "omit"', "omit").html.includes('data-credentials=
 // Custom asset directory.
 const customPlayer = "https://player.example/vit/";
 const custom = sample(`player: "${customPlayer}"`, "custom");
+assert.deepEqual(custom.manifest.playerFiles, ["index.html", "speaker.html"]);
 assert.equal(custom.manifest.remote, true);
 assert.ok(custom.html.includes(customPlayer));
 assert.ok(!existsSync(join(scratch, "custom/remote.js")));
 
 // player: false / none emits pure deck content only (no HTML/JS) while preserving manifest.remote.
 const pureTrue = sample("player: false, remote: true", "pure-true");
+assert.deepEqual(pureTrue.manifest.playerFiles, []);
 assert.equal(pureTrue.html, null);
 assert.ok(!existsSync(join(scratch, "pure-true/speaker.html")));
 assert.equal(pureTrue.manifest.remote, true);
 assert.ok(!existsSync(join(scratch, "pure-true/remote.js")));
 
 const pureFalse = sample("player: none, remote: false", "pure-false");
+assert.deepEqual(pureFalse.manifest.playerFiles, []);
 assert.equal(pureFalse.html, null);
 assert.equal(pureFalse.manifest.remote, false);
 assert.ok(!existsSync(join(scratch, "pure-false/remote.js")));
@@ -186,7 +194,12 @@ for (const frame of readdirSync(join(scratch, "off/frames"))) {
 console.log("Player modes (standalone default, online, custom URL, false/none) and boolean remote verified.");
 
 // Typst can leave old files (e.g. remote.js) in the directory when recompiling in place.
+const switched = sample('player: "online"', "on");
+assert.deepEqual(switched.manifest.playerFiles, online.manifest.playerFiles);
+assert.equal(switched.manifest.remote, true);
+assert.deepEqual(sample("player: none", "on").manifest.playerFiles, []);
 const recompiled = sample("remote: false", "on");
+assert.deepEqual(recompiled.manifest.playerFiles, ["index.html", "speaker.html"]);
 assert.equal(recompiled.manifest.remote, false);
 assert.ok(existsSync(join(scratch, "on/remote.js")), "stale remote.js remains on disk");
 

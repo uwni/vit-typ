@@ -1,1 +1,4 @@
 *.pdf binary
+web/** text=auto eol=lf
+typst/web/** -text
+typst/web/runtime/** binary

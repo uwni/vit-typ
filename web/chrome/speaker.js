@@ -1,4 +1,5 @@
 import { unmount } from "svelte";
+import { servePreviews } from "../preview.js";
 import { INK_VIEWBOX } from "../ink.js";
 import { presenter, windowPorts } from "../presenter.js";
 import {
@@ -68,21 +69,14 @@ export function createSpeaker({ connect, wireChrome, guard, typing, KEYS, onKey,
       new session.speaker.ResizeObserver(fitStrokes).observe(session.parts.now);
       session.speaker.addEventListener("resize", fitStrokes);
       speakerDocument.addEventListener("scroll", fitStrokes, true);
-      for (const frame of [session.parts.now, session.parts.next]) frame.addEventListener("load", tellPace);
-      // Only the two live local previews may ask for the selected SVG files.
-      // The phone receives thumbnails through the separate presenter port.
-      const sendFiles = async event => {
-        if (event.data?.vit !== "files" || !event.ports[0]) return;
-        if (![session.parts.now, session.parts.next].some(frame => frame.contentWindow === event.source)) return;
-        event.ports[0].postMessage(await vitFrames.local);
-        event.ports[0].close();
-      };
-      if (vitFrames.local) window.addEventListener("message", sendFiles);
+      const frames = [session.parts.now, session.parts.next];
+      for (const frame of frames) frame.addEventListener("load", tellPace);
+      const stopPreviews = servePreviews(frames);
 
       /* The speaker's tools stay in the header. */
       const speakerChrome = wireChrome(speakerDocument, rootView.querySelector(".tools"));
       session.speaker.addEventListener("pagehide", () => {
-        window.removeEventListener("message", sendFiles);
+        stopPreviews();
         disconnect();
         unmount(speakerChrome.ui);
         dispose();
@@ -168,7 +162,6 @@ export function createSpeaker({ connect, wireChrome, guard, typing, KEYS, onKey,
      follows. */
   const show = (frame, hash) => {
     const url = new URL(location.href);
-    if (vitFrames.local) url.searchParams.set("vit-local", "1");
     url.hash = hash;
     if (frame.getAttribute("src") !== url.href) frame.src = url.href;
   };
