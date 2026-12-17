@@ -126,14 +126,14 @@ export function parseSrcUrl(input) {
   return url;
 }
 
-export function resolveHttpSource() {
-  if (__VIT_HOSTED__) {
+export function resolveHttpSource(app, credentials) {
+  if (app) {
     const params = new URLSearchParams(location.search);
     const base = parseSrcUrl(params.get("src"));
     return base && createHttpSource(base, { credentials: params.get("credentials") ?? "same-origin" });
   }
   if (location.protocol === "file:") return null;
-  return createHttpSource(new URL("./", location.href));
+  return createHttpSource(new URL("./", location.href), { credentials });
 }
 
 export function createHttpSource(baseURL, { cache, credentials } = {}) {
@@ -158,6 +158,7 @@ export function createHttpSource(baseURL, { cache, credentials } = {}) {
   return {
     kind: "http",
     baseURL: base,
+    credentials,
     signal,
     cancel: () => controller.abort(),
     manifest() {

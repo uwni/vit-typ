@@ -52,7 +52,7 @@ export async function watch(runtime, source, mirror, html, prepare) {
   let pending;
   const refresh = async () => {
     pending?.cancel();
-    const fresh = pending = createHttpSource(base, { cache: "no-store" });
+    const fresh = pending = createHttpSource(base, { cache: "no-store", credentials: source.credentials });
     const { signal } = fresh;
     const previous = runtime.active;
     try {

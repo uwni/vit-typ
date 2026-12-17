@@ -1,7 +1,10 @@
 /* Shared test harness for Cloudflare Worker + SignalRoom Durable Object +
    RFC 6455 browser WebSocket bridging used across worker, hosted, and registry tests. */
-import { createHash } from "node:crypto";
-import { createServer } from "node:http";
+import { createHash, X509Certificate } from "node:crypto";
+import { execFileSync } from "node:child_process";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { createServer } from "node:https";
 import worker, { SignalRoom } from "../signal/cloudflare/worker.js";
 
 export const MIME = {
@@ -62,14 +65,22 @@ export function makeMockSocketPair() {
   return [client, server];
 }
 
-export function makeWorkerEnv({ ttlMs = 60_000, openLimit = 20, postLimit = 30, allowedOrigins, createPair } = {}) {
+export function makeWorkerEnv({ ttlMs = 60_000, openLimit = 5, postLimit = 10, allowedOrigins, createPair } = {}) {
   const rooms = new Map();
-  let nextId = 1, doWakes = 0, openCount = 0, postCount = 0;
+  let nextId = 1, doWakes = 0;
+  const limiter = maximum => {
+    const counts = new Map();
+    return { async limit({ key }) {
+      const count = (counts.get(key) ?? 0) + 1;
+      counts.set(key, count);
+      return { success: count <= maximum };
+    } };
+  };
   const ctx = { storage: new Proxy({}, { get() { throw new Error("SignalRoom must not touch storage"); } }) };
   const env = {
     ...(allowedOrigins !== undefined ? { ALLOWED_ORIGINS: allowedOrigins } : {}),
-    SIGNAL_OPEN_LIMIT: { limit: async () => ({ success: ++openCount <= openLimit }) },
-    SIGNAL_POST_LIMIT: { limit: async () => ({ success: ++postCount <= postLimit }) },
+    SIGNAL_OPEN_LIMIT: limiter(openLimit),
+    SIGNAL_POST_LIMIT: limiter(postLimit),
     SIGNAL_ROOM: {
       newUniqueId() {
         const hex = (nextId++).toString(16).padStart(64, "0");
@@ -130,7 +141,17 @@ export function makeTcpSocketAdapter(tcp) {
   };
 }
 
-export async function startSignalServer({ allowedOrigins } = {}) {
+// Trust only this run's ephemeral loopback certificate in the two test profiles.
+export function loopbackTLS(dir) {
+  const path = join(dir, "key.pem");
+  const cert = execFileSync("openssl", ["req", "-x509", "-newkey", "rsa:2048", "-nodes",
+    "-keyout", path, "-subj", "/CN=localhost", "-days", "1"], { stdio: ["ignore", "pipe", "pipe"] });
+  const spki = new X509Certificate(cert).publicKey.export({ type: "spki", format: "der" });
+  const pin = createHash("sha256").update(spki).digest("base64");
+  return { tls: { key: readFileSync(path), cert }, trust: "--ignore-certificate-errors-spki-list=" + pin };
+}
+
+export async function startSignalServer({ allowedOrigins, tls }) {
   let pendingAdapter = null;
   const { env, rooms, wakes } = makeWorkerEnv({
     allowedOrigins,
@@ -140,8 +161,8 @@ export async function startSignalServer({ allowedOrigins } = {}) {
   });
   const restore = patchResponse101();
   const requests = [];
-  const server = createServer(async (req, res) => {
-    const base = `http://127.0.0.1:${server.address().port}`;
+  const server = createServer(tls, async (req, res) => {
+    const base = `https://127.0.0.1:${server.address().port}`;
     const url = new URL(req.url, base);
     requests.push(`${req.method} ${url.pathname}`);
     const chunks = [];
@@ -156,7 +177,7 @@ export async function startSignalServer({ allowedOrigins } = {}) {
     res.end(Buffer.from(await wRes.arrayBuffer()));
   });
   server.on("upgrade", async (req, tcp) => {
-    const base = `http://127.0.0.1:${server.address().port}`;
+    const base = `https://127.0.0.1:${server.address().port}`;
     const url = new URL(req.url, base);
     requests.push(`WS ${url.pathname}`);
     const key = req.headers["sec-websocket-key"];
@@ -182,7 +203,7 @@ export async function startSignalServer({ allowedOrigins } = {}) {
   });
   await new Promise(r => server.listen(0, "127.0.0.1", r));
   return {
-    origin: `http://127.0.0.1:${server.address().port}`,
+    origin: `https://127.0.0.1:${server.address().port}`,
     env,
     rooms,
     wakes,

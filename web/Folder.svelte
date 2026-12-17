@@ -18,8 +18,8 @@
   let busy = $state(false);
   let dragging = $state(false);
   let urlInput = $state("");
-  const hosted = __VIT_HOSTED__;
-  const folder = !hosted ? decodeURIComponent(location.pathname.split("/").at(-2) || "") : "";
+  const hosted = $derived(open.mode === "hosted");
+  const folder = $derived(!hosted ? decodeURIComponent(location.pathname.split("/").at(-2) || "") : "");
 
   onMount(() => {
     error = open.error || "";

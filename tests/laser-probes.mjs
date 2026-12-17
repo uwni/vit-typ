@@ -94,9 +94,11 @@ export async function checkSpeakerInk(page, model, check) {
       const speaker = window.open('', 'vit-speaker');
       if (!speaker || speaker.closed) throw new Error('speaker window did not open');
       try {
-        const doc = speaker.document, start = performance.now();
-        let frame, svg;
+        const start = performance.now();
+        // The popup navigates from about:blank to the deck's speaker.html.
+        let doc, frame, svg;
         do {
+          doc = speaker.document;
           frame = doc.querySelector('main iframe'); svg = doc.querySelector('svg.vit-strokes');
           if (frame?.clientWidth && frame.clientHeight && svg) break;
           if (performance.now() - start > 5000) throw new Error('speaker stroke surface did not initialize');

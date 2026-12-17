@@ -135,22 +135,35 @@ assert.ok(!existsSync(join(scratch, "off/remote.js")));
 assert.ok(!existsSync(join(scratch, "off/controller")));
 assert.equal(standaloneOn.html, standaloneOff.html);
 
-// player: "online" emits thin redirect index.html pointing at default registry.json, no remote.js.
+// Online uses the same runtime release, served separately.
 const online = sample('player: "online"', "online");
 assert.equal(online.manifest.remote, true);
 assert.ok(online.html.includes("https://uwni.github.io/vit-typ/registry.json"));
 assert.ok(!existsSync(join(scratch, "online/remote.js")));
 
-// Custom online player URL emits thin redirect index.html to that URL.
+assert.ok(!online.html.includes("location.replace"));
+assert.ok(!online.html.includes("__VIT_"));
+for (const dir of ["on", "off", "online"]) assert.ok(existsSync(join(scratch, dir, "speaker.html")));
+const release = online.html.match(/runtime\/([a-f0-9]+)\//)[1];
+for (const name of ["player.js", "chrome.js", "player.css", "remote.js"]) {
+  const asset = readFileSync(join(webDir, "runtime", release, name), "utf8");
+  assert.equal(asset, readFileSync(join(webDir, name), "utf8"));
+  if (name === "remote.js") assert.equal(asset, readFileSync(join(scratch, "on", name), "utf8"));
+  else assert.ok(standaloneOn.html.includes(asset.replace(/<\/script/gi, "<\\/script")));
+}
+assert.ok(sample('credentials: "omit"', "omit").html.includes('data-credentials="omit"'));
+
+// Custom asset directory.
 const customPlayer = "https://player.example/vit/";
-const redirected = sample(`player: "${customPlayer}"`, "redirected");
-assert.equal(redirected.manifest.remote, true);
-assert.ok(redirected.html.includes(customPlayer));
-assert.ok(!existsSync(join(scratch, "redirected/remote.js")));
+const custom = sample(`player: "${customPlayer}"`, "custom");
+assert.equal(custom.manifest.remote, true);
+assert.ok(custom.html.includes(customPlayer));
+assert.ok(!existsSync(join(scratch, "custom/remote.js")));
 
 // player: false / none emits pure deck content only (no HTML/JS) while preserving manifest.remote.
 const pureTrue = sample("player: false, remote: true", "pure-true");
 assert.equal(pureTrue.html, null);
+assert.ok(!existsSync(join(scratch, "pure-true/speaker.html")));
 assert.equal(pureTrue.manifest.remote, true);
 assert.ok(!existsSync(join(scratch, "pure-true/remote.js")));
 

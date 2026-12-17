@@ -7,7 +7,7 @@
      node build.mjs            all targets + docs
      node build.mjs --typst    Typst package + docs only
      node build.mjs --watch    rebuild browser targets and docs on save */
-import { STANDALONE_OUT, WEB_OUT, buildStandalone, buildWeb, uiOptions } from "./web/build.mjs";
+import { STANDALONE_OUT, WEB_OUT, buildRuntime, buildStandalone, buildWeb, uiOptions } from "./web/build.mjs";
 import { execFileSync, spawn } from "node:child_process";
 import { cpSync, readFileSync, rmSync, watch, writeFileSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
@@ -62,7 +62,8 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   rmSync(directory, { recursive: true, force: true });
   copy(directory);
   const ui = await uiOptions();
-  await buildStandalone(join(directory, "web"), ui);
+  const runtime = await buildRuntime(ui);
+  await buildStandalone(join(directory, "web"), ui, runtime);
   const publish = () => {
     rmSync(STANDALONE_OUT, { recursive: true, force: true });
     cpSync(join(directory, "web"), STANDALONE_OUT, { recursive: true });
@@ -70,7 +71,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   publish();
   console.log("built " + directory);
   if (!typstOnly) {
-    await buildWeb(WEB_OUT, ui);
+    await buildWeb(WEB_OUT, ui, runtime);
     console.log("built " + WEB_OUT);
   }
   if (process.argv.includes("--watch")) {
@@ -80,9 +81,10 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
       pending = setTimeout(async () => {
         try {
           const freshUi = await uiOptions();
-          await buildStandalone(join(directory, "web"), freshUi);
+          const fresh = await buildRuntime(freshUi);
+          await buildStandalone(join(directory, "web"), freshUi, fresh);
           publish();
-          if (!typstOnly) await buildWeb(WEB_OUT, freshUi);
+          if (!typstOnly) await buildWeb(WEB_OUT, freshUi, fresh);
         } catch (error) { console.error(error); }
       }, 80);
     };

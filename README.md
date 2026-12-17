@@ -100,7 +100,7 @@ is enabled by default).
 
 ### Live editing
 
-For a standalone deck, open the local URL printed by Typst.
+Open the local URL printed by Typst.
 
 ```sh
 typst watch --root . --features bundle,html -f bundle \
@@ -260,20 +260,23 @@ mid-presentation.
 In `deck` and `player`, `player:` selects standalone packaging (default), an online player, or content only. Online decks use the [default registry](https://uwni.github.io/vit-typ/registry.json) unless you supply a player or registry URL. The `remote:` flag enables pairing (**R**) by default.
 
 ```typst
-#show: deck.with(title: "My talk", player: "online")                    // thin redirect to default online player
+#show: deck.with(title: "My talk", player: "online")                    // load player assets online
 #show: deck.with(title: "My talk", player: "https://example.org/vit/")  // custom online player
 #show: deck.with(title: "My talk", remote: false)                       // standalone without remote.js
 #show: deck.with(title: "My talk", player: false)                       // pure deck content only
 ```
 
-After switching to `remote: false`, use a fresh output directory to avoid stale
-`remote.js`. **S** opens the speaker view. For a protected online deck,
-set `credentials: "include"` alongside `player: "online"`. See
-[session cookies and CORS](docs/presenter.md#cross-origin-deck-sessions).
+Both modes open at the deck URL. Sign in on that site to view a private deck.
+**S** opens the speaker view. Serve the whole bundle, including `speaker.html`.
+After switching modes, use a fresh output directory to avoid stale files.
+See [session cookies and CORS](docs/presenter.md#cross-origin-deck-sessions).
 
 #### Pair a phone or tablet
 
-Anyone can host the frontend (`dist/web/`: online player, `remote/` PWA, and `registry.json`) on any static HTTPS host or subpath (`npm run build:web`), and optionally deploy an independent signaling server (`signal/cloudflare/`). `registry.json` lists optional signaling origins (`{"schema": 1, "signals": ["https://..."]}`); on pairing, the online player tries each listed origin in order and then its own origin before falling back silently to offline two-way QR (`vit1:`). See [docs/presenter.md](docs/presenter.md) for protocol and self-hosting details.
+Host `dist/web/` on any static HTTPS site with CORS enabled for `runtime/*`
+and `registry.json`. The online player tries the signaling services in the
+registry and then the controller host. When signaling is unavailable, use
+two-way QR pairing. See [hosting and pairing](docs/presenter.md).
 
 1. Put both devices on a network that lets them reach each other. Press
    **R** on the Mac. Scan the QR with the phone's camera and open the link.

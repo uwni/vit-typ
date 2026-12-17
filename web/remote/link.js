@@ -10,7 +10,7 @@ import {
   buildPairingUrl, fromB64Url, isHttpUrl, isOfferFragment, isSessionId, stripUrlHash,
 } from "./protocol.js";
 import {
-  buildVit2Url, canSignal, openSignalRoom, parseVit2, postSignalAnswer, signalEnabled
+  buildVit2Url, canSignal, openSignalRoom, parseVit2, postSignalAnswer
 } from "./signal.js";
 import styles from "./pair.css?raw";
 
@@ -96,7 +96,7 @@ async function localCode(pc, description, id) {
 }
 
 // A single session owns the camera, signaling socket, peer, and channels.
-export function pair(panel, { host, controllerURL, offline = false, resolveSignals = null, onOpen, onClose }) {
+export function pair(panel, { host, controllerURL, resolveSignals = null, onOpen, onClose }) {
   const document = panel.ownerDocument;
   applyTheme(document);
   panel.classList.add("vit-pair");
@@ -145,11 +145,11 @@ export function pair(panel, { host, controllerURL, offline = false, resolveSigna
   async function showHostCode(session, description) {
     const offerPromise = localCode(session.pc, description, session.id);
     const signalPromise = (async () => {
-      if (offline || !controllerURL || !resolveSignals) return null;
+      if (!controllerURL || !resolveSignals) return null;
       const origins = await resolveSignals();
       for (const signalOrigin of origins) {
         if (session !== active) return null;
-        if (!canSignal(signalOrigin, offline)) continue;
+        if (!canSignal(signalOrigin)) continue;
         const opened = await openSignalRoom({
           signalOrigin,
           timeoutMs: 1200,
@@ -177,7 +177,7 @@ export function pair(panel, { host, controllerURL, offline = false, resolveSigna
   async function replyAsController(session, description) {
     const text = await localCode(session.pc, description, session.id);
     if (session !== active) return;
-    if (session.signalTarget && signalEnabled() && resolveSignals) {
+    if (session.signalTarget && resolveSignals) {
       const origins = await resolveSignals();
       for (const signalOrigin of origins) {
         if (session !== active || session.connected) return;

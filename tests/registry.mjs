@@ -1,20 +1,20 @@
 /* Focused tests for player/signaling decoupling:
    - multi-signal registry.json failover + same-origin fallback
    - subpath static player (/vit-typ/) + separate-origin signaling Worker E2E (real CORS OPTIONS + cross-origin WS/POST)
-   - thin redirect shell (HTTP & file://), manifest.remote: false, and ALLOWED_ORIGINS */
-import { createServer } from "node:http";
+   - in-place shell (HTTP & file://), manifest.remote: false, and ALLOWED_ORIGINS */
+import { createServer } from "node:https";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { extname, join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import worker from "../signal/cloudflare/worker.js";
-import { buildWeb, uiOptions } from "../web/build.mjs";
+import { buildRuntime, buildWeb, renderOnline, uiOptions } from "../web/build.mjs";
 import { parseManifest } from "../web/source.js";
 import {
   MAX_REGISTRY_SIGNALS, MAX_SIGNAL_URL_LENGTH, fetchSignalOrigins, parseSignalOrigins, playerRegistryUrl,
 } from "../web/remote/registry.js";
 import { canSignal, openSignalRoom, postSignalAnswer, signalWebSocketUrl } from "../web/remote/signal.js";
-import { MIME, makeWorkerEnv, startSignalServer } from "./signal-harness.mjs";
+import { MIME, loopbackTLS, makeWorkerEnv, startSignalServer } from "./signal-harness.mjs";
 import { open } from "./cdp.mjs";
 
 const checks = [];
@@ -103,9 +103,8 @@ const baseManifest = remote => ({
 {
   const httpsLoc = new URL("https://player.example/vit-typ/");
   const fileLoc = new URL("file:///Users/test/deck/index.html");
-  const ok = canSignal("https://signal.example", false, httpsLoc);
-  const off = canSignal("https://signal.example", true, httpsLoc);
-  const fileBlocked = canSignal("https://signal.example", false, fileLoc);
+  const ok = canSignal("https://signal.example", httpsLoc);
+  const fileBlocked = canSignal("https://signal.example", fileLoc);
   const wsTarget = signalWebSocketUrl("https://signal.example", httpsLoc.origin);
 
   let openedUrl = null;
@@ -135,17 +134,24 @@ const baseManifest = remote => ({
     fetchImpl: async url => { postedUrl = url; return new Response(null, { status: 204 }); },
   });
   check("cross-origin signaling targets signal origin for both WS /open and POST /<room>",
-    ok && !off && !fileBlocked && wsTarget === "wss://signal.example/api/signal/open"
+    ok && !fileBlocked && wsTarget === "wss://signal.example/api/signal/open"
       && openedUrl === "wss://signal.example/api/signal/open"
       && sent && postedUrl === `https://signal.example/api/signal/${"a".repeat(64)}`,
-    JSON.stringify({ ok, off, fileBlocked, wsTarget, openedUrl, sent, postedUrl }));
+    JSON.stringify({ ok, fileBlocked, wsTarget, openedUrl, sent, postedUrl }));
 }
 
 /* ── 2. True cross-origin subpath player + failover signaling Worker E2E ─ */
 const SVG = color => `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 360" width="640pt" height="360pt"><rect width="640" height="360" fill="${color}"/></svg>`;
 const scratch = mkdtempSync(join(tmpdir(), "vit-subpath-test-"));
 const webDir = join(scratch, "web");
-await buildWeb(webDir, await uiOptions());
+const ui = await uiOptions();
+const runtime = await buildRuntime(ui);
+const previous = join(webDir, "runtime", "previous");
+mkdirSync(previous, { recursive: true });
+writeFileSync(join(previous, "player.js"), "previous");
+await buildWeb(webDir, ui, runtime);
+check("publishing preserves previous runtime files",
+  readFileSync(join(previous, "player.js"), "utf8") === "previous");
 
 // Verify dist/web has zero hardcoded domains and includes registry.json
 {
@@ -159,16 +165,18 @@ await buildWeb(webDir, await uiOptions());
 }
 
 // Allocate a closed port to simulate an unreachable first signaling server (failover test)
-const deadServer = createServer();
+const { tls, trust } = loopbackTLS(scratch);
+const deadServer = createServer(tls);
 await new Promise(r => deadServer.listen(0, "127.0.0.1", r));
-const deadOrigin = `http://127.0.0.1:${deadServer.address().port}`;
+const deadOrigin = `https://127.0.0.1:${deadServer.address().port}`;
 await new Promise(r => deadServer.close(r));
 
 // Pure static player server mounted at subpath `/vit-typ/` (port A, zero signaling routes!)
 let registrySignals = [];
-const playerServer = createServer((req, res) => {
-  const url = new URL(req.url, "http://127.0.0.1");
+const playerServer = createServer(tls, (req, res) => {
+  const url = new URL(req.url, "https://127.0.0.1");
   if (!url.pathname.startsWith("/vit-typ/")) { res.writeHead(404); res.end(); return; }
+  if (url.pathname.startsWith("/vit-typ/runtime/")) res.setHeader("Access-Control-Allow-Origin", "*");
   const sub = url.pathname.slice("/vit-typ/".length);
   if (sub === "registry.json") {
     res.writeHead(200, { "content-type": "application/json", "cache-control": "no-store", "access-control-allow-origin": "*" });
@@ -182,53 +190,72 @@ const playerServer = createServer((req, res) => {
   res.end(readFileSync(full));
 });
 await new Promise(r => playerServer.listen(0, "127.0.0.1", r));
-const playerOrigin = `http://127.0.0.1:${playerServer.address().port}`;
+const playerOrigin = `https://127.0.0.1:${playerServer.address().port}`;
 const playerSubpathUrl = `${playerOrigin}/vit-typ/`;
 
-// Independent signaling Worker on DIFFERENT origin (port B), locked to playerOrigin via ALLOWED_ORIGINS
-const signalServer = await startSignalServer({ allowedOrigins: playerOrigin });
-registrySignals = [deadOrigin, signalServer.origin];
-
-// Create two decks with thin redirect index.html (port C)
+// The private deck serves no CORS headers. Only a first-party viewer gets its files.
 const decksDir = join(scratch, "decks");
-const redirectHtml = readFileSync("web/redirect.html", "utf8")
+const online = renderOnline(runtime)
   .replace("__VIT_CREDENTIALS__", "same-origin")
   .replace("__VIT_PLAYER_URL__", playerSubpathUrl + "registry.json");
 for (const [name, remote] of [["on", true], ["off", false]]) {
   const dir = join(decksDir, name);
   mkdirSync(join(dir, "frames"), { recursive: true });
-  writeFileSync(join(dir, "index.html"), redirectHtml);
+  writeFileSync(join(dir, "index.html"), online);
+  writeFileSync(join(dir, "speaker.html"), readFileSync(join(webDir, "speaker.html")));
   writeFileSync(join(dir, "manifest.json"), JSON.stringify(baseManifest(remote)));
   writeFileSync(join(dir, "frames/1.1.svg"), SVG("#112233"));
   writeFileSync(join(dir, "frames/2.1.svg"), SVG("#223344"));
 }
-const deckServer = createServer((req, res) => {
-  const url = new URL(req.url, "http://127.0.0.1");
+const deckServer = createServer(tls, (req, res) => {
+  const url = new URL(req.url, "https://127.0.0.1");
   const rel = url.pathname.endsWith("/") ? url.pathname.slice(1) + "index.html" : url.pathname.slice(1);
   const full = resolve(decksDir, rel);
   if (!full.startsWith(decksDir) || !existsSync(full)) { res.writeHead(404); res.end(); return; }
-  res.writeHead(200, { "content-type": MIME[extname(full)] ?? "application/octet-stream", "access-control-allow-origin": "*" });
+  if (rel.endsWith("index.html")) res.setHeader("Set-Cookie", "deck=test; Path=/; HttpOnly; SameSite=Strict");
+  else if (!req.headers.cookie?.includes("deck=test")) { res.writeHead(403).end(); return; }
+  res.writeHead(200, { "content-type": MIME[extname(full)] ?? "application/octet-stream" });
   res.end(readFileSync(full));
 });
 await new Promise(r => deckServer.listen(0, "127.0.0.1", r));
-const deckBase = `http://127.0.0.1:${deckServer.address().port}/`;
+const deckBase = `https://localhost:${deckServer.address().port}/`;
+
+const signalServer = await startSignalServer({ tls, allowedOrigins: playerOrigin + "," + new URL(deckBase).origin });
+registrySignals = [deadOrigin, signalServer.origin];
 
 let desktop, phone;
 try {
-  desktop = await open({ width: 1024, height: 640, port: 9487 });
-  phone = await open({ width: 390, height: 844, port: 9488 });
+  desktop = await open({ width: 1024, height: 640, port: 9497, args: [trust, "--disable-popup-blocking"] });
+  phone = await open({ width: 390, height: 844, port: 9498, args: [trust] });
 
-  // 2a. Thin redirect over HTTP preserves #hash and opens deck in subpath online player
-  await desktop.goto(deckBase + "on/#2", ".vit-deck[data-ready]");
-  const redirected = await desktop.evaluate(`return {
-    href: location.href,
-    label: vit.label(),
-    controller: vit.deck.dataset.controller,
+  const address = deckBase + "on/?src=/off/&credentials=omit#2";
+  await desktop.goto(address, ".vit-deck[data-ready]");
+  const opened = await desktop.evaluate(`return {
+    href: location.href, label: vit.label(), controller: vit.deck.dataset.controller,
+    workers: (await navigator.serviceWorker.getRegistrations()).length,
+    verified: [...document.querySelectorAll('script[src],link[rel="stylesheet"]')]
+      .filter(node => node.integrity.startsWith("sha384-")).length,
   };`);
-  check("thin redirect index.html redirects HTTP deck with #hash to subpath online player",
-    redirected.href.startsWith(playerSubpathUrl + "?src=") && redirected.label === "2"
-      && redirected.controller === playerSubpathUrl + "remote/",
-    JSON.stringify(redirected));
+  check("private deck keeps its URL, ignores app parameters and loads verified player assets without a SW",
+    opened.href === address && opened.label === "2" && opened.workers === 0 && opened.verified === 3
+      && opened.controller === playerSubpathUrl + "remote/", JSON.stringify(opened));
+
+  await desktop.goto(deckBase + "off/#1", ".vit-deck[data-ready]");
+  const mirrors = await desktop.evaluate(`
+    document.querySelector("[data-act=speaker]").click();
+    const pop = window.open("", "vit-speaker");
+    try {
+      for (let i = 0; i < 100; i++) {
+        const frames = [...pop.document.querySelectorAll("iframe")];
+        if (frames.length === 2 && frames.every(f => f.contentDocument?.querySelector(".vit-deck[data-ready]")))
+          return pop.location.origin === location.origin && frames.every(f => f.contentWindow.location.origin === location.origin);
+        await new Promise(resolve => setTimeout(resolve, 60));
+      }
+      return false;
+    } finally { pop.close(); }
+  `);
+  check("both speaker previews stay on the private deck origin", mirrors);
+  await desktop.goto(address, ".vit-deck[data-ready]");
 
   // 2b. True cross-origin E2E with failover: deadOrigin -> signalServer (CORS OPTIONS + WS + POST)
   await desktop.evaluate(`document.querySelector("[data-act=remote]").click()`);
@@ -255,32 +282,45 @@ try {
       && desktop.errors.length === 0 && phone.errors.length === 0,
     JSON.stringify({ vit2Prefix: vit2Url.slice(0, 60), paired, requests: signalServer.requests, dErr: desktop.errors, pErr: phone.errors }));
 
-  // 2c. Empty registry.json on pure static host -> tries same-origin (404) and falls back cleanly to vit1: QR
-  registrySignals = [];
-  await desktop.goto(`${playerSubpathUrl}?src=${encodeURIComponent(deckBase + "on/")}`, ".vit-deck[data-ready]");
-  await desktop.evaluate(`document.querySelector("[data-act=remote]").click()`);
-  let vit1Url = "";
-  const fbEnd = Date.now() + 10000;
-  while (Date.now() < fbEnd) {
-    vit1Url = await desktop.evaluate(`return document.querySelector(".vit-pair .sent pre")?.textContent ?? ""`);
-    if (vit1Url) break;
-    await new Promise(r => setTimeout(r, 60));
+  // Both a throttled signaling service and a static host must offer two-way pairing.
+  let throttled = 0;
+  signalServer.env.SIGNAL_OPEN_LIMIT = { limit: async () => {
+    throttled++;
+    return { success: false };
+  } };
+  for (const limited of [true, false]) {
+    registrySignals = limited ? [signalServer.origin] : [];
+    await desktop.goto(deckBase + "on/", ".vit-deck[data-ready]");
+    await desktop.evaluate(`document.querySelector("[data-act=remote]").click()`);
+    let vit1Url = "";
+    const fbEnd = Date.now() + 10000;
+    while (Date.now() < fbEnd) {
+      vit1Url = await desktop.evaluate(`return document.querySelector(".vit-pair .sent pre")?.textContent ?? ""`);
+      if (vit1Url) break;
+      await new Promise(r => setTimeout(r, 60));
+    }
+    check((limited ? "429 on room creation" : "empty registry on a static host") + " falls back to vit1: QR",
+      throttled === 1 && vit1Url.startsWith(playerSubpathUrl + "remote/#vit1:offer:") && desktop.errors.length === 0,
+      JSON.stringify({ throttled, vit1Prefix: vit1Url.slice(0, 60), errors: desktop.errors }));
   }
-  check("empty registry.json on pure static host degrades silently to vit1: QR",
-    vit1Url.startsWith(playerSubpathUrl + "remote/#vit1:offer:") && desktop.errors.length === 0,
-    JSON.stringify({ vit1Prefix: vit1Url.slice(0, 60), errors: desktop.errors }));
 
   // 2d. Online player respects manifest.remote: false
   await desktop.goto(deckBase + "off/", ".vit-deck[data-ready]");
   const noRemote = await desktop.evaluate(`return !document.querySelector("[data-act=remote]") && !vit.pair`);
   check("online player hides remote controls when manifest.remote is false", noRemote);
 
-  // 2e. Thin redirect over file:// redirects to online player home (no ?src=)
-  await desktop.goto(pathToFileURL(join(decksDir, "on/index.html")).href, ".vit-local input");
-  const fileRedirect = await desktop.evaluate(`return { href: location.href, hasDrop: !!document.querySelector('[aria-label="Drop deck folder"]') }`);
-  check("thin redirect index.html over file:// redirects to online player home without ?src=",
-    fileRedirect.href === playerSubpathUrl && fileRedirect.hasDrop,
-    JSON.stringify(fileRedirect));
+  const file = pathToFileURL(join(decksDir, "on/index.html")).href;
+  await desktop.goto(file, ".vit-local input");
+  check("file:// keeps the deck URL and opens the folder chooser",
+    await desktop.evaluate(`return location.href === ${JSON.stringify(file)} && vitOpen.mode === "file";`));
+
+  writeFileSync(join(webDir, "runtime", runtime.id, "player.js"), "window.tampered = true");
+  await desktop.goto(deckBase + "off/", "body");
+  check("an altered runtime cannot execute on the deck origin", await desktop.evaluate(`
+    for (let i = 0; i < 100 && !document.body.innerText.includes("unavailable"); i++)
+      await new Promise(resolve => setTimeout(resolve, 30));
+    return document.body.innerText.includes("unavailable") && !window.tampered && !window.vit;
+  `));
 
   // 2f. ALLOWED_ORIGINS rejects unlisted origins before waking DO and allows configured origin
   const { env: lockedEnv, wakes: lockedWakes } = makeWorkerEnv({ allowedOrigins: "https://uwni.github.io" });

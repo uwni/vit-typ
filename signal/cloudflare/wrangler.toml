@@ -20,19 +20,17 @@ class_name = "SignalRoom"
 tag = "v1"
 new_sqlite_classes = ["SignalRoom"]
 
-# Optional: restrict which player origins can use this signaling Worker
-# (comma-separated HTTPS origins). Leave unset to allow any HTTPS player origin.
-# For the official public instance, set this to "https://uwni.github.io"
-# (or configure ALLOWED_ORIGINS in the Cloudflare dashboard) to prevent abuse.
-[vars]
-ALLOWED_ORIGINS = "https://uwni.github.io"
+# The public service accepts HTTPS origins without registration.
+# Private deployments can restrict both deck and controller origins:
+# [vars]
+# ALLOWED_ORIGINS = "https://slides.example.org,https://player.example.org"
 
 [[ratelimits]]
 name = "SIGNAL_OPEN_LIMIT"
 namespace_id = "1001"
 
 [ratelimits.simple]
-limit = 20
+limit = 5
 period = 60
 
 [[ratelimits]]
@@ -40,5 +38,5 @@ name = "SIGNAL_POST_LIMIT"
 namespace_id = "1002"
 
 [ratelimits.simple]
-limit = 30
+limit = 10
 period = 60

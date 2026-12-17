@@ -2,7 +2,6 @@
 // are different origins but the same site, so the test does not depend on
 // whether the browser permits third-party cookies on a particular device.
 import { createServer } from "node:http";
-import { readFileSync } from "node:fs";
 
 export async function checkDeckCredentials(page, hostedUrl, check) {
   const origin = new URL(hostedUrl).origin;
@@ -14,13 +13,6 @@ export async function checkDeckCredentials(page, hostedUrl, check) {
   const seen = [];
   const deck = createServer((req, res) => {
     const path = req.url, session = req.headers.cookie === "deck_session=test";
-    if (path === "/private/") {
-      const redirect = readFileSync("web/redirect.html", "utf8")
-        .replace("__VIT_PLAYER_URL__", hostedUrl)
-        .replace("__VIT_CREDENTIALS__", "include");
-      res.writeHead(200, { "Content-Type": "text/html" }).end(redirect);
-      return;
-    }
     if (path === "/favicon.ico") { res.writeHead(204).end(); return; }
     seen.push({ path, session });
     if (path.startsWith("/public/")) {
@@ -53,9 +45,10 @@ export async function checkDeckCredentials(page, hostedUrl, check) {
   }
   try {
     await page.send("Network.setCookie", { name: "deck_session", value: "test", url: base, httpOnly: true });
-    const privateDeck = await visit(base + "private/");
+    const direct = folder => hostedUrl + "?src=" + encodeURIComponent(base + folder + "/");
+    const privateDeck = await visit(direct("private") + "&credentials=include");
     const reads = ["manifest.json", "notes.html", "notes", "frames/a.svg", "frames/b.svg", "assets/plot.svg"];
-    check("Online redirect includes cookies from the first request through frames, pictures and notes",
+    check("Explicit hosted credentials include cookies from the first request through frames, pictures and notes",
       privateDeck.pages === 2 && privateDeck.image && privateDeck.notes
         && seen.filter(r => r.path.endsWith("/manifest.json")).length === 1
         && seen.every(r => r.session) && reads.every(file => seen.some(r => r.path === "/private/" + file)),
@@ -66,7 +59,6 @@ export async function checkDeckCredentials(page, hostedUrl, check) {
       `);
       check("Deck reads stay inside the selected directory", blocked && !seen.some(r => r.path === "/unrelated"));
     }
-    const direct = folder => hostedUrl + "?src=" + encodeURIComponent(base + folder + "/");
     const publicDeck = await visit(direct("public"));
     check("Public CORS * decks use no cross-origin cookies by default",
       publicDeck.pages === 2 && publicDeck.notes && publicDeck.image && seen.every(r => !r.session),

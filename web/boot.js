@@ -30,11 +30,9 @@ const el = (tag, attrs = {}, text) => {
   return node;
 };
 
-function resolveControllerUrl(manifest) {
-  return __VIT_HOSTED__ && manifest.remote
-    ? new URL("remote/", new URL("./", location.href)).href
-    : null;
-}
+const player = document.getElementById("vit-player");
+const app = player.hasAttribute("data-app");
+const controllerURL = player.dataset.controller ? new URL(player.dataset.controller, location.href).href : null;
 
 // The pane, deck and rail are session event targets. Only their contents
 // and the attributes owned by the manifest change between builds.
@@ -72,7 +70,7 @@ function createShell(mirror) {
     const attributes = {
       steps: steps.join(" "), duration: manifest.duration, easing: manifest.easing.join(" "),
       theme: manifest.theme, version: manifest.version, build: manifest.build,
-      controller: resolveControllerUrl(manifest), pdf: manifest.pdf,
+      controller: manifest.remote ? controllerURL : null, pdf: manifest.pdf,
     };
     for (const [key, value] of Object.entries(attributes)) {
       if (value == null) delete deck.dataset[key];
@@ -146,19 +144,19 @@ async function launchWithSource(source, mirror) {
   const runtime = createRuntime(createShell(mirror));
   runtime.mount(revision, landing);
   const vit = window.vit = runtime.vit;
-  if (!mirror && revision.manifest.remote) initRemoteEntry(vit, { controllerURL: vit.deck.dataset.controller, offline: !__VIT_HOSTED__ });
-  if (!__VIT_HOSTED__ && source.kind === "http") watch(runtime, source, mirror, html, prepare);
+  if (!mirror && revision.manifest.remote) initRemoteEntry(vit, player);
+  if (!app && source.kind === "http") watch(runtime, source, mirror, html, prepare);
   document.dispatchEvent(new CustomEvent("vit:ready", { detail: vit }));
 }
 
 function registerPwa() {
-  if (!__VIT_PWA__ || location.protocol === "file:" || !navigator.serviceWorker) return;
+  if (!app || location.protocol === "file:" || !navigator.serviceWorker) return;
   navigator.serviceWorker.register("./sw.js").catch(() => { });
 }
 
 function requestUserSource(initialError = "") {
   const controller = {
-    mode: __VIT_HOSTED__ ? "hosted" : "file",
+    mode: app ? "hosted" : "file",
     error: initialError,
     async openFiles(input) {
       const fileMap = input instanceof Map ? input : filesFromInput(input);
@@ -170,7 +168,7 @@ function requestUserSource(initialError = "") {
       return "";
     },
     openUrl(rawUrl) {
-      if (!__VIT_HOSTED__) return "Remote URLs are only available in the hosted player.";
+      if (!app) return "Remote URLs are only available in the hosted player.";
       try {
         const parsed = parseSrcUrl(rawUrl);
         if (!parsed) return "Enter a deck URL.";
@@ -207,7 +205,7 @@ async function boot() {
 
   let source = null;
   try {
-    source = resolveHttpSource();
+    source = resolveHttpSource(app, document.body.dataset.credentials);
   } catch (error) {
     if (!mirror) requestUserSource(error.message);
     return;
@@ -218,8 +216,10 @@ async function boot() {
       await launchWithSource(source, mirror);
     } catch (error) {
       console.error("[vit] failed to load deck:", error);
-      if (!mirror && __VIT_HOSTED__) {
-        requestUserSource(`Could not load deck from ${source.baseURL.href}: ${error.message}`);
+      if (!mirror) {
+        const message = `Could not load deck from ${source.baseURL.href}: ${error.message}`;
+        if (app) requestUserSource(message);
+        else document.body.append(el("p", { role: "alert" }, message));
       }
     }
     return;

@@ -1,7 +1,7 @@
 // The player: emits pure deck content (`frames/*.svg`, `manifest.json`,
-// `notes.html`, `assets/*`) alongside prebuilt static passthrough
-// player files (`index.html` and optional `remote.js`). Typst never assembles
-// player HTML, and `body` is laid out once. `notes.html` is always emitted so
+// `notes.html`, `assets/*`) alongside the selected
+// player files (`index.html`, `speaker.html` and optional `remote.js`).
+// `body` is laid out once. `notes.html` is always emitted so
 // layout converges in two passes; `manifest.notes` is `null` when empty.
 
 #import "deps.typ": _elembic, _tween
@@ -14,7 +14,7 @@
 #let version = version(toml("typst.toml").package.version.split(".").map(int))
 
 /// Default registry URL used when `player` is set to `"online"`.
-/// The thin redirect shell reads `players[0]` from this JSON file at runtime so
+/// The loader reads the first usable player directory at runtime so
 /// the official online player can move without recompiling decks. Override with
 /// `player: "https://..."` (a direct online player URL or custom registry JSON),
 /// `player: "standalone"` (the default), or `player: false` / `none`.
@@ -22,8 +22,7 @@
 
 /// The player: wraps a document's slides and compiles browser bundles into
 /// pure content (`frames/*.svg`, `manifest.json`, `notes.html`, `assets/*`)
-/// plus static passthrough player assets (`index.html`, and `remote.js` unless
-/// disabled).
+/// plus the selected player assets.
 ///
 /// `deck` is a document that is nothing but a vit deck: it sets the page, the
 /// text and the title, and then calls this. A package that already sets its
@@ -52,17 +51,14 @@
   /// -> auto | str
   theme: auto,
   /// Player packaging mode for browser bundles.
-  /// `"standalone"` (the default) embeds the full local player (`index.html`
-  /// and optional `remote.js`) for offline use; `"online"` emits a thin
-  /// `index.html` that discovers the default online player from
-  /// `https://uwni.github.io/vit-typ/registry.json`; an HTTPS URL redirects to
-  /// a custom online player (or resolves `players[0]` if it ends with `.json`);
-  /// `false` or `none` emits pure deck content only (no `index.html` or
-  /// `remote.js`, while preserving `manifest.remote`).
+  /// `"standalone"` embeds the player for offline use. `"online"` loads the same
+  /// assets via `https://uwni.github.io/vit-typ/registry.json`. An HTTPS URL
+  /// selects another player directory or registry (`.json`). Both open in place
+  /// and include `speaker.html`. Use `false` or `none` for pure deck content.
   /// -> none | bool | str
   player: "standalone",
-  /// Fetch credentials for online deck requests. Use "include" for a
-  /// cross-origin session or "omit" to send no credentials.
+  /// Fetch credentials for deck files. The default includes same-origin sessions.
+  /// Use "omit" to send no credentials.
   /// -> str
   credentials: "same-origin",
   /// Whether remote control pairing (`R`) is enabled. Preserved in
@@ -110,20 +106,22 @@
         show: _tween.hosting(places: true)
         body
       }
-      // Emit player shell according to `player-mode`:
-      // - "standalone": full offline player `index.html` + optional `remote.js`
-      // - HTTPS URL: thin redirect `index.html` to the online player
-      // - false / none: pure content only (no HTML / JS)
-      if player-mode == "standalone" {
-        asset("index.html", read("web/index.html", encoding: none))
-        if remote-enabled {
-          asset("remote.js", read("web/remote.js", encoding: none))
+      if type(player-mode) == str {
+        asset("speaker.html", read("web/speaker.html", encoding: none))
+        let standalone = player-mode == "standalone"
+        let runtime = "web/runtime/" + read("web/release.txt").trim() + "/"
+        let shell = if standalone {
+          read("web/index.html")
+            .replace("__VIT_CSS__", read(runtime + "player.css"))
+            .replace("__VIT_PLAYER__", read(runtime + "player.js"))
+            .replace("__VIT_CHROME__", read(runtime + "chrome.js"))
+        } else {
+          read("web/online.html").replace("__VIT_PLAYER_URL__", player-mode)
         }
-      } else if type(player-mode) == str {
-        let redirect = read("web/redirect.html")
-          .replace("__VIT_CREDENTIALS__", credentials)
-          .replace("__VIT_PLAYER_URL__", player-mode)
-        asset("index.html", bytes(redirect))
+        asset("index.html", bytes(shell.replace("__VIT_CREDENTIALS__", credentials)))
+        if standalone and remote-enabled {
+          asset("remote.js", read(runtime + "remote.js", encoding: none))
+        }
       }
       // Clash assertion in an isolated context so a failure never empties the
       // deck on alternate introspection passes.

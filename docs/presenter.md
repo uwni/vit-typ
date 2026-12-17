@@ -101,23 +101,20 @@ The rail and notes use the same neutral palette through `--vit-*` variables.
 The Svelte components receive state and timer updates.
 Ink and pointer samples go straight to the drawing surface.
 
-**Controller assets and signaling.** `web/build.mjs` builds two separate targets
-from the same source using Vite `define` flags (`__VIT_HOSTED__`, `__VIT_PWA__`,
-`__VIT_SIGNAL__`):
+**Player assets.** The build emits one desktop runtime. A standalone deck
+inlines its CSS and scripts and keeps the optional `remote.js` beside the
+page. An online deck loads those files from `runtime/<digest>/` on the
+selected player host. The loader verifies each file against the SHA-384
+digest in the compiled deck, including `remote.js` on first use. Both modes
+read the deck beside the page and open a same-origin `speaker.html` popup
+over HTTP. Local files use a folder picker and a blank popup.
 
-- **Standalone (`typst/web/`)**: single-file offline `index.html`, thin redirect
-  shell `redirect.html`, lazy offline desktop pairing bundle `remote.js`, and
-  unminified `deck.css` (read by `typst/transitions.typ` to validate `--vit-*`
-  knobs). With `player: "standalone"` (default), Typst emits full `index.html`
-  (and `remote.js` when `remote: true`, strictly offline two-way QR); with
-  `player: "online"` or an HTTPS URL, it emits only `redirect.html` as
-  `index.html`; with `player: false` / `none`, it emits pure deck content only
-  while preserving `manifest.remote`.
-- **Online player (`dist/web/`)**: external-script online player (`./` +
-  `./sw.js`), phone remote PWA (`./remote/` + `./remote/sw.js` with an
-  independent manifest and scope), `registry.json`, and CSP `_headers` with zero
-  hardcoded domains. All asset and Service Worker paths are relative so the
-  bundle can be deployed at an origin root or any subpath (such as GitHub Pages).
+The separate player app at the host root accepts dropped folders and
+`?src=` links. Only that app and the phone app under `remote/` register
+service workers. Their scopes and asset paths are relative. On a static
+host, enable public CORS for the runtime files and `registry.json` and
+[keep earlier releases](development.md#publishing-online-assets).
+Decks with `player: false` or `none` contain only the content.
 
 **QR pairing and decoupled one-way signaling.** Shared constants and URL
 validation live in `web/remote/protocol.js` (zero DOM, imported by `web/` and
@@ -127,12 +124,12 @@ signaling servers (`signal/core.js` + `signal/cloudflare/`: pure in-memory, 60 s
 TTL, single-write lock, 8 KiB cap, IP rate limits, CORS with cached `OPTIONS`
 preflight, and optional `ALLOWED_ORIGINS` allowlist that fails closed on
 misconfiguration to prevent free-tier quota abuse). Pressing **R** in the online
-player fetches `./registry.json` (`cache: "no-store"`), tries each listed
-signaling origin in order and finally its own origin (so self-hosted Workers
+player fetches the controller host’s `registry.json` (`cache: "no-store"`), tries each listed
+signaling origin in order and finally the controller origin (so self-hosted Workers
 work out of the box), opens a WebSocket room (1.2 s timeout per origin), and
-encodes a `vit2:` URL pointing to `./remote/#vit2:...`. The phone strips the
+encodes a `vit2:` URL pointing to the controller’s `remote/#vit2:...`. The phone strips the
 fragment, fetches `../registry.json`, and tries POSTing the AES-GCM-encrypted
-answer (AAD = room ID) along the same ordered list + same-origin fallback; the
+answer (AAD = room ID) along the same ordered list and controller fallback; the
 host closes the room as soon as it connects. On standalone bundles, static
 players with no reachable signaling, `file://`, timeouts, or `429`/`503`,
 pairing falls back silently to two-way `vit1:` QR codes. If a link exceeds the
@@ -263,18 +260,17 @@ the slide label attached to pen samples in sync.
 
 ## Cross-origin deck sessions
 
-The online player uses the Fetch default `same-origin`. To send session cookies
-to a cross-origin deck host, sign in there first and set the mode on the deck.
+Open private decks at their own URL. In both packaging modes the browser
+uses the deck site's session for the manifest, frames, pictures and notes.
+The default `credentials: "same-origin"` is sufficient. Set `"omit"` to
+exclude credentials. Player discovery and signaling are independent of
+this option. Ordinary deck pages ignore `?src=` and `?credentials=`.
 
-```typ
-#show: deck.with(player: "online", credentials: "include")
-```
+The independent app still accepts `?src=…&credentials=include`. For these
+cross-origin links, the deck host must allow the exact app origin and
+return `Access-Control-Allow-Credentials: true`. Browser cookie policies
+still apply. Failed requests never trigger a change of credential mode.
 
-For a direct player link, append `&credentials=include` to `?src=…`. The mode
-applies from the first manifest request through frames, pictures and notes.
-Use `"omit"` to exclude credentials even for same-origin requests. The player
-never changes modes after a failed request.
-
-With `"include"`, the deck host must allow the exact player origin and return
-`Access-Control-Allow-Credentials: true`. Browser cookie policies still apply.
-The registry and signaling requests are independent of this setting.
+A signaling allowlist must cover the desktop page origin and the phone
+app origin for single-scan pairing. When the desktop origin is denied,
+the player offers the two-way QR exchange.

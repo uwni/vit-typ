@@ -49,12 +49,13 @@ export function stripUrlHash(text) {
   }
 }
 
-export function parseControllerUrl(address, currentOrigin) {
+function parseServiceUrl(address, currentOrigin, allowLocalPorts) {
   if (typeof address !== "string") return null;
   try {
     const url = new URL(address);
-    const localSameOrigin = currentOrigin != null && isLocalHttp(url) && url.origin === currentOrigin;
-    if ((url.protocol !== "https:" && !localSameOrigin) || url.username || url.password || url.search || url.hash) {
+    const local = isLocalHttp(url) && currentOrigin &&
+      (url.origin === currentOrigin || (allowLocalPorts && isLocalHttp(new URL(currentOrigin))));
+    if ((url.protocol !== "https:" && !local) || url.username || url.password || url.search || url.hash) {
       return null;
     }
     return url;
@@ -62,6 +63,11 @@ export function parseControllerUrl(address, currentOrigin) {
     return null;
   }
 }
+
+// Development signal servers may use another loopback port. The URL encoded
+// in a pairing QR must be HTTPS or the controller's own local origin.
+export const parseSignalUrl = (address, origin) => parseServiceUrl(address, origin, true);
+export const parseControllerUrl = (address, origin) => parseServiceUrl(address, origin, false);
 
 export function buildPairingUrl(address, fragment, currentOrigin) {
   const url = parseControllerUrl(address, currentOrigin);

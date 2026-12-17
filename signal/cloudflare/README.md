@@ -34,7 +34,36 @@ npx wrangler dev -c signal/cloudflare/wrangler.toml
 
 - **Static assets stay free of Worker invocations.** `[assets]` with `run_worker_first = ["/api/signal/*"]` serves `/`, `/remote/`, and their Service Workers directly from Cloudflare Static Assets, honoring `dist/web/_headers` (CSP and `Cache-Control: no-cache` on `sw.js`).
 - **Free Tier Durable Objects.** `[[migrations]]` declares `new_sqlite_classes = ["SignalRoom"]`, which Cloudflare requires for Durable Objects on the Free Tier. `SignalRoom` only holds the active host WebSocket and single-use token in memory and never touches `ctx.storage`.
-- **Limits, CORS, and abuse protection.** Rooms expire after 60 s, accept at most one encrypted answer (≤ 8 KiB, AES-GCM end-to-end encrypted between desktop and phone), and rate-limit per IP (`SIGNAL_OPEN_LIMIT`: 20/60 s, `SIGNAL_POST_LIMIT`: 30/60 s). By default, the generic Worker allows any HTTPS player origin (with CORS + cached 24 h `OPTIONS` preflight) so a statically hosted player (e.g. GitHub Pages) can use a separate signaling Worker. To prevent third-party abuse of free-tier quota on a public instance, set `ALLOWED_ORIGINS` (e.g. `ALLOWED_ORIGINS = "https://uwni.github.io"` in `wrangler.toml` or the Cloudflare dashboard); disallowed origins are rejected with `403` before waking any Durable Object. If the endpoint is unreachable or returns `429`/`503`, the player falls back silently to offline two-way QR (`vit1:`).
+
+## Protecting the signaling service
+
+Public decks can pair from any HTTPS origin without registration. A private
+deployment can set `ALLOWED_ORIGINS` under `[vars]` in `wrangler.toml`. Include
+both the deck and controller origins. The Worker always accepts its own origin.
+
+The Worker checks [per-IP limits](https://developers.cloudflare.com/workers/runtime-apis/bindings/rate-limit/)
+before contacting a Durable Object. Each Cloudflare location allows approximately
+5 room opens and 10 answer submissions per IP per minute. Shared networks
+can reach these limits sooner. Rooms close after 60 seconds or one encrypted
+answer of at most 8 KiB. If no service accepts the room, vit offers two-way QR
+pairing. Rejected requests still count as Worker invocations.
+
+### Optional edge protection on a custom domain
+
+Cloudflare manages the `workers.dev` zone. To filter bursts before the
+Worker runs, use a [custom domain](https://developers.cloudflare.com/workers/configuration/routing/custom-domains/)
+in a zone you control and add a [WAF rate limiting rule](https://developers.cloudflare.com/waf/rate-limiting-rules/).
+
+A starting point for the Free plan is to match
+`starts_with(http.request.uri.path, "/api/signal/")` and block an IP for
+10 seconds after 20 matching requests in 10 seconds. This counts preflights
+and applies across the zone. Check for other services using that path first.
+On plans that support host matching, scope the rule to the signaling host.
+Keep the player files and phone app outside the rule.
+
+Verify the new hostname, registry and existing deck links before retiring
+the old endpoint. Requests sent directly to `workers.dev` remain outside
+your zone's WAF rules while that endpoint is enabled.
 
 ## Connecting a static player to your signaling Worker
 
@@ -47,7 +76,9 @@ Add your deployed Worker origin to the player's `registry.json` (served beside t
 }
 ```
 
-Both the desktop online player and its phone `remote/` PWA read that same-origin `registry.json` on pairing (trying listed servers in order and falling back to same-origin, so a self-hosted Worker serving `dist/web/` works out of the box even with `signals: []`). To emit a thin redirect pointing decks at your own online player instead of bundling standalone, pass `player:` in Typst:
+The desktop and phone load the registry from the controller host. They try
+the listed services in order and finally the controller origin. Keep
+previous `runtime/` releases when deploying. To use your own asset host:
 
 ```typst
 #show: deck.with(title: "My talk", player: "https://<your-player-url>/")

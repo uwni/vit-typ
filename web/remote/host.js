@@ -3,7 +3,7 @@ import { pair } from "./link.js";
 import { preview } from "./preview.js";
 import { fetchSignalOrigins, playerRegistryUrl } from "./registry.js";
 
-export function pairing(vit, status, options = {}) {
+export function pairing(vit, status) {
   const panel = document.createElement("dialog");
   panel.setAttribute("aria-label", "Pair remote");
   document.body.append(panel);
@@ -42,14 +42,15 @@ export function pairing(vit, status, options = {}) {
     });
   }
 
-  const offline = !!options.offline;
-  const controllerURL = offline ? null : (options.controllerURL || vit.deck.dataset.controller || null);
-  const resolveSignals = __VIT_HOSTED__ && !offline
-    ? () => fetchSignalOrigins({ registryUrl: playerRegistryUrl(location.href, false) })
+  const controllerURL = vit.deck.dataset.controller;
+  const resolveSignals = controllerURL
+    ? () => fetchSignalOrigins({
+      registryUrl: playerRegistryUrl(controllerURL, true),
+      currentOrigin: new URL(controllerURL).origin,
+    })
     : null;
   const link = pair(panel, {
     host: true,
-    offline,
     controllerURL,
     resolveSignals,
     onOpen(peer, fast) {

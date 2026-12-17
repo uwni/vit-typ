@@ -1,7 +1,7 @@
 # Building the package
 
 For maintainers changing the browser code, run `npm install` and
-`npm run build` in the checkout. This builds the standalone player assets in
+`npm run build` in the checkout. This builds the shared player assets in
 `typst/web/`, the release package under `dist/<version>/`, the deployable hosted
 web app under `dist/web/` (`npm run build:web` builds it alone without Typst),
 and regenerates `docs/api.pdf`. Use `npm run watch` while editing.
@@ -24,10 +24,23 @@ opens the output directly in two Chromium profiles
 and tests QR pairing, pen and orientation input, static hosting and
 offline relaunch. Add `-- --shots` for screenshots under `dist/remote/`.
 
+The cross-site tests use OpenSSL to generate a temporary TLS certificate.
+Only the test browser profiles trust its key.
+
 To enable the staged file size check in a new checkout, run
 `git config --local core.hooksPath tools/hooks`. The hook checks staged
 source files against a 20,000-byte limit. It skips generated assets,
 binary files and lockfiles.
+
+## Publishing online assets
+
+Build the package and frontend together. Commit the generated `typst/web/`
+directory with the source. Each package carries its own `runtime/<digest>/`.
+Publish that directory unchanged before distributing new online decks.
+Local builds preserve older releases under `dist/web/runtime/`. On a clean
+checkout, the deployment workflow restores the releases shipped on the main
+branch from Git history. Other hosts should retain these directories across
+deployments so existing decks can keep loading their release.
 
 ## Files
 
@@ -41,10 +54,11 @@ typst/marks.typ     mark, veil, and anchor elements
 typst/compose.typ   frames and drawings from parts: reveal, build, layers, and layer-stack helpers
 typst/player.typ    player and deck: emits manifest.json, notes.html, frames/, assets/, and static typst/web/ assets
 typst/collect.typ   frame metadata, region placement, and transition rules collected for manifest.json
-typst/web/          prebuilt standalone player (index.html, lazy remote.js, and unminified deck.css for knob validation)
-web/build.mjs       dual-target Vite build: typst/web/ (standalone) and dist/web/ (hosted player + /remote/ PWA)
+typst/web/          desktop release, HTML templates, speaker page and reference deck.css
+web/build.mjs       one desktop build for typst/web/ and dist/web/ plus the phone PWA
+web/online.js       in-place loader for integrity-checked player assets
 web/boot.js         persistent player shell and detached preparation of each deck revision
-web/watch.js        standalone Typst event stream, page matching and refresh scheduling
+web/watch.js        Typst event stream, page matching and refresh scheduling
 web/source.js       HTTP (?src=) and local File/mirror sources, manifest parsing, and hash/path helpers
 web/transitions.js  manifest defaults, laser data-URL builder, and safe View Transition CSS generation
 web/sanitize.js     inert <template> sanitizer for SVGs and notes.html documents
@@ -88,7 +102,7 @@ tests/links.typ     a deck that links from page to page and shows its page numbe
 tests/links.mjs     links pressed in the browser (pages, the desk's notes, the speaker view's), page numbers against the PDF's, and the passes they cost
 tests/worker.mjs    signaling core + Cloudflare adapter, AES-GCM, ?src= sanitization, CSP, and static fallback
 tests/hosted.mjs    end-to-end hosted player + /remote/ PWA + one-way vit2 signaling in Chromium
-tests/registry.mjs  subpath static player, multi-signal failover, cross-origin CORS E2E, redirect shell, ALLOWED_ORIGINS
+tests/registry.mjs  subpath static player, multi-signal failover, cross-origin CORS E2E, in-place shell, ALLOWED_ORIGINS
 tests/signal-harness.mjs  shared Worker + DO + RFC 6455 WS test harness
 tools/check.mjs     region geometry at four window sizes, pairing chains, clone clean-up, console errors
 tools/verify.mjs    PDF ↔ HTML pixel comparison, frozen mid-transition frames
