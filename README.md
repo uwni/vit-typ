@@ -257,7 +257,7 @@ mid-presentation.
 
 ### Player & remote control
 
-In `deck` and `player`, `player:` selects standalone packaging (default), an online player, or content only. Online decks use the [default registry](https://uwni.github.io/vit-typ/registry.json) unless you supply a player or registry URL. The `remote:` flag enables pairing (**R**) by default.
+In `deck` and `player`, `player:` selects embedded player assets (default), online assets, or content only. Online decks use the [default registry](https://uwni.github.io/vit-typ/registry.json) unless you supply a player or registry URL. The `remote:` flag enables pairing (**R**) by default.
 
 ```typst
 #show: deck.with(title: "My talk", player: "online")                    // load player assets online
@@ -273,10 +273,10 @@ See [session cookies and CORS](docs/presenter.md#cross-origin-deck-sessions).
 
 #### Pair a phone or tablet
 
-Host `dist/web/` on any static HTTPS site with CORS enabled for `runtime/*`
-and `registry.json`. The online player tries the signaling services in the
-registry and then the controller host. When signaling is unavailable, use
-two-way QR pairing. See [hosting and pairing](docs/presenter.md).
+Online decks use the phone controller on the selected player host.
+For self-hosting, serve `dist/web/` over HTTPS and enable CORS for
+`runtime/*` and `registry.json`. Pairing tries the listed signaling services,
+adding the controller host if absent. See [hosting and pairing](docs/presenter.md).
 
 1. Put both devices on a network that lets them reach each other. Press
    **R** on the Mac. Scan the QR with the phone's camera and open the link.

@@ -123,7 +123,7 @@ const sample = (args, dest) => {
   };
 };
 
-// Default player: "standalone" embeds full offline player index.html + remote.js.
+// Standalone decks embed the player in index.html and emit remote.js separately.
 const standaloneOn = sample("", "on");
 assert.deepEqual(standaloneOn.manifest.playerFiles, ["index.html", "speaker.html", "remote.js"]);
 assert.equal(standaloneOn.manifest.remote, true);
@@ -166,7 +166,7 @@ assert.equal(custom.manifest.remote, true);
 assert.ok(custom.html.includes(customPlayer));
 assert.ok(!existsSync(join(scratch, "custom/remote.js")));
 
-// player: false / none emits pure deck content only (no HTML/JS) while preserving manifest.remote.
+// Content-only decks keep notes.html and manifest.remote but omit the player files.
 const pureTrue = sample("player: false, remote: true", "pure-true");
 assert.deepEqual(pureTrue.manifest.playerFiles, []);
 assert.equal(pureTrue.html, null);

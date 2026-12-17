@@ -137,8 +137,7 @@
         let clash = _marks().clash
         assert(clash.len() == 0, message: "mark \"" + clash.at(0, default: "") + "\" is given two different transitions; one object has one")
       }
-      // Collect pure deck metadata into manifest.json and emit notes.html only
-      // when at least one slide carries speaker notes.
+      // Record the emitted player files and link notes.html only when it has notes.
       context {
         let end = here()
         let slides = _elembic.query(slide, before: end).map(_elembic.fields)
@@ -201,10 +200,10 @@
   }
 }
 
-/// A document that is a deck: the page it is laid out on, the text it is set
-/// in, the title it goes by, and then the player around it. One compile gives
-/// the PDF; one with `--features bundle,html -f bundle` gives the browser's
-/// deck, a directory: `index.html`, `manifest.json`, and one SVG per frame.
+/// Set the page layout, text and title for a deck. Compile to PDF or use
+/// `--features bundle,html -f bundle` for the browser. A bundle contains
+/// `manifest.json`, `notes.html`, one SVG per frame and any referenced assets.
+/// The `player` setting selects the additional files listed in `manifest.playerFiles`.
 ///
 /// `#show: deck.with(title: "…")`. Everything the player takes may be named
 /// here too and is passed straight on.

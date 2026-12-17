@@ -1,7 +1,7 @@
-// Dual-target browser build for vit:
-//   1. Typst package (typst/web/): desktop runtime, shells and deck.css
-//   2. Hosted Web App (dist/web/): online player (/ + /sw.js) + phone remote PWA (/remote/ + /remote/sw.js) + _headers
-// Depends solely on Node.js, Vite, and @uwni/tween — zero typst CLI required.
+// One browser runtime feeds two build targets. The Typst package contains
+// the standalone and online templates for its release. The hosted site
+// serves runtime files for current and older decks, plus the two web apps.
+// Neither target invokes Typst. The hosted build needs full Git history.
 import { build as viteBuild } from "vite";
 import postcss from "postcss";
 import tailwind from "@tailwindcss/postcss";
@@ -10,11 +10,12 @@ import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSyn
 import { tmpdir } from "node:os";
 import { dirname, extname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { parseArgs } from "node:util";
 import { deflateSync } from "node:zlib";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
 export const WEB_OUT = join(root, "dist", "web");
-export const STANDALONE_OUT = join(root, "typst", "web");
+export const PACKAGE_ASSETS_OUT = join(root, "typst", "web");
 const read = path => readFileSync(join(root, path), "utf8");
 const source = file => read("web/remote/" + file);
 const tweenRead = file => readFileSync(fileURLToPath(import.meta.resolve(`@uwni/tween/${file}`)), "utf8");
@@ -229,7 +230,7 @@ export function renderOnline({ loader }) {
   return renderPlayerHtml("", '<script data-player-url="__VIT_PLAYER_URL__">' + escapeInlineScript(loader) + '</script>');
 }
 
-export async function buildStandalone(webDir, ui, runtime) {
+export async function buildPackageAssets(webDir, ui, runtime) {
   runtime ??= await buildRuntime(ui);
   // The Typst package carries only its own release. Static hosts keep older ones too.
   rmSync(join(webDir, "runtime"), { recursive: true, force: true });
@@ -269,8 +270,8 @@ const HOSTED_HEADERS = `/*
   Cache-Control: no-cache
 `;
 
-// Target 2: Hosted Web App (dist/web/) for Cloudflare Workers Static Assets
-// or any static file server — zero hardcoded domains, zero inline scripts.
+// Serve the player app at the site root and the phone controller under remote/.
+// Online decks fetch versioned assets from runtime/ and run on the deck origin.
 export async function buildWeb(outDir, ui, runtime) {
   runtime ??= await buildRuntime(ui);
   restoreReleases(outDir, root);
@@ -311,16 +312,24 @@ export async function buildWeb(outDir, ui, runtime) {
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
+  const { target } = parseArgs({
+    options: { target: { type: "string", default: "web" } },
+  }).values;
+  const includeWeb = target === "web" || target === "all";
+  const includePackage = target === "package" || target === "all";
+  if (!includeWeb && !includePackage) {
+    console.error("Unknown build target " + JSON.stringify(target) + ". Expected web, package or all.");
+    process.exit(1);
+  }
+
   const ui = await uiOptions();
   const runtime = await buildRuntime(ui);
-  const targetIdx = process.argv.indexOf("--target");
-  const target = targetIdx >= 0 ? process.argv[targetIdx + 1] : "web";
-  if (target === "web" || target === "all") {
+  if (includeWeb) {
     await buildWeb(WEB_OUT, ui, runtime);
     console.log("built dist/web");
   }
-  if (target === "standalone" || target === "all") {
-    await buildStandalone(STANDALONE_OUT, ui, runtime);
+  if (includePackage) {
+    await buildPackageAssets(PACKAGE_ASSETS_OUT, ui, runtime);
     console.log("built typst/web");
   }
 }

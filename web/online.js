@@ -36,8 +36,8 @@ import { requestPreview } from "./preview.js";
     player = parsePlayer(target);
   }
   if (!player) throw new Error("No usable player URL");
-  // The opener supplies only the resolved server. Version and integrity are
-  // pinned by the deck itself, including in both preview frames.
+  // Previews reuse the resolved player directory. Each copy of the deck HTML
+  // pins the release and integrity digests used to load its assets.
   const base = new URL("runtime/" + __VIT_BUILD__ + "/", player);
   const integrity = __VIT_INTEGRITY__;
   const load = (file, element) => loadAsset(element, new URL(file, base), integrity[file]);

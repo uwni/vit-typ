@@ -44,7 +44,7 @@ jobs:
         working-directory: vit
         run: npm ci --no-audit --no-fund
 
-      - name: Build online player (dist/web)
+      - name: Build hosted apps and runtime releases (dist/web)
         working-directory: vit
         run: npm run build:web
 

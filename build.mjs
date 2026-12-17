@@ -1,13 +1,18 @@
-/* Maintainer build. Produces both:
-   1. Typst package assets in dist/<version>/ and typst/web/ (Standalone player)
-   2. Deployable Hosted Web App in dist/web/ (online player + /remote/ PWA)
-   3. API reference docs/api.pdf (via tidy + typst)
+/* Maintainer build outputs
+   - dist/<version>/ contains the Typst package. Its web/ directory holds
+     the shared runtime and templates for standalone and online decks.
+     The build copies these assets to typst/web/ for direct source imports.
+   - dist/web/ serves the player app, phone controller, registry and runtime
+     releases for online decks.
+   - Typst compiles docs/api.typ with tidy to produce docs/api.pdf.
 
-   Usage:
-     node build.mjs            all targets + docs
-     node build.mjs --typst    Typst package + docs only
-     node build.mjs --watch    rebuild browser targets and docs on save */
-import { STANDALONE_OUT, WEB_OUT, buildRuntime, buildStandalone, buildWeb, uiOptions } from "./web/build.mjs";
+   node build.mjs            build all three outputs
+   node build.mjs --typst    skip the hosted site
+   node build.mjs --watch    rebuild web assets, copy Typst source changes
+                             and run typst watch for the API reference */
+import {
+  PACKAGE_ASSETS_OUT, WEB_OUT, buildPackageAssets, buildRuntime, buildWeb, uiOptions,
+} from "./web/build.mjs";
 import { execFileSync, spawn } from "node:child_process";
 import { cpSync, readFileSync, rmSync, watch, writeFileSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
@@ -16,7 +21,7 @@ import { fileURLToPath } from "node:url";
 const ROOT = dirname(fileURLToPath(import.meta.url));
 const TYPST = join(ROOT, "typst");
 
-/* `version` under [package], and not a `version` of any later table */
+// Read the version from the [package] table in typst.toml.
 export const version = () => {
   const toml = readFileSync(join(TYPST, "typst.toml"), "utf8");
   const section = /^\[package\][^\n]*\n([\s\S]*?)(?=^\[|$(?![\s\S]))/m.exec(toml)?.[1] ?? "";
@@ -27,10 +32,10 @@ export const version = () => {
 
 export const output = () => join(ROOT, "dist", version());
 
-const copy = directory => {
+const copyPackageSources = directory => {
   cpSync(TYPST, directory, {
     recursive: true,
-    filter: source => source !== join(TYPST, "web") && basename(source) !== ".DS_Store",
+    filter: source => source !== PACKAGE_ASSETS_OUT && basename(source) !== ".DS_Store",
   });
   cpSync(join(ROOT, "LICENSE"), join(directory, "LICENSE"));
   const readme = readFileSync(join(ROOT, "README.md"), "utf8");
@@ -40,9 +45,9 @@ const copy = directory => {
 
 // Tests can build a fresh package into a temporary directory without touching dist or typst/web.
 export const buildInto = async directory => {
-  copy(directory);
+  copyPackageSources(directory);
   const ui = await uiOptions();
-  await buildStandalone(join(directory, "web"), ui);
+  await buildPackageAssets(join(directory, "web"), ui);
   return directory;
 };
 
@@ -60,15 +65,15 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const typstOnly = process.argv.includes("--typst");
   const directory = output();
   rmSync(directory, { recursive: true, force: true });
-  copy(directory);
+  copyPackageSources(directory);
   const ui = await uiOptions();
   const runtime = await buildRuntime(ui);
-  await buildStandalone(join(directory, "web"), ui, runtime);
-  const publish = () => {
-    rmSync(STANDALONE_OUT, { recursive: true, force: true });
-    cpSync(join(directory, "web"), STANDALONE_OUT, { recursive: true });
+  await buildPackageAssets(join(directory, "web"), ui, runtime);
+  const syncPackageAssets = () => {
+    rmSync(PACKAGE_ASSETS_OUT, { recursive: true, force: true });
+    cpSync(join(directory, "web"), PACKAGE_ASSETS_OUT, { recursive: true });
   };
-  publish();
+  syncPackageAssets();
   console.log("built " + directory);
   if (!typstOnly) {
     await buildWeb(WEB_OUT, ui, runtime);
@@ -82,8 +87,8 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
         try {
           const freshUi = await uiOptions();
           const fresh = await buildRuntime(freshUi);
-          await buildStandalone(join(directory, "web"), freshUi, fresh);
-          publish();
+          await buildPackageAssets(join(directory, "web"), freshUi, fresh);
+          syncPackageAssets();
           if (!typstOnly) await buildWeb(WEB_OUT, freshUi, fresh);
         } catch (error) { console.error(error); }
       }, 80);
@@ -91,7 +96,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     watch(join(ROOT, "web"), { recursive: true }, refresh);
     watch(TYPST, { recursive: true }, (_, file) => {
       if (file?.split(/[\\/]/)[0] === "web") return;
-      copy(directory);
+      copyPackageSources(directory);
       console.log("copied typst/" + (file ?? ""));
     });
     const reference = spawn("typst", ["watch", ...DOCS], { stdio: "inherit" });

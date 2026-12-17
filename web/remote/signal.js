@@ -1,8 +1,5 @@
-// One-way WebRTC signaling client + AES-GCM-128 Answer encryption.
-// Both the online player and its phone controller PWA discover the optional
-// signaling server origin from the controller service's `registry.json`.
-// Any failure, missing registry, timeout, rate limit (429/503), or static-only
-// deployment silently falls back to offline two-way QR pairing.
+// Open a signaling room and exchange the encrypted WebRTC answer.
+// session.js tries the available origins and handles two-way QR pairing.
 
 import { signalRequest } from "./request.js";
 import {

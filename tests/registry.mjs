@@ -154,15 +154,20 @@ await buildWeb(webDir, ui, runtime);
 check("publishing preserves previous runtime files",
   readFileSync(join(previous, "player.js"), "utf8") === "previous");
 
-// Verify dist/web has zero hardcoded domains and includes registry.json
+// The hosted apps resolve their own paths. Deployment URLs belong in registry.json.
 {
   const walk = dir => readdirSync(dir).flatMap(name => {
     const full = join(dir, name);
     return statSync(full).isDirectory() ? walk(full) : [full];
   });
-  const leaks = walk(webDir).filter(file => /vit\.app|uwni\.github\.io/.test(readFileSync(file, "utf8")));
-  check("dist/web ships registry.json and contains zero hardcoded domains",
-    existsSync(join(webDir, "registry.json")) && leaks.length === 0, leaks.join(", "));
+  const registry = join(webDir, "registry.json");
+  const config = readFileSync(new URL("../registry.json", import.meta.url));
+  const leaks = walk(webDir).filter(file => {
+    if (file === registry) return false;
+    return /vit\.app|uwni\.github\.io/.test(readFileSync(file, "utf8"));
+  });
+  check("the site copies registry.json and keeps vit.app and uwni.github.io out of app code",
+    readFileSync(registry).equals(config) && leaks.length === 0, leaks.join(", "));
 }
 
 // Allocate a closed port to simulate an unreachable first signaling server (failover test)

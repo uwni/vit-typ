@@ -1,10 +1,5 @@
-/* End-to-end Hosted Web App checks:
-   1. Hosted Local Folder source + Speaker View dual-iframe MessageChannel reuse
-   2. Real two-browser one-way signaling through signal/cloudflare/worker.js + SignalRoom DO
-      (desktop opens WS /api/signal/open → QR vit2 URL → phone opens /remote/#vit2:... →
-      POST /api/signal/:room with AES-GCM encrypted Answer → desktop WS delivers Answer →
-      WebRTC DataChannel connects without any second QR scan!)
-   3. Hosted player Service Worker caches player assets for offline local-folder opening */
+// Exercise folder selection in the hosted player, both speaker previews
+// and single-scan pairing through the Worker in two browser profiles.
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { createServer } from "node:http";

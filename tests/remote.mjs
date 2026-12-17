@@ -17,7 +17,7 @@ try {
   phone = await open({ port: 9552 });
   await phone.send("Emulation.setDeviceMetricsOverride", { width: 390, height: 844, mobile: true, deviceScaleFactor: 1 });
   await Promise.all([monitor(mac), monitor(phone)]);
-  // Even a stale controller directory must not enable remote control.
+  // A stale remote.js from an earlier build must not override manifest.remote.
   const noRemote = join(scratch, "on");
   await mac.goto(pathToFileURL(join(noRemote, "index.html")).href);
   await chooseFolder(mac, noRemote);
@@ -257,8 +257,8 @@ try {
   assert.deepEqual(requests, []);
   console.log("Reopening the pairing dialog handles the queued close event.");
 
-  // A hosted bundle uses the same entry point, and downloads the QR code
-  // library on first use only. The handout link must remain intact.
+  // Serve the same standalone deck over HTTP. Its PDF link is available
+  // immediately, and opening the pairing dialog requests remote.js once.
   server = await serve(out);
   await mac.goto(server.url());
   await wait(mac, 'window.vit && document.querySelector(".vit-dl")');
@@ -269,7 +269,7 @@ try {
   assert.equal(requests.filter(url => url.startsWith(appURL + "?v=") && /^v=[a-f\d]{12}$/.test(url.split("?")[1])).length, 1);
   await server.close();
   server = null;
-  console.log("Local and hosted Typst bundles both support pairing.");
+  console.log("Standalone pairing works over file:// and HTTP.");
 
   // Separate install test. Serve /remote/ PWA from dist/web/remote, then remove that origin.
   server = await serve(join(webDir, "remote"));

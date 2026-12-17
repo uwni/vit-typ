@@ -10,13 +10,9 @@ import {
   lasing, trailMode
 } from "./laser.js";
 
-/* ── speaker view ────────────────────────────────────────────────────
-   A separate window for another screen. "Current" and "next" are two iframes
-   loading this very HTML, positioned by #hash, so there is no second renderer
-   and the real transitions play there too. The window is about:blank and
-   same-origin, so its own DOM is built directly; after initial load only the
-   iframes' fragments change (and local-folder files are sent over a
-   MessageChannel). Sync is driven by vit:move-begin and vit:move-here. */
+// HTTP decks open speaker.html on the same origin. Local files open a blank
+// popup. Both previews run the deck page, reuse the main window's source
+// via MessageChannel and follow slide changes through URL fragments.
 
 export function createSpeaker({ connect, wireChrome, guard, typing, KEYS, onKey, syncTools }) {
   const syncDocument = style => {

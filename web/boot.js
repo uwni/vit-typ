@@ -1,7 +1,6 @@
-// Unified player bootstrap for Standalone (typst c) and Hosted Web deployments.
-// Resolves the deck Source (HTTP / ?src= / file:// / Hosted drag-and-drop /
-// speaker mirror), loads manifest.json (+ optional notes.html), synthesizes the
-// deck DOM and safe View Transition stylesheet, then starts the player and remote controls.
+// Standalone decks, online decks and the hosted player app share this entry.
+// Resolve the deck source, prepare the initial view and start the session.
+// Only the hosted app accepts ?src= and registers the player service worker.
 import { buildRulesCss, buildTokensCss } from "./transitions.js";
 import { parseNotesDocument } from "./sanitize.js";
 import { requestPreview } from "./preview.js";

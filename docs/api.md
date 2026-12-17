@@ -5,7 +5,7 @@
 | `deck(title:)` | Document title. |
 | `deck(width:, height:)` | Layout size, default 1280pt × 720pt: the page's (`set page`), so every page of the PDF and every frame's drawing has this size, and the player's aspect ratio follows the drawings. |
 | `deck(margin:)` | How far the layout is held off the edge, default 60pt: the page margin of the PDF and of every frame alike. |
-| `player(…)` | Emits the browser bundle's pure content (`frames/*.svg`, `manifest.json`, `notes.html`, `assets/*`) plus static passthrough player files (`index.html`, `speaker.html`, optional `remote.js`). `deck` sets up the document (page, text, title) and calls this. Packages that own their page setup call `player` directly with `pdf`, `duration`, `easing`, `transition`, `theme`, `remote`, `laser`. |
+| `player(…)` | Emits the browser bundle's frames, manifest, notes and referenced assets. `manifest.playerFiles` lists the local player files for the selected mode. `deck` sets up the page, text and title before calling `player`. Packages that handle page setup can call `player` directly. |
 | `deck(pdf:)` | Target of the toolbar's download link. `auto` = the `.pdf` beside the page with the same name (`index.pdf`), `none` = no button, a string is used as is. |
 | `deck(duration:)` | Default transition duration in milliseconds, 700. A single transition can set its own (`transition: (effect: "zoom", duration: 400)`); `-` / `=` / `0` scale every duration. |
 | `deck(transition:)` | Default **page-to-page** transition: a name, an `(enter:, leave:)` pair, or a dictionary with the effect and its settings (see [Transitions](#transitions)). Applies to unmarked content only; paired marks morph regardless, and frames of one page always crossfade. |
@@ -79,7 +79,7 @@ change of mode), with `detail: { index, step, mode }`, and `vit:ready` on
 `document` once the deck is live. Each frame's drawing is announced as it comes
 into the document, with `vit:frame` on `document` and `detail: { frame }`.
 
-With [standalone watch](internals.md#standalone-preview-with-typst-watch),
+With [bundle preview with Typst watch](internals.md#bundle-preview-with-typst-watch),
 `vit:reload` fires on the deck after the new position tables are installed and
 before the first redraw. `detail.pages` maps each old zero-based page index to
 its new index or `null`. An edit fires no `move-` events.

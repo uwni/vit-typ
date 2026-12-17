@@ -5,7 +5,10 @@ This directory holds the Cloudflare Workers adapter for `signal/core.js`:
 - `worker.js` — thin Worker + `SignalRoom` Durable Object adapter (purely in-memory; never reads or writes storage).
 - `wrangler.toml` — Workers Static Assets, Durable Object, and per-IP rate-limit configuration.
 
-The built frontend (`dist/web/`) contains no hardcoded domain. It serves both the online player at `/` and the phone remote PWA at `/remote/` from whatever domain you attach.
+The hosted site in `dist/web/` serves the player app at `/`, the phone
+controller at `/remote/` and versioned assets under `/runtime/`. The build
+copies `registry.json` from the repository root. Online decks run at their
+own URL and fetch the matching runtime from the selected host.
 
 ## Prerequisites
 
@@ -68,7 +71,9 @@ your zone's WAF rules while that endpoint is enabled.
 
 ## Connecting a static player to your signaling Worker
 
-Add your deployed Worker origin to the player's `registry.json` (served beside the player's `index.html`):
+Add the Worker origin to `signals` in the repository's `registry.json`.
+Preserve the existing `players` list if decks also use this registry to locate
+player assets. Run `npm run build:web` to copy the changes into the site.
 
 ```json
 {
@@ -78,8 +83,9 @@ Add your deployed Worker origin to the player's `registry.json` (served beside t
 ```
 
 The desktop and phone load the registry from the controller host. They try
-the listed services in order and finally the controller origin. Both manual and CI builds
-restore and verify previously shipped `runtime/` releases from Git. To use your own asset host:
+the listed services in order, adding the controller origin if absent.
+Both manual and CI builds restore and verify previously shipped `runtime/`
+releases from Git. To select your own asset host, set `player` on the deck.
 
 ```typst
 #show: deck.with(title: "My talk", player: "https://<your-player-url>/")

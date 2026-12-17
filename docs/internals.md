@@ -11,8 +11,8 @@ the API reference, `docs/api.pdf`.
 ## Rendering overview
 
 Every frame is a page, laid out by Typst under the document's `set page` and
-exported as an SVG document of the bundle; `index.html` is a static
-player shell (emitted via `asset()`) and holds no deck data. `manifest.json`
+exported as an SVG document. When a bundle includes a player,
+`index.html` contains its shell and loading settings. `manifest.json`
 carries the page list, configuration, and `marks` / `regions` / `pictures` /
 `plays` / `rules` tables, and `notes.html` holds rich-text speaker notes. `mark`
 is a name. The Typst side lays the marked region out once, in its frame's page,
@@ -40,7 +40,7 @@ each a page that Typst laid out under the document's `set page` and exported
 whole, its size, fill and background included, `manifest.json`, `notes.html`
 (always emitted to keep layout at two passes; `manifest.notes` is `null` when
 empty), `assets/*` (passthrough SVGs) and the files in `manifest.playerFiles`
-(`index.html`, `speaker.html`, optional `remote.js`). On paper the frames are the
+(empty for content-only decks). On paper the frames are the
 PDF's pages. The deck body is laid out **once** in the bundle compile: every
 slide writes its frame SVG documents, and `player.typ` queries the resolved
 slides and records afterward to emit `manifest.json` and `notes.html`. At load

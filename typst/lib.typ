@@ -5,8 +5,8 @@
 /// the layout put it, and the browser moves each region's ink, drawn once by
 /// its page, into an element of its own carrying `data-vit-key`. That element
 /// is the boundary, and it is a CSS box, which is what the browser needs to
-/// morph it. In the browser a deck is a bundle: every frame a page exported as
-/// an SVG of its own, and one HTML page that plays them.
+/// morph it. A browser bundle exports each frame as its own SVG. The player
+/// reads the frame list from `manifest.json`.
 ///
 /// There are three kinds of motion. A *transition* is a change of layout state (page to page,
 /// frame to frame) and runs on the View Transitions API. An *element animation*

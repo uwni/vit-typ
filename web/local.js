@@ -1,6 +1,5 @@
-// Local file helpers: normalize directory selections from <input webkitdirectory>,
-// drag-and-drop DataTransferItem trees, File System Access API directory handles,
-// and speaker-view mirror MessageChannel transfers.
+// Normalize paths and collect local files from a folder picker, directory
+// handle or drop. Preview transfers live in preview.js.
 
 export function normalizeRelPath(raw) {
   const cleaned = String(raw ?? "").replaceAll("\\", "/").replace(/^\/+/, "");

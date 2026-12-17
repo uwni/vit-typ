@@ -116,27 +116,30 @@ host, enable public CORS for the runtime files and `registry.json` and
 [keep earlier releases](development.md#publishing-online-assets).
 Decks with `player: false` or `none` contain only the content.
 
-**QR pairing and decoupled one-way signaling.** Shared constants and URL
-validation live in `web/remote/protocol.js` (zero DOM, imported by `web/` and
-`signal/`). Each online player ships `registry.json` (`{"schema": 1,
-"signals": ["https://<signal-host>", ...]}`) listing optional independent
-signaling servers (`signal/core.js` + `signal/cloudflare/`: pure in-memory, 60 s
-TTL, single-write lock, 8 KiB cap, IP rate limits, CORS with cached `OPTIONS`
-preflight, and optional `ALLOWED_ORIGINS` allowlist that fails closed on
-misconfiguration to prevent free-tier quota abuse). Pressing **R** in the online
-player fetches the controller host’s `registry.json` (`cache: "no-store"`), tries each listed
-signaling origin in order and finally the controller origin (so self-hosted Workers
-work out of the box), opens a WebSocket room (1.2 s timeout per origin), and
-encodes a `vit2:` URL pointing to the controller’s `remote/#vit2:...`. The phone strips the
-fragment, fetches `../registry.json`, and tries POSTing the AES-GCM-encrypted
-answer (AAD = room ID) along the same ordered list and controller fallback.
-Only a direct HTTP 204 confirms delivery. Registry and answer requests
-include same-origin credentials and reject redirects. A pairing attempt
-owns its WebRTC peer, room, pending requests and timeouts. A failed ICE
-setup or a cancelled attempt closes even a room still opening. On standalone bundles, static
-players with no reachable signaling, `file://`, timeouts, or `429`/`503`,
-pairing falls back silently to two-way `vit1:` QR codes. If a link exceeds the
-QR byte limit (2,331 bytes), the PC falls back to a compact binary QR.
+**QR pairing and signaling.** The browser and signaling service share
+constants and URL validation in `web/remote/protocol.js`.
+The controller host serves `registry.json` with an
+ordered list of optional signaling origins in `signals`. The in-memory
+service in `signal/core.js` accepts one encrypted answer per room, up to
+8 KiB, with a 60-second expiry. The Cloudflare adapter adds IP rate limits.
+
+For online decks and the hosted app, **R** starts a pairing session.
+The desktop reads the controller's registry and tries each listed origin
+in order, adding the controller origin if absent. A missing registry still
+allows that last attempt. Opening a WebSocket room has a 1.2-second
+timeout per origin. A successful offer links to `remote/#vit2:…`.
+
+The phone clears the fragment, reads the same registry and tries to POST
+the AES-GCM encrypted answer using the room ID as authenticated data.
+Only a direct HTTP 204 confirms delivery. Signaling registry and answer
+requests include same-origin credentials and reject redirects. The
+session owns the peer, room, pending requests and timeouts. Cancelling
+pairing or failing ICE setup closes even a room still opening.
+
+Standalone decks and pages opened via `file://` use two-way QR pairing. This
+also works when all signaling candidates fail. If the invitation exceeds
+the QR byte limit (2,331 bytes), the desktop can show a compact binary code instead.
+
 The pairing scripts embed the compressed [ZXing-C++ QR reader](../web/remote/qr/README.md).
 Starting a camera scan inflates and instantiates it locally, including
 when the deck is opened from a file. Each scan reuses one WebAssembly

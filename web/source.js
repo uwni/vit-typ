@@ -1,6 +1,5 @@
-// Deck data sources: HTTP Source (current directory or Hosted ?src=) and
-// Local File Source (file:// folder picker, Hosted drag-and-drop / directory
-// picker, or speaker mirror MessageChannel). Both start from manifest.json.
+// HTTP and local files share a manifest-based interface. A speaker preview
+// reconstructs either source from the main window's reply in preview.js.
 import { normalizeRelPath } from "./local.js";
 import { isLocalHttp } from "./remote/protocol.js";
 import { DEFAULTS, finiteNumber, validEasing } from "./transitions.js";

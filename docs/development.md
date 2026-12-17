@@ -1,12 +1,22 @@
 # Building the package
 
-For maintainers changing the browser code, run `npm ci` and
-`npm run build` in the checkout. This builds the shared player assets in
-`typst/web/`, the release package under `dist/<version>/`, the deployable hosted
-web app under `dist/web/` (`npm run build:web` builds it alone without Typst),
-and regenerates `docs/api.pdf`. Use `npm run watch` while editing.
-Deck authors use `typst compile` or [`typst watch`](../README.md#live-editing). The frontend toolchain stays a
-maintainer build step and ships nothing into the package but `typst/web/`.
+Run `npm ci` and `npm run build` to build the Typst package in
+`dist/<version>/`, the hosted site in `dist/web/` and the API reference in
+`docs/api.pdf`. The build also copies the package's browser assets to
+`typst/web/` for direct imports from this checkout.
+
+- `npm run build:typst` builds the package and API reference. Both standalone
+  and online decks use the package's browser assets.
+- `npm run build:web` builds only the hosted site. It needs full Git history
+  to restore older runtime releases and runs without the Typst CLI.
+- `npm run watch` rebuilds browser assets on changes under `web/`, copies
+  Typst source changes into the package and runs `typst watch` for the reference.
+
+To refresh only the generated files in `typst/web/`, run
+`node web/build.mjs --target package`. The target includes both player modes.
+
+Deck authors use `typst compile` or [`typst watch`](../README.md#live-editing).
+The package already includes the browser assets, so authors only need Typst.
 Recompile the tutorial with the [commands in the README](../README.md#use) to update the live demo.
 The package build uses the precompiled QR reader. Only rebuilding that
 reader requires a C++ toolchain. See `web/remote/qr/README.md` in the checkout.
@@ -63,20 +73,20 @@ typst/transitions.typ  the effects, a transition as a pair with settings, and ta
 typst/elements.typ  slide (and its frames), turning, counters, medium, and passthrough
 typst/marks.typ     mark, veil, and anchor elements
 typst/compose.typ   frames and drawings from parts: reveal, build, layers, and layer-stack helpers
-typst/player.typ    player and deck: emits manifest.json, notes.html, frames/, assets/, and static typst/web/ assets
+typst/player.typ    player and deck, bundle manifest and selected player files
 typst/collect.typ   frame metadata, region placement, and transition rules collected for manifest.json
-typst/web/          desktop release, HTML templates, speaker page and reference deck.css
-web/build.mjs       one desktop build for typst/web/ and dist/web/ plus the phone PWA
+typst/web/          package runtime and release.json, both player templates, speaker page and deck.css
+web/build.mjs       builds shared runtime files, Typst package assets and the hosted site
 web/releases.mjs    runtime identities, integrity and recovery of historical assets
 web/loader.js       bounded native stylesheet and script loads
 web/preview.js      speaker preview source handshake over a dedicated MessageChannel
 web/online.js       in-place loader for integrity-checked player assets
 web/boot.js         persistent player shell and detached preparation of each deck revision
 web/watch.js        Typst event stream, page matching and refresh scheduling
-web/source.js       HTTP (?src=) and local File/mirror sources, manifest parsing, and hash/path helpers
+web/source.js       HTTP and local file sources, preview reconstruction and manifest parsing
 web/transitions.js  manifest defaults, laser data-URL builder, and safe View Transition CSS generation
 web/sanitize.js     inert <template> sanitizer for SVGs and notes.html documents
-web/player.html     static player HTML shell shared by standalone and hosted targets
+web/player.html     HTML template for standalone decks, online decks and the hosted app
 web/sw.js           parameterized Service Worker template for hosted /sw.js and /remote/sw.js
 web/Chrome.svelte   toolbar and keyboard shortcuts for the main and speaker windows
 web/Settings.svelte player settings for both windows
@@ -101,8 +111,8 @@ signal/cloudflare/  thin Cloudflare Workers + Durable Objects adapter (worker.js
 build.mjs           builds dist/<version>/, typst/web/, dist/web/, and docs/api.pdf (--typst, --watch)
 vite.config.ts      Vite scaffold config used by web/build.mjs
 components.json     shadcn-svelte CLI config for installing UI components
-dist/<version>/     the package as built, ready to import; not committed
-dist/web/           hosted online player + /remote/ PWA + _headers; not committed
+dist/<version>/     the complete Typst package, ready to import
+dist/web/           player app, remote/ PWA, registry.json, runtime/ releases and _headers
 examples/tutorial.typ  the tutorial deck: the API, page by page, code beside result
 examples/lessons/   shared layout and five chapters of the tutorial
 docs/api.typ        API reference, generated by tidy from the typst/ modules

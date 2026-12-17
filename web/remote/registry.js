@@ -1,8 +1,5 @@
-// Signaling server discovery from the controller service's `registry.json`.
-// Format: `{ "schema": 1, "signals": ["https://<signal-host>", ...] }`
-// Returns valid signaling origins in priority order, always appending the
-// controller origin as a final fallback (so self-hosted Workers
-// work out of the box). Missing, empty, or unreachable registry degrades cleanly.
+// Read signaling origins in registry order. Append the controller origin
+// if eligible and absent, even when the registry is unavailable.
 import { signalRequest } from "./request.js";
 import { isSecureOrigin, parseSignalUrl } from "./protocol.js";
 
